@@ -289,6 +289,9 @@ def wam_on_g150(values, lat, lon_bnds, how):
             sin=np.nanmean(np.stack([np.sin(np.radians(a)),np.sin(np.radians(b))]),0)
             cos=np.nanmean(np.stack([np.cos(np.radians(a)),np.cos(np.radians(b))]),0)
             out=np.degrees(np.arctan2(sin,cos))%360
+            # Opposite unit vectors have no mean direction. The threshold is
+            # the resultant length for an angular separation of 180 - 1e-12 degrees.
+            out[np.hypot(sin,cos) <= np.sin(np.radians(0.5e-12))] = np.nan
         else:
             out=np.nanmean(np.stack([a,b]),0)
     return np.ma.masked_invalid(out)
@@ -314,8 +317,8 @@ def validate_wave(cfg, rule, files):
             if rule.get('lr_wave_cosine'):
                 sin,cos=(np.ma.masked_invalid(np.ma.asarray(ds[n][index],dtype=float))
                          for n in (rule['model_variable'],rule['lr_wave_cosine']))
-                return np.ma.masked_array(np.degrees(np.arctan2(sin.filled(0),cos.filled(0)))%360,
-                                          mask=np.ma.getmaskarray(sin)|np.ma.getmaskarray(cos))
+                mask = np.ma.getmaskarray(sin) | np.ma.getmaskarray(cos) | ((sin.filled(0)==0) & (cos.filled(0)==0))
+                return np.ma.masked_array(np.degrees(np.arctan2(sin.filled(0),cos.filled(0)))%360, mask=mask)
             return np.ma.masked_invalid(np.ma.asarray(ds[rule['model_variable']][index],dtype=float))
     dates=[]; checks=[]; compared=0
     assert files, 'No output'

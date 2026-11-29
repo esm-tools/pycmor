@@ -12,7 +12,8 @@ from cf_units import Unit
 
 
 SURFACE_MEANS={'ocean.tos.tavg-u-hm-sea.mon.glb': 'sst',
-               'ocean.sos.tavg-u-hm-sea.mon.glb': 'sss'}
+               'ocean.sos.tavg-u-hm-sea.mon.glb': 'sss',
+               'ocean.sos.tavg-u-hm-sea.mon.30S-90S': 'sss'}
 
 
 def verify_qc(paths, output, requested):
@@ -62,8 +63,11 @@ def verify_qc(paths, output, requested):
 
 def source_check(task, cfg, paths):
     compound=task['compound']
-    if compound in ('land.dcw.tavg-u-hxy-lnd.day.glb', 'land.dsn.tavg-u-hxy-lnd.day.glb'):
+    if compound in ('land.dcw.tavg-u-hxy-lnd.day.glb', 'land.dsn.tavg-u-hxy-lnd.day.glb',
+                    'land.dslw.tavg-u-hxy-lnd.day.glb'):
         return verify_storage_change(task, cfg, paths)
+    if compound in ('seaIce.sistressave.tpt-u-hxy-si.mon.glb', 'seaIce.sistressmax.tpt-u-hxy-si.mon.glb'):
+        return verify_ice_stress(task, cfg, paths)
     if compound in ('seaIce.sivol.tavg-u-hm-u.day.nh', 'seaIce.sivol.tavg-u-hm-u.day.sh'):
         return verify_daily_ice_volume(task, cfg, paths)
     if compound == 'ocean.basin.ti-u-hxy-u.fx.glb':
@@ -96,9 +100,14 @@ def source_check(task, cfg, paths):
                 if date.year != task['year']:continue
                 slab=np.ma.masked_invalid(np.ma.asarray(v[ti],dtype='f8')).reshape(-1)
                 valid=~np.ma.getmaskarray(slab)
+                if compound.endswith('.30S-90S'):
+                    latitude = np.ma.filled(ds['lat'][:], np.nan)
+                    if latitude.shape != weights.shape or not np.isfinite(latitude).all():
+                        raise ValueError('Missing FESOM surface latitudes')
+                    valid &= latitude <= -30.
                 if slab.size!=weights.size or weights[valid].sum()<=0:
                     raise ValueError('Invalid native surface mean geometry/coverage')
-                mean=float(np.sum(np.ma.filled(slab,0)*weights)/weights[valid].sum())
+                mean=float(np.sum(slab.data[valid]*weights[valid])/weights[valid].sum())
                 monthly.setdefault((date.year,date.month),[]).append(mean)
     expected={key:float(np.mean(values)) for key,values in monthly.items()}
     compared=0;max_error=0.
@@ -139,30 +148,103 @@ def verify_storage_change(task, cfg, paths):
     from input_streams import date_tuple
     rule=dict(cfg.get('inherit',{}),**cfg['rules'][0])
     output_name=task['compound'].split('.')[1]
-    source_name={'dcw':'src','dsn':'sd'}[output_name]
+    weights = {'dcw': {'src': 1.}, 'dsn': {'sd': 1.},
+               'dslw': dict(zip(('swvl1', 'swvl2', 'swvl3', 'swvl4'), (.07, .21, .72, 1.89)))}[output_name]
     files=_primary_files(rule)
-    if len(files)!=1:raise ValueError('Storage audit requires one frozen annual primary file')
-    boundary=rule['land_boundary_records'][source_name]
+    boundary = rule.get('land_boundary_records', {})
+    initial_year = rule.get('missing_initial_storage_day')
     compared=0;maximum=0.;seen=[]
     with ExitStack() as stack:
-        source=stack.enter_context(netCDF4.Dataset(files[0]))
-        prior=stack.enter_context(netCDF4.Dataset(boundary['file']))
-        st=next(source[n] for n in ('time','time_counter') if n in source.variables)
-        dates=[date_tuple(d) for d in netCDF4.num2date(st[:],st.units,getattr(st,'calendar','standard'))]
-        indices={d:i for i,d in enumerate(dates)}
-        previous=np.ma.asarray(prior[source_name][boundary['index']],dtype='f8')
+        sources = {}
+        dates = None
+        for path in files:
+            source = stack.enter_context(netCDF4.Dataset(path))
+            st = next(source[n] for n in ('time','time_counter') if n in source.variables)
+            times = [date_tuple(d) for d in netCDF4.num2date(st[:], st.units, getattr(st,'calendar','standard'))]
+            if dates is not None and times != dates:
+                raise ValueError('Storage inputs have different dates')
+            dates = times
+            for name in weights.keys() & source.variables.keys():
+                if name in sources:
+                    raise ValueError(f'Duplicate storage input: {name}')
+                sources[name] = source[name]
+        if sources.keys() != weights.keys():
+            raise ValueError('Missing storage inputs for audit')
+        previous = None
+        if initial_year is None:
+            previous = sum(weight * np.ma.asarray(
+                stack.enter_context(netCDF4.Dataset(boundary[name]['file']))[name][boundary[name]['index']],
+                dtype='f8') for name, weight in weights.items())
+        elif dates[0][:3] != (initial_year, 1, 1):
+            raise ValueError('Unexpected initial storage date')
         for path in sorted(paths):
             output=stack.enter_context(netCDF4.Dataset(path));t=output['time'];v=output[output_name]
             for ti,date in enumerate(netCDF4.num2date(t[:],t.units,getattr(t,'calendar','standard'))):
-                key=date_tuple(date);si=indices[key]
-                current=np.ma.asarray(source[source_name][si],dtype='f8')
-                before=(previous if si==0 else np.ma.asarray(source[source_name][si-1],dtype='f8'))
-                want=(current-before)*1000.0
+                key=date_tuple(date);si=len(seen)
+                if si >= len(dates) or key != dates[si]:
+                    raise ValueError('Storage audit date mismatch')
+                current = sum(weight * np.ma.asarray(sources[name][si], dtype='f8') for name, weight in weights.items())
+                want = (np.ma.masked_all(current.shape) if previous is None else (current-previous)*1000.)
                 error=_compare_values(want,np.ma.asarray(v[ti]).reshape(want.shape),output_name)
-                maximum=max(maximum,error);compared+=want.size;seen.append(key)
+                previous=current
+                maximum=max(maximum,error);compared+=want.count();seen.append(key)
         if seen!=dates:raise ValueError('Storage audit does not cover every original daily record')
-    return dict(status='PASS',compared_values=compared,max_absolute_error=maximum,
-                scope='Every daily time and native cell; January 1 uses the pinned previous December 31 storage.')
+    return dict(status='PASS',compared_values=int(compared),max_absolute_error=maximum,
+                missing_initial_day=initial_year is not None, valid_days=len(seen)-int(initial_year is not None),
+                scope='Every daily time, native cell and missing-value mask.')
+
+
+def verify_ice_stress(task, cfg, paths):
+    """Check the point time, mask and two stress invariants on the native elements."""
+    from contextlib import ExitStack
+    from input_streams import date_tuple
+    rule = dict(cfg['inherit'], **cfg['rules'][0])
+    product = task['compound'].split('.')[1]
+    year = task['year']
+    patterns = {'11': rule['inputs'][0]['pattern'], '22': rule['sgm22_pattern']}
+    if product == 'sistressmax':
+        patterns['12'] = rule['sgm12_pattern']
+    rows = {}
+    with ExitStack() as stack:
+        for component, pattern in patterns.items():
+            directory = Path(rule['inputs'][0]['path'] if component == '11' else rule[f'sgm{component}_path'])
+            for source in directory.iterdir():
+                if not re.fullmatch(pattern, source.name):
+                    continue
+                ds = stack.enter_context(netCDF4.Dataset(source))
+                t = ds['time']
+                for i, date in enumerate(netCDF4.num2date(t[:], t.units, t.calendar)):
+                    if date.year == year:
+                        rows.setdefault(date_tuple(date), {})[component] = (ds['sgm'+component], i)
+        restart = rule.get('ice_stress_restart')
+        first = (year, 1, 1, 0, 0, 0)
+        if restart:
+            with netCDF4.Dataset(restart['area']) as ds:
+                area = np.asarray(ds['area'][0])
+            tri = np.loadtxt(rule['ice_stress_triangles'], skiprows=1, dtype=int)-1
+            open_water = np.all(area[tri] < 1e-6, axis=1)
+            rows[first] = {c: (stack.enter_context(netCDF4.Dataset(restart['sigma'+c]))['sigma'+c], 0)
+                           for c in patterns}
+        seen = []
+        compared = 0
+        maximum = 0.
+        for path in sorted(paths):
+            ds = stack.enter_context(netCDF4.Dataset(path))
+            t = ds['time']
+            for i, date in enumerate(netCDF4.num2date(t[:], t.units, t.calendar)):
+                key = date_tuple(date)
+                fields = {c: np.ma.asarray(v[j], dtype='f8') for c, (v, j) in rows[key].items()}
+                expected = ((fields['11']+fields['22'])/2 if product == 'sistressave' else
+                            np.hypot((fields['11']-fields['22'])/2, fields['12']))
+                if restart and key == first:
+                    expected = np.ma.masked_where(open_water, expected)
+                maximum = max(maximum, _compare_values(expected, ds[product][i], product))
+                compared += expected.count()
+                seen.append(key)
+        if seen != [(year, m, 1, 0, 0, 0) for m in range(1, 13)]:
+            raise ValueError('Ice stress audit requires twelve month-start instants')
+    return dict(status='PASS', compared_values=int(compared), max_absolute_error=maximum,
+                scope='Every sea-ice stress value and mask at the twelve original month-start instants.')
 
 
 def verify_daily_ice_volume(task, cfg, paths):

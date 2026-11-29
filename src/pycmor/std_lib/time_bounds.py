@@ -58,13 +58,13 @@ _TEMPORAL_SHAPE_TO_MHB = _load_temporal_shape_to_must_have_bounds()
 def _axis_must_have_bounds(rule: Rule) -> bool:
     """Return True if the axis for this rule's variable requires bounds
     per CMIP7_coordinate.json (via the DReq's ``temporal_shape``).
-    Defaults to True on any lookup failure so we err on the side of
-    preserving bnds.
+    If the temporal shape is absent, an explicit point cell method still
+    identifies the point time axis.
     """
     drv = getattr(rule, "data_request_variable", None)
     tshape = (getattr(drv, "temporal_shape", None) or "").strip() if drv else ""
     if not tshape or tshape.lower() == "none":
-        return True
+        return "time: point" not in (getattr(drv, "cell_methods", "") or "").lower()
     val = _TEMPORAL_SHAPE_TO_MHB.get(tshape, "yes")
     return val != "no"
 
@@ -75,8 +75,8 @@ def time_bounds(ds: xr.Dataset, rule: Rule) -> xr.Dataset:
 
     Time bounds are set according to the following logic:
 
-    - For instantaneous time method: bounds span the period and time sits at its start;
-      axes with must_have_bounds="no" drop them again
+    - Subdaily point samples keep their observation times. Other instantaneous
+      products use period starts. Point axes omit bounds when requested.
     - For mean time method: bounds span the averaging interval (delta > 0)
     - For climatology: no bounds are created
     - Uses approx_interval from rule to determine appropriate bounds
@@ -118,7 +118,7 @@ def time_bounds(ds: xr.Dataset, rule: Rule) -> xr.Dataset:
     time_bounds_label = f"{time_label}_{bounds_dim_label}"
 
     approx_interval = getattr(rule, "approx_interval", None)
-    time_method = getattr(rule, "time_method", None) or ds.attrs.get("time_method", "mean")
+    time_method = (getattr(rule, "time_method", None) or ds.attrs.get("time_method", "mean")).lower()
 
     # Auto-detect tpt (time:point) variants from the data request's cell_methods.
     # wcrp_cmip7 TIME001 reads cell_methods directly: if it contains "time: point",
@@ -229,6 +229,11 @@ def time_bounds(ds: xr.Dataset, rule: Rule) -> xr.Dataset:
     # skipped for instantaneous time (the point IS the value).
     if time_bounds_label in ds.variables:
         logger.info(f"  using existing bounds: {time_bounds_label}")
+        if time_method == "instantaneous" and not _axis_must_have_bounds(rule):
+            ds = ds.drop_vars(time_bounds_label)
+            ds[time_label].attrs.pop("bounds", None)
+            _force_canonical_time_encoding(ds, time_label)
+            return ds
         if time_method != "instantaneous" and len(time_values) >= 1:
             existing_bnds = ds[time_bounds_label].values
             if existing_bnds.ndim == 2 and existing_bnds.shape[1] == 2:
@@ -293,11 +298,13 @@ def time_bounds(ds: xr.Dataset, rule: Rule) -> xr.Dataset:
     }
     wcrp_treats_as_instantaneous = time_method == "instantaneous" or (freq and freq not in _WCRP_AVG_FREQS)
 
-    if wcrp_treats_as_instantaneous and len(time_values) >= 1:
-        # Build period bnds via _create_mean_bounds (it snaps to
-        # frequency boundaries for yearly via the dedicated helper, and
-        # for monthly / decadal / hourly via approx_interval) and pin
-        # time to bnds[:, 0] = period_start.
+    if time_method == "instantaneous" and freq.removesuffix("Pt") in {"subhr", "1hr", "3hr", "6hr"}:
+        # The model supplied these observation times. A centred interval's
+        # lower edge would move them another half step on every save pass.
+        bounds_data = np.column_stack([time_values, time_values])
+        new_time_values = None
+    elif wcrp_treats_as_instantaneous and len(time_values) >= 1:
+        # Calendar-period products use the beginning of their period.
         try:
             bounds_data = _create_mean_bounds(time_values, approx_interval, rule=rule)
             new_time_values = bounds_data[:, 0]
@@ -386,16 +393,11 @@ def time_bounds(ds: xr.Dataset, rule: Rule) -> xr.Dataset:
 
     logger.info(f"  set {time_bounds_label}{bounds.shape}, " f"range: {bounds.values[0][0]} to {bounds.values[-1][-1]}")
 
-    # If the CMIP7 axis for this variable has must_have_bounds="no"
-    # (i.e. time1 for temporal_shape="time-point"), drop the freshly-built
-    # bnds and clear the parent's ``bounds`` attribute now. Keeping the
-    # flow up to here means time got realigned to period_start via the
-    # wcrp_treats_as_instantaneous branch; only the on-disk bnds are
-    # elided. See _axis_must_have_bounds docstring.
+    # Point axes omit bounds from the file as specified by the CMIP tables.
     if not _axis_must_have_bounds(rule):
         logger.info(
             f"  temporal_shape maps to axis with must_have_bounds='no'; "
-            f"dropping {time_bounds_label} after time realignment"
+            f"dropping {time_bounds_label}"
         )
         if time_bounds_label in ds.variables:
             ds = ds.drop_vars(time_bounds_label)
@@ -962,11 +964,8 @@ def _looks_monthly(rule, approx_interval):
     ``approx_interval`` in the [28, 32] day band, or ``mon`` as the data
     request or rule frequency.
 
-    Instantaneous (tpt, ``time: point``) rules are excluded. timeavg hands
-    them over with ``time_method="INSTANTANEOUS"``, which this module does not
-    recognise and treats as mean, so without the exclusion a one-record tpt
-    file would get month bounds and its sample moved to mid-month
-    (sistressave: 1850-02-01 became 1850-02-15).
+    A single monthly point sample already identifies its observation time.
+    Month bounds here would move it away from that instant.
     """
     drv = getattr(rule, "data_request_variable", None) if rule is not None else None
     cm = (getattr(drv, "cell_methods", "") or "").lower() if drv is not None else ""

@@ -36,8 +36,9 @@ def to_g150(values, cell, flat, how='mean'):
     (one sea value at coasts and the ice edge), the maximum for maximum
     statistics, and the direction of the mean unit vector for directions.
     """
-    values = np.asarray(values, dtype=np.float32)
-    full = np.full((values.shape[0], 181 * 360), np.nan, dtype=np.float32)
+    dtype = np.float64 if how == 'direction' else np.float32
+    values = np.asarray(values, dtype=dtype)
+    full = np.full((values.shape[0], 181 * 360), np.nan, dtype=dtype)
     full[:, flat] = values[:, cell]
     full = full.reshape(-1, 181, 360)
     a, b = full[:, :-1], full[:, 1:]
@@ -45,9 +46,13 @@ def to_g150(values, cell, flat, how='mean'):
         if how == 'maximum':
             return np.fmax(a, b)
         if how == 'direction':
-            sin = np.nanmean(np.stack([np.sin(np.radians(a)), np.sin(np.radians(b))]), 0)
-            cos = np.nanmean(np.stack([np.cos(np.radians(a)), np.cos(np.radians(b))]), 0)
-            return (np.degrees(np.arctan2(sin, cos)) % 360).astype(np.float32)
+            # For two equally weighted directions the circular mean is halfway
+            # along the shorter arc. Computing that arc avoids cancellation.
+            arc = (b - a + 180.) % 360. - 180.
+            opposite = np.isclose(np.abs(arc), 180., rtol=0., atol=1e-12)
+            middle = np.where(opposite, np.nan, a + arc / 2.)
+            direction = np.where(np.isnan(a), b, np.where(np.isnan(b), a, middle))
+            return (direction % 360.).astype(np.float32) % np.float32(360.)
         return np.where(np.isnan(a), b, np.where(np.isnan(b), a, (a + b) / 2))
 
 
@@ -94,7 +99,9 @@ def select_wave_variable(data, rule):
     if rule.get('lr_wave_cosine'):
         # Missing (ice) months stay missing: XIOS propagates the -999 of the
         # direction into its sine and cosine.
-        da = (np.degrees(np.arctan2(da, data[rule.lr_wave_cosine])) % 360).rename(rule.model_variable)
+        sine, cosine = da.astype('float64'), data[rule.lr_wave_cosine].astype('float64')
+        angle = np.degrees(np.arctan2(sine, cosine)) % 360.
+        da = angle.where((sine != 0) | (cosine != 0)).rename(rule.model_variable)
         da.attrs = {'units': 'degree'}
     if rule.get('lr_wave_window_end'):
         bounds = data[data.time.attrs.get('bounds') or data.time.encoding.get('bounds', 'time_bounds')]

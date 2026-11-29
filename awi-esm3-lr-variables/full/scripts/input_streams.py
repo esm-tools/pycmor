@@ -111,7 +111,7 @@ def _cover(dates, year, calendar, monthly_points=False):
     return frequency
 
 
-def validate_input_streams(files, years, target_frequency, monthly_points=False):
+def validate_input_streams(files, years, target_frequency, monthly_points=False, restart_point=None):
     """Return stream metadata after checking full, synchronized source coverage.
 
     ``years`` is an iterable of target years. Streams are distinguished by
@@ -147,6 +147,10 @@ def validate_input_streams(files, years, target_frequency, monthly_points=False)
     for name, chunks in sorted(streams.items()):
         chunks.sort(key=lambda c: c[0][0])
         dates = [d for chunk, _, _ in chunks for d in chunk]
+        if restart_point is not None:
+            if not monthly_points or restart_point != (years[0], 1, 1, 0, 0, 0):
+                raise ValueError('Invalid monthly restart point')
+            dates.insert(0, restart_point)
         if dates != sorted(dates) or len(dates) != len(set(dates)):
             raise ValueError(f'Duplicate or non-monotonic timestamps within stream {name}')
         schema = chunks[0][1]

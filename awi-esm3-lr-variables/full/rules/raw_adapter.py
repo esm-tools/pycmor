@@ -339,23 +339,53 @@ def register_derived_pipelines(profile, campaign):
     derive('lr_monthly', 'lr_lowest_model_level', replace_or_insert('transform_and_lowest_level'))
 
 
-def verify_recom_production(rule):
-    """Bind net N/Fe production to this leg's actual namelist, not assumptions."""
+def recom_namelist_source(pin=Path):
+    """Locate REcoM settings attributable to this exact experiment and leg."""
+    leg = EXP / f'run_{PERIOD}'
+    shared = EXP / 'config/fesom/namelist.recom'
+    dated = shared.with_name(f'namelist.recom_{PERIOD}')
+    archived = ARCHIVED_FILES.get('namelist.recom')
+    candidates = [leg / 'config/fesom/namelist.recom']
+    if archived:
+        candidates.append(Path(archived))  # checksum verified by archived_context
+    candidates.extend((leg / 'work/namelist.recom', dated))
+    outside = None
+    for path in candidates:
+        if not path.is_file():
+            continue
+        resolved = path.resolve()
+        if (resolved.is_relative_to(leg.resolve()) or
+                resolved == dated.absolute() or (archived and resolved == Path(archived).resolve())):
+            return pin(path)
+        # An undated shared link can change at the next leg. It needs independent evidence.
+        if not shared.is_file() or resolved != shared.resolve():
+            outside = path
+    if shared.is_file():
+        # ESM-Tools can record the checksum of the file actually staged in work/.
+        # An undated experiment copy alone cannot establish the historical settings.
+        pattern = f'{EXP.name}_*compute_filelist_{PERIOD}.yaml'
+        checksums = set()
+        for manifest in (EXP / 'log').glob(pattern):
+            entries = yaml.safe_load(manifest.read_text()) or {}
+            entry = (entries.get('fesom') or {}).get('recom') or {}
+            if entry.get('target') and Path(entry['target']) == leg / 'work/namelist.recom' and entry.get('checksum'):
+                checksums.add(str(entry['checksum']).lower())
+        if checksums:
+            checked = pin(shared)
+            if checksums != {hashlib.md5(checked.read_bytes(), usedforsecurity=False).hexdigest()}:
+                raise ValueError(f'Experiment REcoM namelist differs from the checksum for {PERIOD}: {shared}')
+            return checked
+    if outside:
+        raise ValueError(f'Net REcoM production namelist points outside the requested leg: {outside}')
+    raise ValueError(f'Net REcoM production requires actual leg namelist for {PERIOD}: {candidates[0]}')
+
+
+def verify_recom_production(rule, namelist=None):
+    """Bind net N/Fe production to the same bytes the worker will use."""
     kind = rule.get('lr_recom_production')
     if not kind:
         return
-    leg = EXP / f'run_{PERIOD}'
-    path = leg / 'config/fesom/namelist.recom'
-    if not path.is_file():
-        archived = ARCHIVED_FILES.get('namelist.recom')
-        if archived:
-            path = Path(archived)
-        else:
-            path = leg / 'work/namelist.recom'
-            if path.is_file() and not path.resolve().is_relative_to(leg.resolve()):
-                raise ValueError(f'Net REcoM production namelist points outside the requested leg: {path}')
-    if not path.is_file():
-        raise ValueError(f'Net REcoM production requires actual leg namelist: {path}')
+    path = namelist if namelist is not None else recom_namelist_source()
     text = '\n'.join(line.split('!', 1)[0] for line in path.read_text().splitlines())
     def scalar(key):
         values = re.findall(r'^\s*' + re.escape(key) + r'\s*=\s*([^,\s/]+)', text, re.I | re.M)
@@ -407,9 +437,9 @@ def verify_recom_production(rule):
                        json.dumps(evidence, sort_keys=True)).strip()
 
 
-def materialize(rule, gridpaths):
+def materialize(rule, gridpaths, *, namelist=None):
     rule=copy.deepcopy(rule)
-    verify_recom_production(rule)
+    verify_recom_production(rule, namelist)
     # A monthly product may be averaged from a daily stream (lr_source_frequency).
     source_frequency = rule.get('lr_source_frequency', rule['compound_name'].split('.')[-2])
     check_time = {'day': check_days, '3hr': check_points}.get(source_frequency, check_months)

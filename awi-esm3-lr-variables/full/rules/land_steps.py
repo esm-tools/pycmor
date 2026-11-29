@@ -23,7 +23,7 @@ def _storage(data, model_variable, rule):
         return data['src'].astype('float64') * 1000.0
     if model_variable == 'sd':
         return data['sd'].astype('float64') * 1000.0 * float(rule.get('layer_thickness', 1.0)) * float(rule.get('scale_factor', 1.0))
-    soil = sum(data[f'swvl{i}'] * depth for i, depth in
+    soil = sum(data[f'swvl{i}'].astype('float64') * depth for i, depth in
                enumerate((0.07, 0.21, 0.72, 1.89), start=1)) * 1000.0
     if model_variable == 'soil_moisture':
         return soil
@@ -42,7 +42,8 @@ def compute_temporal_diff_with_boundary(data, rule):
     model_variable = rule.get('model_variable')
     records = rule.get('land_boundary_records')
     names = storage_variables(model_variable)
-    if not records or set(records) != set(names):
+    initial_year = rule.get('missing_initial_storage_day')
+    if initial_year is None and (not records or set(records) != set(names)):
         raise ValueError('Missing validated previous-day storage inputs')
     if 'time' not in data.dims or not data.sizes['time']:
         raise ValueError('Current-year storage has no time axis')
@@ -50,6 +51,14 @@ def compute_temporal_diff_with_boundary(data, rule):
     target_year = int(rule.get('year_start', rule.get('year')))
     if int(data.time.dt.year.values[0]) != target_year:
         raise ValueError('Current storage does not start in the requested year')
+    if initial_year is not None:
+        if (records or initial_year != target_year or int(data.time.dt.month.values[0]) != 1
+                or int(data.time.dt.day.values[0]) != 1):
+            raise ValueError('Invalid missing initial storage day')
+        storage = _storage(data, model_variable, rule)
+        difference = storage - storage.shift(time=1)
+        difference.attrs.update(units='kg m-2')
+        return difference.to_dataset(name=model_variable)
     previous = {}
     for name in names:
         entry = records[name]

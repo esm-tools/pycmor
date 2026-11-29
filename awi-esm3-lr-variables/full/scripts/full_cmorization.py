@@ -90,7 +90,7 @@ def load_config(path):
     for key in ('repo', 'python', *sorted(required), 'experiment',
                 'model_level_table', 'basin_mask_file', 'hr_reference_manifest',
                 'cmip7_tables_path', 'aicc_grid_config', 'aicc_vertical_config', 'source_audit_report',
-                'data_request_file', 'field_capacity_context'):
+                'data_request_file', 'field_capacity_context', 'data_root'):
         if config.get(key):
             value = Path(os.path.expandvars(config[key])).expanduser()
             # Resolving a venv's python symlink would bypass that environment.
@@ -117,6 +117,9 @@ def load_config(path):
     # Earlier campaigns only inform the packing of products into array tasks.
     config['batch_cost_history'] = [str((path.parent / Path(os.path.expandvars(p)).expanduser()).resolve())
                                     for p in config['batch_cost_history']]
+    for flag in ('explicit_south30', 'use_checkout_code'):
+        if flag in config and not isinstance(config[flag], bool):
+            raise ValueError(f'{flag} must be a JSON boolean')
     if not isinstance(config['allow_dirty'], bool):
         raise ValueError('allow_dirty must be a JSON boolean')
     if 'aicc' in config.get('qc_tests', []):
@@ -186,6 +189,53 @@ def stamp():
 def file_state(paths):
     return {str(p): [Path(p).stat().st_size, Path(p).stat().st_mtime_ns]
             for p in sorted(set(map(str, paths)))}
+
+
+class LegInputs:
+    """Keep the staged model inputs a campaign actually needs after run-directory cleanup."""
+
+    def __init__(self, campaign, leg):
+        self.leg = leg
+        self.directory = campaign / 'reproduce/model_inputs'
+        self.files = {}
+
+    def pin(self, source, relative):
+        target = self.directory / relative
+        if relative not in self.files:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(target.name + '.tmp')
+            try:
+                before = file_state([source])
+                shutil.copy2(source, temporary)
+                if file_state([source]) != before:
+                    raise ValueError(f'Staged model input changed while being copied: {source}')
+                checksum = digest(temporary)
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
+            self.files[relative] = dict(source=str(source), state=before[str(source)], sha256=checksum)
+        return target
+
+    def bind_task(self, doc, inputs):
+        bound = []
+        directories = {}
+        for name in inputs:
+            path = Path(name)
+            if not path.is_relative_to(self.leg.parent):
+                bound.append(name)
+                continue
+            parts = path.relative_to(self.leg.parent).parts
+            if len(parts) < 2 or not re.fullmatch(r'run_\d{8}-\d{8}', parts[0]):
+                bound.append(name)
+                continue
+            # A decadal window can depend on evidence from more than one leg.
+            prefix = Path() if parts[0] == self.leg.name else Path(parts[0])
+            bound.append(str(self.pin(path, str(prefix.joinpath(*parts[1:])))))
+            directories[str(self.leg.parent/parts[0]) + '/'] = str(self.directory/prefix) + '/'
+        if directories:
+            # Some steps use a directory and pattern to read the pinned files.
+            doc = remap_strings(doc, directories.items())
+        return doc, bound
 
 
 def select_leg(experiment, requested):
@@ -373,6 +423,15 @@ def prune_unused_inherited_basin_mask(doc):
     doc['inherit'].pop('basin_mask_file')
 
 
+def starts_at_branch(metadata, year):
+    """Use the experiment branch date, independently of the selected output window."""
+    branch = metadata.get('branch_time_in_child')
+    if branch is None or not metadata.get('time_units'):
+        return False
+    date = netCDF4.num2date(branch, metadata['time_units'], metadata.get('calendar', 'proleptic_gregorian'))
+    return (date.year, date.month, date.day, date.hour, date.minute, date.second, date.microsecond) == (year, 1, 1, 0, 0, 0, 0)
+
+
 def dependencies(doc, year, repointer, config=None):
     """Pin primary AND secondary inputs; no wildcard may read another leg."""
     from input_streams import validate_input_streams, validate_previous_day
@@ -386,6 +445,9 @@ def dependencies(doc, year, repointer, config=None):
     effective = dict(doc['inherit'], **r)
     paths = set()
     primary_files = set()
+    name = r['compound_name'].split('.')[1]
+    branch_year = starts_at_branch(effective, year)
+    restart_point = None
     target_frequency = r['compound_name'].split('.')[-2]
     # XIOS stamps a monthly instant at 0Z on the 1st of the FOLLOWING month, so
     # the year-Y file holds Feb 1 Y .. Jan 1 Y+1 and January 1 Y is in the Y-1
@@ -412,12 +474,17 @@ def dependencies(doc, year, repointer, config=None):
         primary_files.update(files)
         # Derived pipelines may use a placeholder model_variable: check in execution.
         if '/outdata/' in inp['path'] and all(p.suffix == '.nc' for p in files) and target_frequency != 'fx':
-            streams = validate_input_streams(files, [year], target_frequency, monthly_points=previous_year)
+            if (branch_year and previous_year and name in ('sistressave', 'sistressmax')
+                    and len(files) == 1 and files[0].name == f'sgm11_inst.fesom.{year}.nc'):
+                restart = module(RULES/'ice_stress_restart.py', 'lr_ice_stress_restart')
+                paths.update(restart.configure(doc, config or {}, year))
+                restart_point = (year, 1, 1, 0, 0, 0)
+            streams = validate_input_streams(files, [year], target_frequency, monthly_points=previous_year,
+                                             restart_point=restart_point)
             steps=[s for p in doc.get('pipelines',[]) if p['name'] in r.get('pipelines',[]) for s in p.get('steps',[])]
             if any('compute_square' in s for s in steps) and any(
                     stream['frequency'] in ('yr','mon') for stream in streams.values()):
                 raise ValueError('MISSING_FREQUENCY: mean of squares cannot be recovered by squaring monthly means')
-    name = r['compound_name'].split('.')[1]
     if name in ('dslw', 'dsw', 'mrtws', 'mrsow', 'dcw', 'dsn'):
         if name in ('dcw', 'dsn'):
             required = ['src'] if name == 'dcw' else ['sd']
@@ -439,12 +506,17 @@ def dependencies(doc, year, repointer, config=None):
                 if not current.name.endswith(suffix):
                     raise ValueError(f'UNRESOLVED_BOUNDARY_FILENAME: {current.name}')
                 prior = current.with_name(current.name[:-len(suffix)] + f'_{year-1}-{year-1}.nc')
-                if not prior.is_file():
-                    raise ValueError(f'MISSING_PREVIOUS_DAY: December 31 {year-1}: {prior}')
                 previous.append(prior)
-            r['land_boundary_records'] = validate_previous_day(
-                sorted(primary_files), previous, year, required)
-            paths.update(previous)
+            absent = [p for p in previous if not p.is_file()]
+            if absent:
+                if not branch_year or name not in ('dcw', 'dsn', 'dslw'):
+                    raise ValueError(f'MISSING_PREVIOUS_DAY: December 31 {year-1}: {absent[0]}')
+                r['missing_initial_storage_day'] = year
+                r.setdefault('variable_attributes', {})['history'] = (
+                    f'The {year}-01-01 change is missing because the previous daily mean storage was unavailable.')
+            else:
+                r['land_boundary_records'] = validate_previous_day(sorted(primary_files), previous, year, required)
+                paths.update(previous)
             changed = 0
             # Copy pipeline objects: other rules in the same tier must not inherit
             # this rule's boundary step through a shallow template reference.
@@ -468,6 +540,9 @@ def dependencies(doc, year, repointer, config=None):
             files = matching(effective[base], pattern)
             if not files:
                 raise ValueError('MISSING_SECONDARY: '+str(Path(effective[base])/pattern))
+            if previous_year and key in ('sgm22_pattern', 'sgm12_pattern'):
+                validate_input_streams(sorted(primary_files | set(files)), [year], 'mon',
+                                       monthly_points=True, restart_point=restart_point)
             paths.update(files)
         if key.endswith('_file') and isinstance(val,str) and val.startswith('/'):
             files = tuple(Path(val).parent.glob(Path(val).name)) if '*' in val else (Path(val),)
@@ -571,6 +646,19 @@ def build_catalog(config, experiment, period, identity, campaign):
     if archived is not None:
         raw_config['_archived_files'] = {k:v['path'] for k,v in archived['files'].items()}
     raw.configure(campaign, repo, experiment, period, raw_config)
+    leg_inputs = LegInputs(campaign, experiment / f'run_{period}')
+
+    @lru_cache(maxsize=1)
+    def frozen_recom_namelist():
+        def pin(source):
+            relative = 'config/fesom/namelist.recom'
+            target = leg_inputs.pin(source, relative)
+            evidence = (archived or {}).get('files', {}).get('namelist.recom')
+            if evidence and source == Path(evidence['path']) and leg_inputs.files[relative]['sha256'] != evidence['sha256']:
+                raise ValueError(f'Archived REcoM namelist changed during planning: {source}')
+            return target
+        return raw.recom_namelist_source(pin)
+
     # Index each archive once, rather than stat'ing decades of files per rule.
     source_index={c:sorted((experiment/'outdata'/c).glob('*.nc')) for c in ('oifs','fesom')}
     source_index['lpj_guess']=sorted((experiment/'outdata/lpj_guess'/period).glob('*.out'))
@@ -679,6 +767,10 @@ def build_catalog(config, experiment, period, identity, campaign):
         if unknown:
             raise ValueError(f'Unknown requested_products: {sorted(unknown)}')
         scope = set(requested_products)
+        if config.get('explicit_south30'):
+            # Regional subsets read the corresponding validated global file.
+            scope.update(name.rsplit('.', 1)[0]+'.glb' for name in requested_products
+                         if name.endswith('.30S-90S') and name.rsplit('.', 1)[0]+'.glb' in metadata)
     # A stand-alone year cannot represent the leg's multi-year products.
     outside_window = {name for name in scope if config.get('processing_year') is not None
                       and (name.split('.')[2].startswith('tclm-') or name.split('.')[-2] == 'dec')}
@@ -818,7 +910,8 @@ def build_catalog(config, experiment, period, identity, campaign):
                 if original.get('lr_group') == 'requested_land':
                     group, r = requested_land.materialize(original, raw, grid, full_grid, config)
                 else:
-                    group, r = raw.materialize(original,grid)
+                    namelist = frozen_recom_namelist() if original.get('lr_recom_production') else None
+                    group, r = raw.materialize(original, grid, namelist=namelist)
                 if group == 'icebergs':
                     iceberg.validate_rule(r)
                 if r.get('vector_partner_pattern'):
@@ -890,6 +983,11 @@ def build_catalog(config, experiment, period, identity, campaign):
                 key = f'{year}__{compound}'
                 good['doc']['inherit']['output_directory'] = str(campaign)
                 target = campaign/'recipes'/f'{key}.yaml'
+                if config.get('use_checkout_code'):
+                    good['doc'] = remap_strings(good['doc'], [
+                        (str(campaign/'reproduce/full_workflow'), str(ROOT)),
+                        (f'script://{campaign}/reproduce/', f'script://{RULES}/')])
+                good['doc'], good['inputs'] = leg_inputs.bind_task(good['doc'], good['inputs'])
                 target.write_text(yaml.safe_dump(good['doc'],sort_keys=False))
                 task = {k:v for k,v in good.items() if k not in ('doc','status')}
                 task.update(key=key,recipe=str(target),recipe_sha256=digest(target),
@@ -899,6 +997,11 @@ def build_catalog(config, experiment, period, identity, campaign):
                 if 'window_start' in good:
                     row.update(window_start=good['window_start'], window_end=good['window_end'])
             rows.append(row)
+    if config.get('explicit_south30'):
+        support_module('explicit_south30').add_tasks(tasks, rows, campaign, digest)
+    if leg_inputs.files:
+        write(campaign/'reproduce/model_inputs.json', dict(experiment=str(experiment), period=period,
+                                                         files=leg_inputs.files))
     return tasks, rows, len(full_compounds)
 
 
@@ -918,6 +1021,11 @@ def plan(args, config):
         raise ValueError('Results must be outside the source repository and not its ancestor')
     if result_root == experiment or experiment in result_root.parents or result_root in experiment.parents:
         raise ValueError('Results must not overlap the source experiment')
+    if config.get('data_root'):
+        data_root = Path(config['data_root']).resolve()
+        for protected in (repo, experiment, result_root):
+            if data_root == protected or data_root in protected.parents or protected in data_root.parents:
+                raise ValueError('The separate NetCDF root must be outside inputs, code and run records')
     selection = select_leg(experiment,args.leg)
     period = selection['period']
     identity = identify(experiment,period,config)
@@ -930,7 +1038,8 @@ def plan(args, config):
         archived = support_module('archived_context').load_context(experiment, period, config)
         if archived is not None:
             metadata_paths.extend([Path(archived['context_path']), Path(archived['original_plan'])])
-            metadata_paths.extend(Path(v['path']) for v in archived['files'].values())
+            # This namelist is checked at planning and frozen in reproduction evidence.
+            metadata_paths.extend(Path(v['path']) for k,v in archived['files'].items() if k != 'namelist.recom')
         if config.get('hr_reference_manifest'):
             metadata_paths.append(Path(config['hr_reference_manifest']))
         if config.get('data_request_file'):
@@ -983,6 +1092,16 @@ def plan(args, config):
             required={'source_id','experiment_id','forcing_year'}
             if not required <= config.get('metadata_overrides',{}).keys():
                 raise ValueError('For another experiment type, metadata_overrides must explicitly set source_id, experiment_id and forcing_year (null for historical)')
+        if config.get('data_root'):
+            final = Path(config['data_root'])/expkey/period/'MIP-DRS7'
+            if final.is_dir() and any(final.iterdir()):
+                raise ValueError(f'NetCDF destination already contains data: {final}')
+            final.mkdir(parents=True, exist_ok=True)
+            link = campaign/'MIP-DRS7'
+            if not link.is_symlink():
+                link.symlink_to(final, target_is_directory=True)
+            if link.resolve() != final.resolve():
+                raise ValueError(f'Run record points to another NetCDF destination: {link}')
         tasks, coverage, full_count = build_catalog(config,experiment,period,identity,campaign)
         write(campaign/'tasks.json',tasks)
         write(campaign/'coverage.json',coverage)
@@ -1042,6 +1161,42 @@ def validate_output(task, recipe, output):
                 publication_ready=False)
 
 
+def validate_subdaily_point_times(task, rule, dates):
+    """Compare the delivered point times to the primary model stream, including year boundaries."""
+    chunks = []
+    for path in map(Path, task['inputs']):
+        if not any(path.parent == Path(spec['path']) and re.fullmatch(spec['pattern'], path.name)
+                   for spec in rule['inputs']):
+            continue
+        header = nc_header(path)
+        if rule['model_variable'] not in header['variables']:
+            continue
+        if rule.get('lr_wave_window_end'):
+            # WAM stores window maxima at the midpoint; the product reports the window end.
+            if not header.get('bounds'):
+                raise ValueError(f'{path}: missing model time bounds for the wave maximum')
+            chunks.append([end for _, end in header['bounds']])
+        else:
+            chunks.append(header['dates'])
+    if not chunks or not all(chunks):
+        raise ValueError(f"{task['compound']}: missing pinned primary time stream for {rule['model_variable']}")
+    source = [date for chunk in sorted(chunks, key=lambda c: c[0]) for date in chunk]
+    if source != sorted(set(source)):
+        raise ValueError(f"{task['compound']}: duplicate or non-monotonic model point times")
+    if len(source) > len(dates):
+        # When sampling a faster stream, timeavg takes the first sample in each bin.
+        hours = int(task['compound'].split('.')[-2][:-2])
+        first = {}
+        for date in source:
+            first.setdefault((*date[:3], date[3] // hours), date)
+        source = list(first.values())
+    if len(source) != len(dates):
+        raise ValueError(f"{task['compound']}: expected {len(source)} model point times, found {len(dates)}")
+    for i, (actual, original) in enumerate(zip(dates, source)):
+        if actual != original:
+            raise ValueError(f"{task['compound']}: point time {i} differs from the model: {actual} vs {original}")
+
+
 def validate_grid_output(task, expected, rule, files, metadata):
     from cf_units import Unit
 
@@ -1097,6 +1252,11 @@ def validate_grid_output(task, expected, rule, files, metadata):
             files, task['window_start'], task['window_end'])
     elif freq!='fx':
         cover_dates(dates,task['year'],freq,calendar)
+        if freq in ('1hr', '3hr', '6hr') and compound.split('.')[2].startswith('tpt-'):
+            validate_subdaily_point_times(task, dict(expected, **rule), dates)
+        if rule.get('previous_year_input') and dates != [
+                (task['year'], month, 1, 0, 0, 0) for month in range(1, 13)]:
+            raise ValueError('Monthly point timestamps differ from the source month-start instants')
     return records
 
 
@@ -1165,7 +1325,20 @@ def run_one(campaign, task, config, runner=None):
     attempt=base/f'attempt_{len(list(base.glob("attempt_*")))+1:03d}'
     attempt.mkdir()
     recipe=yaml.safe_load(Path(task['recipe']).read_text())
-    recipe['inherit']['output_directory']=str(attempt)
+    checkout = Path(config['repo'])/'awi-esm3-lr-variables/full'
+    use_checkout = config.get('use_checkout_code', False)
+    rules = checkout/'rules' if use_checkout else campaign/'reproduce'
+    data_campaign = campaign
+    data_attempt = attempt
+    if config.get('data_root'):
+        data_campaign = (campaign/'MIP-DRS7').resolve(strict=True).parent
+        expected = Path(config['data_root']) / campaign.relative_to(config['results'])
+        if data_campaign != expected:
+            raise ValueError('NetCDF destination changed since planning')
+        data_attempt = data_campaign/'.staging'/task['key']/attempt.name
+        data_attempt.mkdir(parents=True, exist_ok=False)
+        recipe['inherit']['qc_report_directory'] = str(attempt)
+    recipe['inherit']['output_directory']=str(data_attempt)
     rp=attempt/'recipe.yaml';rp.write_text(yaml.safe_dump(recipe,sort_keys=False))
     scratch=attempt/'scratch';scratch.mkdir()
     env=dict(os.environ,PYTHONPATH=str(Path(config['repo'])/'src'),PYCMOR_HOME=config['repo'],
@@ -1191,21 +1364,33 @@ def run_one(campaign, task, config, runner=None):
     result=dict(key=task['key'],started=stamp(),status='FAILED',output=str(attempt),publication_ready=False)
     try:
         with (attempt/'conversion.log').open('w') as log:
-            cp = run_native_recipe(recipe, rp, config['python'], campaign/'reproduce/native_cli.py',
-                                   scratch, env, log, config['product_timeout_seconds'], runner)
+            if task['route'] == 'southern_subset':
+                program = (checkout if use_checkout else campaign/'reproduce/full_workflow')/'scripts/explicit_south30.py'
+                cp = subprocess.run([config['python'], str(program), str(campaign), task['key'], str(rp)],
+                                    env=env, stdout=log, stderr=subprocess.STDOUT,
+                                    timeout=config['product_timeout_seconds'])
+            else:
+                cp = run_native_recipe(recipe, rp, config['python'], rules/'native_cli.py',
+                                       scratch, env, log, config['product_timeout_seconds'], runner)
         result['exit_code']=cp.returncode
         if cp.returncode:
             raise ValueError(f'pycmor exit {cp.returncode}; see {attempt}/conversion.log')
-        validation=validate_output(task,rp,attempt)
+        validation=validate_output(task,rp,data_attempt)
         checks = support_module('supervisor_output')
         validation['formal_qc_reports'] = checks.verify_qc(
             validation['files'], attempt, recipe['inherit']['qc_tests'])
         validation['supervisor_source_check'] = checks.source_check(
             task, recipe, validation['files'])
-        if task['route']=='raw' or recipe['rules'][0].get('ocean_physics_operation'):
+        if task['route'] == 'southern_subset':
+            audit = read(attempt/'source_validation.json')
+            if not audit.get('compared_samples'):
+                raise ValueError('Missing comparison with checked global data')
+            validation['independent_source_check'] = audit
+            validation['independent_scientific_value_check'] = 'passed comparison with checked global product'
+        elif task['route']=='raw' or recipe['rules'][0].get('ocean_physics_operation'):
             # Existing independent source-value audit, including the seven repairs.
             with (attempt/'source_validation.log').open('w') as log:
-                cp=subprocess.run([config['python'],str(campaign/'reproduce/validate_product.py'),
+                cp=subprocess.run([config['python'],str(rules/'validate_product.py'),
                      str(rp),str(attempt/'source_validation.json')],env=env,stdout=log,stderr=subprocess.STDOUT,
                      timeout=config.get('validation_timeout_seconds',1800))
             if cp.returncode:
@@ -1217,9 +1402,17 @@ def run_one(campaign, task, config, runner=None):
                 else 'not performed: no independent source values compared')
         if file_state(task['input_state'])!=task['input_state']:
             raise ValueError('Source changed during conversion')
-        validation = support_module('output_layout').promote(campaign, attempt, validation)
+        validation = support_module('output_layout').promote(
+            campaign, attempt, validation, staging=data_attempt, destination=data_campaign)
+        if data_attempt != attempt:
+            # Other workers may still hold output in the same staging parent.
+            for directory in (data_attempt, data_attempt.parent, data_attempt.parent.parent):
+                try:
+                    directory.rmdir()
+                except OSError:
+                    break
         result.update(status='PASS',validation=validation,
-                      data_directory=str(campaign/'MIP-DRS7'))
+                      data_directory=str(data_campaign/'MIP-DRS7'))
     except Exception as e:
         result['error']=str(e)
     result['finished']=stamp()
@@ -1239,7 +1432,23 @@ def plan_task_batches(tasks, config, history_sources=(), done=()):
     batches = support_module('task_batches')
     history = batches.load_history([*config.get('batch_cost_history', []), *history_sources])
     costs = [(i, 1.0 if task['key'] in done else batches.cost(task, history)) for i, task in enumerate(tasks)]
-    return batches.plan_batches(costs, config.get('batch_products', 1), config.get('batch_target_seconds', 300))
+    max_products, seconds = config.get('batch_products', 1), config.get('batch_target_seconds', 300)
+    dependents = [(task['regional_source_key'], i) for i, task in enumerate(tasks)
+                  if task.get('regional_source_key')]
+    if not dependents:
+        return batches.plan_batches(costs, max_products, seconds)
+    indices = {task['key']: i for i, task in enumerate(tasks)}
+    families = defaultdict(list)
+    for parent, i in dependents:
+        if parent not in indices:
+            raise ValueError(f'Regional subset needs its global product: {parent}')
+        families[indices[parent]].append(i)
+    pairs = [[i, *children] for i, children in families.items()]
+    paired = {i for pair in pairs for i in pair}
+    groups = batches.plan_batches([(i, cost) for i, cost in costs if i not in paired], max_products, seconds)
+    weights = dict(costs)
+    groups.extend((pair, sum(weights[i] for i in pair)) for pair in pairs)
+    return sorted(groups, key=lambda group: -group[1])
 
 
 def work(campaign, shard, shards, batched=False):
@@ -1388,19 +1597,21 @@ def submit_workers(campaign, config):
         if not shards:
             report(campaign);raise ValueError('No supported products; no empty job submitted')
         extra=[]
-        if config.get('batch_products',1)>1:
+        if config.get('batch_products',1)>1 or any(t.get('regional_source_key') for t in tasks):
             # Products already converted (e.g. by the validation array) only need their skip check.
             done={t['key'] for t in tasks if (campaign/'status'/f"{t['key']}.json").is_file()
                   and read(campaign/'status'/f"{t['key']}.json").get('status')=='PASS'}
             groups=plan_task_batches(tasks,config,[campaign],done)
             write(campaign/'worker_batches.json',support_module('task_batches').describe(groups))
             shards=len(groups);extra=['--batched']
-        cmd=shlex.join([config['python'],str(campaign/'reproduce/full_cmorization.py'),'--worker',str(campaign),'--shards',str(shards),*extra])
+        driver = (Path(config['repo'])/'awi-esm3-lr-variables/full/scripts/full_cmorization.py'
+                  if config.get('use_checkout_code') else campaign/'reproduce/full_cmorization.py')
+        cmd=shlex.join([config['python'],str(driver),'--worker',str(campaign),'--shards',str(shards),*extra])
         job=batch(config,cmd,campaign/'logs/worker-%A_%a.log','cmor-full',
                   [f'--array=0-{shards-1}%{config["concurrency"]}'])
         # Record the worker submission even if report-job submission fails.
         write(marker,dict(workers=job,report=None,submitted=stamp()))
-        cmd=shlex.join([config['python'],str(campaign/'reproduce/full_cmorization.py'),'--report',str(campaign)])
+        cmd=shlex.join([config['python'],str(driver),'--report',str(campaign)])
         rep=batch(config,cmd,campaign/'logs/report-%j.log','cmor-report',[f'--dependency=afterany:{job}'])
         write(marker,dict(workers=job,report=rep,submitted=stamp()))
         print(f'Workers {job}; report {rep}; results {campaign}',flush=True)

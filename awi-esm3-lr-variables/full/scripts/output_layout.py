@@ -46,7 +46,7 @@ def write_json(path, value):
     temporary.replace(path)
 
 
-def promote(campaign, attempt, validation, prefixes=()):
+def promote(campaign, attempt, validation, prefixes=(), *, staging=None, destination=None):
     """Move validated files into <campaign>/MIP-DRS7, refusing any overwrite.
 
     Conversions and their QC run in an isolated attempt first. A same-filesystem
@@ -54,7 +54,9 @@ def promote(campaign, attempt, validation, prefixes=()):
     serializes the final collision check across concurrent conversion workers.
     """
     campaign, attempt = Path(campaign), Path(attempt)
-    pairs = [(Path(p), campaign / drs_relative(p, attempt))
+    staging = Path(staging) if staging is not None else attempt
+    destination = Path(destination) if destination is not None else campaign
+    pairs = [(Path(p), destination / drs_relative(p, staging))
              for p in validation['files']]
     if not pairs or len({target for _, target in pairs}) != len(pairs):
         raise ValueError('Missing or duplicate output paths')
@@ -74,7 +76,7 @@ def promote(campaign, attempt, validation, prefixes=()):
                 raise ValueError(f'Output changed after validation: {source}')
             if target.exists() or target.is_symlink():
                 raise FileExistsError(f'Refusing to overwrite CMIP output: {target}')
-            if stat.st_dev != campaign.stat().st_dev:
+            if stat.st_dev != destination.stat().st_dev:
                 raise ValueError('CMIP output and attempts must share a filesystem')
         try:
             for source, target in pairs:
@@ -84,7 +86,7 @@ def promote(campaign, attempt, validation, prefixes=()):
             for path, value in replacements.items():
                 write_json(path, value)
             write_json(attempt / 'output_layout.json', dict(
-                data_directory=str(campaign / 'MIP-DRS7'), files=mapping))
+                data_directory=str(destination / 'MIP-DRS7'), files=mapping))
         except Exception:
             for path, content in originals.items():
                 path.write_bytes(content)
@@ -93,7 +95,7 @@ def promote(campaign, attempt, validation, prefixes=()):
             raise
     for source, _ in pairs:
         parent = source.parent
-        while parent != attempt:
+        while parent != staging:
             try:
                 parent.rmdir()
             except OSError:

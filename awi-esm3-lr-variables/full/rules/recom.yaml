@@ -1101,6 +1101,24 @@ rules:
   comment: REcoM CMIP7 diagnostic (recom_cmip7_diags), gross PON deposition into the benthos (recom_sinking
     BotFlux). REcoM has no denitrification in this source (commented out even with NitrogenSS), so the
     denitrification term is zero.
+- name: exppob
+  compound_name: ocnBgchem.exppob.tavg-u-hxy-sea.mon.glb
+  model_variable: bflxN
+  expected_units: mmolN/m2/s
+  lr_scale: 6.25e-05
+  lr_units: mol m-2 s-1
+  lr_input:
+    component: fesom
+    pattern: bflxN\.fesom\.\d{4}\.nc$
+  comment: REcoM has no phosphorus tracer; particulate organic phosphorus deposition into the benthos is
+    diagnosed by the same Redfield ratio N:P=16 used for po4 (recom_sms_init REcoM_Phos_depth = DIN/16),
+    applied here to the PON flux into the benthos (bflxN, recom_cmip7_diags) instead of to the DIN
+    concentration. bflxN/16 * 1e-3 = bflxN * 6.25e-05.
+  variable_attributes:
+    comment: >-
+      Estimated particulate organic phosphorus flux reaching the seafloor from REcoM particulate
+      organic nitrogen flux (bflxN), assuming a fixed molar N:P ratio of 16:1.
+      REcoM does not carry a particulate phosphorus tracer.
 - name: expsiob
   compound_name: ocnBgchem.expsiob.tavg-u-hxy-sea.mon.glb
   model_variable: bflxSi

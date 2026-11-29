@@ -1278,6 +1278,12 @@ def global_mean(data, rule):
     if data.sizes[horizontal_dim] != cell_area.size:
         raise ValueError(f"{data.name} has {data.sizes[horizontal_dim]} cells, {grid_file} has {cell_area.size}")
 
+    if rule.get("south30_surface_mean", False):
+        with xr.open_dataset(grid_file) as mesh:
+            lat = np.asarray(mesh["lat"].values)
+        if lat.shape != cell_area.shape or not np.isfinite(lat).all():
+            raise ValueError("Regional mean requires a latitude for each area weight")
+        cell_area = np.where(lat <= -30.0, cell_area, 0.)
     weight = xr.DataArray(cell_area.astype(np.float64), dims=[horizontal_dim])
     valid = data.notnull()
     result = (data.where(valid, 0) * weight).sum(dim=horizontal_dim) / (valid * weight).sum(dim=horizontal_dim)

@@ -484,7 +484,10 @@ def run_compliance_checker(data, rule):
         rule_id = f"{compound}_{grid_label}" if grid_label else str(compound)
     else:
         rule_id = getattr(rule, "name", None) or cmor_var
-    out_json = Path(rule.output_directory) / f"qc_{rule_id}.json"
+    report_dir = getattr(rule, "qc_report_directory", None)
+    if not isinstance(report_dir, (str, os.PathLike)):
+        report_dir = rule.output_directory
+    out_json = Path(report_dir) / f"qc_{rule_id}.json"
     # Reflect the actual rule_id in the log header for grep-ability.
     table_id = rule_id
 

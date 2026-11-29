@@ -664,7 +664,6 @@ exclusions:
   ocnBgchem.dmso.tavg-ols-hxy-sea.mon.glb: {category: not_simulated, reason: "REcoM has no DMS: 0 hits for dms in fesom-2.8/src/recom/*.F90, no DMS stream in field_def_fesom.xml"}
   ocnBgchem.epp.tavg-d100m-hxy-sea.mon.glb: {category: not_simulated, reason: "REcoM has no phosphorus cycle/organic P (N,C,Si,Fe only); phosphate is only a DIN/16 diagnostic for MOCSY (recom_sms_init.F90:338-342)"}
   ocnBgchem.exparagob.tavg-u-hxy-sea.mon.glb: {category: not_simulated, reason: "no aragonite producers: recom_sms.F90:3393 \"Pteropods (aragonite shells - not in this model)\"; only calcite tracers PhyCalc/DetCalc/idetz2calc"}
-  ocnBgchem.exppob.tavg-u-hxy-sea.mon.glb: {category: not_simulated, reason: "REcoM has no phosphorus cycle/organic P (N,C,Si,Fe only); phosphate is only a DIN/16 diagnostic for MOCSY (recom_sms_init.F90:338-342)"}
   ocnBgchem.fg13co2.tavg-u-hxy-sea.mon.glb: {category: recom_configuration, reason: "marked not producible by Jan (brief); namelist.recom:57 ciso=.false."}
   ocnBgchem.fg14co2abio.tavg-u-hxy-sea.mon.glb: {category: recom_configuration, reason: "marked not producible by Jan (brief); namelist.recom:57 ciso=.false."}
   ocnBgchem.fgdms.tavg-u-hxy-sea.mon.glb: {category: not_simulated, reason: "REcoM has no DMS: 0 hits for dms in fesom-2.8/src/recom/*.F90, no DMS stream in field_def_fesom.xml"}

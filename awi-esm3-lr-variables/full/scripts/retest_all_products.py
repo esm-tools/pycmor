@@ -317,6 +317,10 @@ def submit(campaign, compounds=None, full_after_pass=False):
     manifest = f.read(dest / 'manifest.json')
     verify(manifest, campaign)
     requested = set(compounds or [t['compound'] for t in manifest['selected']])
+    # A regional subset and the global field it reads must share one worker.
+    parents = {t['regional_source_key'] for t in manifest['selected']
+               if t['compound'] in requested and t.get('regional_source_key')}
+    requested.update(t['compound'] for t in manifest['selected'] if t['key'] in parents)
     selected = [(i, t) for i, t in enumerate(manifest['selected']) if t['compound'] in requested]
     if not requested or {t['compound'] for _, t in selected} != requested:
         raise ValueError('Requested validation products are absent or blocked; no jobs submitted')
@@ -326,18 +330,20 @@ def submit(campaign, compounds=None, full_after_pass=False):
         if marker.exists():
             raise ValueError('Validation already submitted; inspect existing jobs first')
         config = manifest['config']
+        driver = (Path(config['repo'])/'awi-esm3-lr-variables/full/scripts/retest_all_products.py'
+                  if config.get('use_checkout_code') else dest/'retest_all_products.py')
         batches = None
-        if config.get('batch_products', 1) > 1:
+        if config.get('batch_products', 1) > 1 or any(t.get('regional_source_key') for _, t in selected):
             # Pack products into array tasks, longest expected group first.
             groups = f.plan_task_batches([t for _, t in selected], config, [campaign])
             batches = f.support_module('task_batches').describe(
                 [([selected[i][0] for i in items], seconds) for items, seconds in groups])
             f.write(dest / 'batches.json', batches)
-            command = shlex.join([config['python'], str(dest / 'retest_all_products.py'),
+            command = shlex.join([config['python'], str(driver),
                                   'batch-worker', str(campaign)])
             array = f'0-{len(batches["groups"]) - 1}%{config["concurrency"]}'
         else:
-            command = shlex.join([config['python'], str(dest / 'retest_all_products.py'),
+            command = shlex.join([config['python'], str(driver),
                                   'worker', str(campaign)])
             array = ','.join(str(i) for i, _ in selected) + f'%{config["concurrency"]}'
         job = f.batch(config, command, dest / 'logs/test-%A_%a.log', 'cmor-validate',
@@ -347,7 +353,7 @@ def submit(campaign, compounds=None, full_after_pass=False):
         if batches is not None:
             submission['batches'] = len(batches['groups'])
         f.write(marker, submission)
-        command = shlex.join([config['python'], str(dest / 'retest_all_products.py'),
+        command = shlex.join([config['python'], str(driver),
                               'gate', str(campaign)])
         gate_job = f.batch(config, command, dest / 'logs/gate-%j.log', 'cmor-validation-gate',
                            [f'--dependency=afterany:{job}'])
