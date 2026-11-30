@@ -4,7 +4,8 @@
 # LPJ-GUESS loader from examples/custom_steps.py. Land points go on the TL255
 # grid of the run's OIFS files, 0 over ocean (fractions of the whole grid
 # cell), then conservative remap to the regular N128 grid. remap_method
-# (REMAP_METHOD env var of run.sh): pycdo (default), xesmf or xcdat; remap_apply (REMAP_APPLY): numpy or xesmf, cdo_weights only.
+# (REMAP_METHOD env var of run.sh): pycdo (default), xesmf, xcdat, numpy or cdo_weights; REMAP_APPLY only for
+# cdo_weights. Options (remap_target_edges, remap_weights_mask, ...): ecearth4/README.md, _remap_conservative_da.
 general:
   name: "ecearth4-@EXP@-lpjg-yearly"
   cmor_version: "CMIP7"

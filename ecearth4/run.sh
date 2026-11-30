@@ -5,8 +5,11 @@
 # log to <root>/logs/<exp>; OUT_DIR and LOG_DIR override. The log holds the
 # rendered config, pycmor's log and a summary of each output file.
 # run on a compute or interactive node; env from env_mn5.sh.
-# REMAP_METHOD (env var): pycdo|xesmf|xcdat, conservative remap of the lpjg cases (default pycdo).
-# REMAP_APPLY (env var): numpy|xesmf, how remap_method cdo_weights applies its weights (default numpy; ignored by other methods).
+# REMAP_METHOD (env var): conservative remap of the lpjg cases, pycdo (default, cdo remapcon via pycdo, the baseline),
+# xesmf (ESMF mesh weights, great-circle edges: differs from cdo near cell edges), xcdat (xCDAT regrid2 on an exact
+# rectilinear supergrid), numpy (exact lat/lon-rectangle weights in numpy), cdo_weights (weights of the cdo gencon
+# command applied here, no pycdo). REMAP_APPLY numpy|xesmf: only for cdo_weights (default numpy).
+# Rule options and PYCMOR_REMAP_DUMP (debug dump of the remap input): ecearth4/README.md, _remap_conservative_da.
 set -euo pipefail
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
