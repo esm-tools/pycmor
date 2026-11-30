@@ -153,21 +153,70 @@ Options (rule level):
 | `remap_weights_file` | cdo_weights, only with mask `none`: npz of the weights, reused when it exists |
 | `remap_fill` | value (float) for the cells of the full source grid that the data does not contain, and for any NaN already in the data; default: missing, so they do not count in the remap (0.0 gives grid-cell means with 0 over the ocean, as for fco2antt, fco2nat, vegFrac, treeFrac) |
 
-Per-mask weights are needed because `gencon` on an all-valid field leaves 4 coastal `cLand` cells
-(sliver links) that `cdo remapcon` masks.
-
 Debug: `PYCMOR_REMAP_DUMP=<dir>` writes the exact source field handed to the remap (`<rule>.npz`).
 
-**Results** (abxi, 1990, N128 -> F128, 7 variable/period files against the pycdo baseline with
-`check_remapcon.py`; tolerance max difference 1e-3 of the sd, relative mean 1e-6):
+### Accuracy against the cdo benchmark
 
-| Method | Passed | Notes |
+abxi, 1990, N128 -> F128; the baseline is the earlier cdo `remapcon` run (`pycdo`), compared with
+`check_remapcon.py` (pass = max difference 1e-3 of the field sd and mean 1e-6 relative). Max difference / sd:
+full-grid variables = `fco2antt`, `fco2nat`, `treeFrac`, `vegFrac`; land variables = `cLand`, `nbp`,
+`netAtmosLandCO2Flux`. `cLand` month 1 has 33519 valid cells in the baseline.
+
+| Method | Variables passing (of 7) | `cLand` valid cells only in method / only in baseline | Max diff / sd, full-grid \| land | Comment |
+|---|---|---|---|---|
+| `pycdo` | 7/7 | 0 / 0 | 0 \| 0 | exact (the benchmark itself; identical after the env relock) |
+| `cdo_weights` final (per-variable mask, numpy or xesmf apply) | 7/7 | 0 / 0 | 0 \| 0 | bit-identical |
+| `numpy` final (sliver rule `remap_min_overlap`) | 7/7 | 0 / 0 | 6e-11..5e-10 \| 8.4e-6 | max relative difference on common cells 3.6e-6 `cLand`, 1.5e-5 `nbp`/`netAtmosLandCO2Flux` |
+| `xcdat` | 3/7 (`fco2nat` fails) | 0 / 1102 | `fco2antt` 5.4e-4, `fco2nat` 2.7e-3, `treeFrac` 2.7e-4, `vegFrac` 1.5e-4 \| land variables | masks differ |
+| `xesmf` | 0/7 | 1234 / 262 | `fco2antt` 1.0e-2, `fco2nat` 1.5e-2, `treeFrac` 4.2e-3, `vegFrac` 8.8e-3 \| land variables | masks differ (mean rel up to 2.1e-5) |
+
+History: the first `cdo_weights` (weights from an all-valid field) left 4 `cLand` coastal cells valid only in the
+baseline, and the first `numpy` 40 and 4 cells: cdo drops sliver links (latitude overlap below about
+5.7e-8 deg = 1e-9 rad) and builds its weights per source mask; the final versions reproduce both. The remaining
+`numpy` difference (<= 1.5e-5 relative) comes from sliver link weights (suspected: cdo clips great-circle
+edges; not tested).
+
+Weights and fields against cdo's own weights (local, N128 -> F128, `compare_remap_methods.py`):
+
+| Method | Result |
+|---|---|
+| `cdo_weights`, `numpy` | same link set as cdo (200192 links), max weight difference 5e-12, field differences 1e-11 or smaller, identical valid cells |
+| `xcdat` | field differences 1e-4..7e-4, valid-cell counts identical in the synthetic masks |
+| `xesmf` | 528952 links (gauss edges) / 536344 (midpoint edges) against 200192, row sums 0.976-1.017 against cdo's exact 1, max weight difference 1.9e-2..2.4e-2, field differences 1e-2..8e-1 |
+
+### Performance
+
+Measured on the MN5 login node, one worker with 4 threads; runs were sequential at different times of day, so
+differences of a few seconds are noise. No peak-memory measurement exists. Wall time per case in seconds (first
+to last log timestamp):
+
+| Method | `lpjg_carbon` (5 variables, 12 months) | `lpjg_yearly` (2 variables) |
 |---|---|---|
-| `pycdo` | 7/7 | exact (it is the baseline) |
-| `cdo_weights` (data mask) | 7/7 | bit-identical, numpy or xesmf apply; about 18-36 s for `lpjg_carbon` |
-| `numpy` | 7/7 | max/sd up to 8.4e-6; same masks (33519 valid `cLand` cells), values within 1.5e-5 relative |
-| `xcdat` | 3/7 | `fco2nat` fails (2.7e-3 of the sd); `cLand` mask has 1102 cells only in the baseline; about 116 s for `lpjg_carbon` |
-| `xesmf` | 0/7 | ESMF great-circle edges: about 329k extra sliver weights, row sums 0.976-1.017 (cdo: exactly 1); `cLand` mask has 1234 cells only in xesmf and 262 only in the baseline |
+| `pycdo` | 21-28 (new env 21) | 15-16 (new env 15) |
+| `xesmf` | 26-33 | 19-20 |
+| `xcdat` | 116 | 16 |
+| `numpy` | 25 (first version 17) | 13 (first version 12) |
+| `cdo_weights` | 19 (first version 17) | 14 (first version 15) |
+| `cdo_weights` with `remap_apply: xesmf` | 36 | 13 |
+
+Local micro-benchmarks (N128 -> F128):
+
+| Item | Time |
+|---|---|
+| numpy weights build (one set) | 0.10 s |
+| cdo `gencon` | about 1.0 s first call, 1 ms cached |
+| numpy apply | under 10 ms per slice |
+| xesmf apply | 0.06 s per slice |
+| xesmf ESMF mesh build | 0.54 s (about 120 s with the earlier shapely code) |
+| pycdo | about 1.0 s per field |
+| xcdat | about 2 s per time step, about 1 GB peak memory (measured on 2 steps) |
+
+The xcdat figure matches its 116 s for 5 variables x 12 months, so the xcdat time is the method, not load. The
+remap step itself is not timed in the logs (only `save_dataset ... done in 0s`).
+
+Weight sets: `lpjg_carbon` computes 2 sets with `cdo_weights` (1 masked land set shared by `cLand`, `nbp`,
+`netAtmosLandCO2Flux`; 1 unmasked set shared by `fco2antt`, `fco2nat`); `lpjg_yearly` 1 unmasked set (separate
+process, no sharing).
 
 **Bounds**: the raw OIFS XIOS files carry `bounds_lat`/`bounds_lon` (float32) that agree with
 `_reduced_gaussian_bounds` to float32 rounding. The regular-grid output `lat_bnds`/`lon_bnds` are midpoint
