@@ -62,6 +62,7 @@ Sample data layout: `<ECE4_SAMPLES_ROOT>/samples/abxi/output/<leg>/{nemo,oifs}/a
    pixi env), `xcdat` (conda-forge only) and `numpy` (exact lat/lon-rectangle weights in numpy, no intermediate
    grid, no extra packages besides scipy) are opt-in through the rule option `remap_method`:
    `REMAP_METHOD=xesmf bash ecearth4/run.sh run lpjg_carbon abxi`.
+   `REMAP_APPLY=xesmf` selects the xesmf apply for cdo_weights.
    - `remap_target_edges`: `gauss` or `midpoint`, the edges of the target grid cells.
    - `remap_method: cdo_weights`: conservative weights from the `cdo gencon` command (no pycdo), applied here; `remap_apply: numpy|xesmf` (default numpy) picks how, `remap_weights_mask: data|none` (default `data`: gencon weights built on the source grid masked like each slice of the variable, as `cdo remapcon` does, cached per mask; `none`: one set of unmasked weights); `remap_weights_file: <path>` keeps the unmasked weights (npz, reused when it exists; only with `remap_weights_mask: none`). `remap_target_edges` does not apply.
    - `remap_min_overlap` (`numpy` only, radians, default `1e-9`): links with a smaller latitude overlap are dropped before normalising, as `cdo remapcon` does; 0 keeps every positive overlap.

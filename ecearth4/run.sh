@@ -6,6 +6,7 @@
 # rendered config, pycmor's log and a summary of each output file.
 # run on a compute or interactive node; env from env_mn5.sh.
 # REMAP_METHOD (env var): pycdo|xesmf|xcdat, conservative remap of the lpjg cases (default pycdo).
+# REMAP_APPLY (env var): numpy|xesmf, how remap_method cdo_weights applies its weights (default numpy; ignored by other methods).
 set -euo pipefail
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -49,7 +50,7 @@ export PIXI_CACHE_DIR=$WORK/cache/pixi RATTLER_CACHE_DIR=$WORK/cache/rattler
 render() {
     sed -e "s|@SRC@|$SRC|g" -e "s|@METADATA@|$METADATA|g" \
         -e "s|@SAMPLES@|$SAMPLES|g" -e "s|@ROOT@|$ROOT|g" -e "s|@SOURCE@|$SOURCE|g" -e "s|@OUT@|$OUT|g" \
-        -e "s|@REMAP_METHOD@|${REMAP_METHOD:-pycdo}|g" -e "s|@EXP@|$EXP|g" -e "s|@OUTPUT@|$OUTPUT|g" \
+        -e "s|@REMAP_METHOD@|${REMAP_METHOD:-pycdo}|g"  -e "s|@REMAP_APPLY@|${REMAP_APPLY:-numpy}|g" -e "s|@EXP@|$EXP|g" -e "s|@OUTPUT@|$OUTPUT|g" \
         -e "s|@NEMO_DOMAIN_DIR@|$(dirname "${NEMO_DOMAIN:-.}")|g" -e "s|@NEMO_DOMAIN_NAME@|$(basename "${NEMO_DOMAIN:-.}")|g" \
         -e "s|@NEMO_DOMAIN@|$NEMO_DOMAIN|g" "$TEMPLATE"
 }
