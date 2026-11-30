@@ -39,11 +39,13 @@ Table 2: Precision of time labels used in file names
 """
 
 import contextlib
+import datetime
 import functools
 import os
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 import dask
@@ -2358,6 +2360,30 @@ def _allow_worker_materialization(datasets):
     return True
 
 
+def _with_own_file_identity(ds):
+    """Give the file about to be written its own tracking_id and creation_date.
+
+    Both are set once per rule, but one rule can write several files: the
+    grouped save cuts a model year of sub-daily point samples at 1 January,
+    so the year file and the one-step file for 00:00 shared a tracking_id.
+    And creation_date was the ctime of the input directory, not the write.
+    """
+    if not isinstance(ds, xr.Dataset) or "tracking_id" not in ds.attrs:
+        return ds
+    ds = ds.copy(deep=False)
+    old_id = str(ds.attrs["tracking_id"])
+    prefix = old_id.rpartition("/")[0] + "/" if "/" in old_id else ""
+    ds.attrs["tracking_id"] = prefix + str(uuid.uuid4())
+    old_date = ds.attrs.get("creation_date")
+    new_date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ds.attrs["creation_date"] = new_date
+    # history starts "<creation_date>: pycmor CMIP7 rewrite".
+    history = ds.attrs.get("history")
+    if old_date and isinstance(history, str):
+        ds.attrs["history"] = history.replace(str(old_date), new_date)
+    return ds
+
+
 def _safe_to_netcdf(ds_or_da, *args, scheduler="synchronous", **kwargs):
     """Wrapper around ``to_netcdf`` that:
 
@@ -2433,6 +2459,7 @@ def _safe_to_netcdf(ds_or_da, *args, scheduler="synchronous", **kwargs):
                     ds_or_da[_b].encoding["coordinates"] = None
     except Exception as _exc:  # pragma: no cover - defensive
         logger.debug(f"could not demote bounds coords before write: {_exc}")
+    ds_or_da = _with_own_file_identity(ds_or_da)
 
     _cache = None
     if isinstance(ds_or_da, xr.Dataset):
@@ -3674,6 +3701,7 @@ def _save_mfdataset_worker_or_sync(datasets, paths, enc, extra_kwargs, is_dask, 
         datasets = _demoted
     except Exception as _exc:  # pragma: no cover - defensive
         logger.debug(f"could not demote bounds coords before save_mfdataset: {_exc}")
+    datasets = [_with_own_file_identity(_ds) for _ds in datasets]
 
     datasets, enc = _time_encoding_as_cmip7repack(datasets, enc, extra_kwargs.get("unlimited_dims"))
     datasets, enc, cache = _data_var_encoding_as_cmip7repack(
