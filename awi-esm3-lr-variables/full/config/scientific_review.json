@@ -1588,6 +1588,91 @@
           "excerpt": "ds = da.resample(time=frequency_str).mean(**_resample_kw)"
         }
       ]
+    },
+    {
+      "id": "F64",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "OpenIFS land fields are not masked to land",
+      "detail": "The request is area: mean where land, but these products copy OpenIFS streams that cover every cell: all 40320 native cells (or the whole regular grid) were filled. Most hold zero over sea; evspsbl carries ocean evaporation, hfdsl ocean heat fluxes and ts/tsn 273.16 K. The LPJ-GUESS products and the requested_land route were already missing over sea. Sea cells are now missing; values on land are unchanged. The native grid uses the land of requested_land.load (lsm > 0.5 or a resolved lake, surfbc_ctl_mod), the regular grid its remapped lsm > 0.5, the field its sftlf is made from.",
+      "products": [
+        "atmos.evspsbl.tavg-u-hxy-lnd.day.glb",
+        "atmos.snmsl.tavg-u-hxy-lnd.day.glb",
+        "atmos.ts.tavg-u-hxy-lnd.day.glb",
+        "land.dcw.tavg-u-hxy-lnd.day.glb",
+        "land.dslw.tavg-u-hxy-lnd.day.glb",
+        "land.dsn.tavg-u-hxy-lnd.day.glb",
+        "land.esn.tavg-u-hxy-lnd.day.glb",
+        "land.hfdsl.tavg-u-hxy-lnd.3hr.glb",
+        "land.mrro.tavg-u-hxy-lnd.3hr.glb",
+        "land.mrro.tavg-u-hxy-lnd.day.glb",
+        "land.mrro.tavg-u-hxy-lnd.mon.glb",
+        "land.mrrob.tavg-u-hxy-lnd.day.glb",
+        "land.mrros.tavg-u-hxy-lnd.3hr.glb",
+        "land.mrros.tavg-u-hxy-lnd.mon.glb",
+        "land.mrso.tavg-u-hxy-lnd.day.glb",
+        "land.mrso.tavg-u-hxy-lnd.mon.glb",
+        "land.mrsol.tavg-d100cm-hxy-lnd.3hr.glb",
+        "land.mrsol.tavg-d10cm-hxy-lnd.day.glb",
+        "land.mrsol.tavg-d10cm-hxy-lnd.mon.glb",
+        "land.mrsol.tpt-d10cm-hxy-lnd.3hr.glb",
+        "land.mrsow.tavg-u-hxy-lnd.day.glb",
+        "land.mrtws.tavg-u-hxy-lnd.day.glb",
+        "land.slthick.ti-sl-hxy-lnd.fx.glb",
+        "landIce.sbl.tavg-u-hxy-lnd.mon.glb",
+        "landIce.snc.tavg-u-hxy-lnd.day.glb",
+        "landIce.snc.tavg-u-hxy-lnd.mon.glb",
+        "landIce.snd.tavg-u-hxy-lnd.day.glb",
+        "landIce.snd.tavg-u-hxy-lnd.mon.glb",
+        "landIce.snm.tavg-u-hxy-lnd.day.glb",
+        "landIce.snw.tavg-u-hxy-lnd.day.glb",
+        "landIce.snw.tavg-u-hxy-lnd.mon.glb",
+        "landIce.tsn.tavg-u-hxy-lnd.day.glb"
+      ],
+      "action": "masked_to_model_land",
+      "evidence": [
+        {
+          "path": "rules/requested_land.py",
+          "function": "lake_geometry"
+        },
+        {
+          "check": "Final check of esm-piControl 3170-3179 at 5662f6c0 (2026-11-30)",
+          "detail": "zero fraction about 0.74 = sea share; evspsbl sea mean 4.3e-5 against 1.6e-5 on land"
+        }
+      ]
+    },
+    {
+      "id": "F65",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Snow temperatures are reported on snow-free land",
+      "detail": "ts (area: time: mean where snow (on land)) and tsn (reported as missing in regions free of snow on land) held 273.16 K on snow-free cells. Days whose mean OpenIFS snow mass is zero are now missing; values with snow are unchanged. The weighting by snow mass within a day cannot be recovered from daily means.",
+      "products": [
+        "atmos.ts.tavg-u-hxy-lnd.day.glb",
+        "landIce.tsn.tavg-u-hxy-lnd.day.glb"
+      ],
+      "action": "masked_where_no_snow",
+      "evidence": [
+        {
+          "check": "Final check of esm-piControl 3170-3179 at 5662f6c0 (2026-11-30)",
+          "detail": "ts identical to tsn; 273.16 K on every snow-free and ocean cell"
+        }
+      ]
+    },
+    {
+      "id": "F66",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "zos keeps the global mean of the model sea surface height",
+      "detail": "The request defines zos as effective dynamic sea level with zero global area mean. The products equalled raw FESOM ssh, whose areacello-weighted mean is +5.5 to 5.6 mm in every month. The area mean over the valid nodes is now subtracted at every time step; the pattern is unchanged.",
+      "products": [
+        "ocean.zos.tavg-u-hxy-sea.day.glb",
+        "ocean.zos.tavg-u-hxy-sea.mon.glb"
+      ],
+      "action": "global_area_mean_removed",
+      "evidence": [
+        {
+          "check": "Final check of esm-piControl 3170-3179 at 5662f6c0 (2026-11-30)",
+          "detail": "zos area mean +5.6 mm in 3170"
+        }
+      ]
     }
   ],
   "compatible_profiles": {

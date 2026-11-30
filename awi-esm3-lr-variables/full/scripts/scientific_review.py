@@ -80,6 +80,11 @@ def review_document(doc, identity, config):
         rule['zostoga_reference_years']=[int(years[0]),int(years[1])]
         rule['zostoga_reference_path']=rule['inputs'][0]['path']
         rule['zostoga_reference_pattern']=(r'temp\.fesom\.(?:'+'|'.join(str(y) for y in range(int(years[0]),int(years[1])+1))+r')\.nc')
+    # Masks and the zos mean are pipeline steps; full_cmorization.install_review_steps
+    # adds them once it knows the leg's files.
+    if any(r['id']=='F64' for r in findings):rule['lr_mask_to_model_land']=True
+    if any(r['id']=='F65' for r in findings):rule['lr_mask_where_no_snow']=True
+    if any(r['id']=='F66' for r in findings):rule['lr_remove_global_area_mean']=True
     rule['lr_scientific_review']=[dict(id=r['id'],action=finding_action(r,compound,rule),verdict=r['verdict'],
                                        **({'repair':r['repaired'][compound]}
                                           if finding_action(r,compound,rule)=='repaired_recipe' else {}))

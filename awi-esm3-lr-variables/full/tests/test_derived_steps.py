@@ -207,6 +207,23 @@ class StepTests(unittest.TestCase):
             EXTRA.lowest_model_level(data.assign_coords(model_levels=[3., 2., 1.]), Rule())
 
 
+class GlobalMeanTests(unittest.TestCase):
+    def test_zos_mean_over_valid_nodes_is_removed_and_the_pattern_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            grid = Path(tmp)/'mesh.nc'
+            xr.Dataset({'cell_area': ('nod2', [1., 3., 4.])}).to_netcdf(grid)
+            ssh = xr.DataArray(np.array([[1., 2., np.nan], [0., 4., 8.]], dtype='float32'), dims=('time', 'nod2'),
+                               name='ssh', attrs={'units': 'm'})
+            out = EXTRA.remove_global_area_mean(ssh, Rule(grid_file=str(grid)))
+        np.testing.assert_allclose(out.values[0], [1. - 1.75, 2. - 1.75, np.nan])
+        np.testing.assert_allclose(out.values[1], np.array([0., 4., 8.]) - 44. / 8., rtol=1e-6)
+        area = np.array([1., 3., 4.])
+        for row in out.values:
+            valid = ~np.isnan(row)
+            self.assertAlmostEqual(float((row[valid] * area[valid]).sum()), 0., places=5)
+        self.assertEqual((out.dtype, out.name, out.attrs), (ssh.dtype, 'ssh', {'units': 'm'}))
+
+
 class ValidatorTests(unittest.TestCase):
     def test_independent_sampler_interpolates_to_200m_and_averages_daily_months(self):
         with tempfile.TemporaryDirectory() as directory:

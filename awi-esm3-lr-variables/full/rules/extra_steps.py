@@ -163,3 +163,24 @@ def lowest_model_level(data, rule):
     if not np.array_equal(levels, np.arange(1, levels.size + 1)):
         raise ValueError('Expected model levels 1..N ordered top to surface')
     return data.isel(model_levels=-1, drop=True)
+
+
+def remove_global_area_mean(data, rule):
+    """Subtract the area mean over the sea at every time: zos is dynamic sea level.
+
+    The weights are the mesh cell_area that areacello publishes, taken over the
+    nodes that hold a value (ice-shelf cavities are missing in the FESOM output),
+    so the published zos has zero area mean with the published areacello.
+    """
+    with xr.open_dataset(rule.get('grid_file')) as mesh:
+        area = mesh['cell_area'].values.astype(float)
+    dims = [d for d in data.dims if data.sizes[d] == area.size]
+    if len(dims) != 1:
+        raise ValueError(f'Mesh cell_area of {area.size} nodes does not fit dimensions {dict(data.sizes)}')
+    weight = xr.DataArray(area, dims=dims).where(data.notnull())
+    mean = (data.astype(float) * weight).sum(dims[0]) / weight.sum(dims[0])
+    result = data - mean.astype(data.dtype)
+    result.attrs = dict(data.attrs)
+    result.encoding = dict(data.encoding)
+    result.name = data.name
+    return result

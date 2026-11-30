@@ -81,3 +81,17 @@ class ScientificReviewTests(unittest.TestCase):
         self.assertIn('1h_sfc_2d',rule['second_input_pattern'])
         self.assertEqual(rule['grid_label'],'g235')
         self.assertIn('sub-hour covariance',rule['variable_attributes']['comment'])
+
+
+class ReviewStepTests(unittest.TestCase):
+    def test_review_flags_the_masks_and_the_zos_mean(self):
+        def flags(compound):
+            rule=review_document({'rules':[dict(compound_name=compound)]},IDENTITY,CONFIG)['rules'][0]
+            return {k for k in ('lr_mask_to_model_land','lr_mask_where_no_snow','lr_remove_global_area_mean')
+                    if rule.get(k)}
+        self.assertEqual(flags('land.mrro.tavg-u-hxy-lnd.mon.glb'),{'lr_mask_to_model_land'})
+        self.assertEqual(flags('landIce.tsn.tavg-u-hxy-lnd.day.glb'),{'lr_mask_to_model_land','lr_mask_where_no_snow'})
+        self.assertEqual(flags('ocean.zos.tavg-u-hxy-sea.mon.glb'),{'lr_remove_global_area_mean'})
+        # LPJ-GUESS output is land-only already and zossq is left as it is.
+        self.assertEqual(flags('land.gpp.tavg-u-hxy-lnd.mon.glb'),set())
+        self.assertEqual(flags('ocean.zossq.tavg-u-hxy-sea.mon.glb'),set())

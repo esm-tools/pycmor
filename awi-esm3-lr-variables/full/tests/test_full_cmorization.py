@@ -498,3 +498,58 @@ class PortableConfigTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class ReviewStepTests(unittest.TestCase):
+    """The masks and the zos mean go right before set_global; nothing else changes."""
+
+    def land(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(_check_file=str, _run_flag=lambda log, name: True)
+
+    def test_default_pipeline_gets_the_mean_removal_before_set_global(self):
+        from pycmor.core.pipeline import DefaultPipeline
+        doc = dict(inherit=dict(grid_label='g236', grid_file='/mesh/mesh.nc'),
+                   rules=[dict(compound_name='ocean.zos.tavg-u-hxy-sea.mon.glb', lr_remove_global_area_mean=True,
+                               inputs=[dict(path='/out/fesom', pattern='ssh')], pipelines=['full_native_default'])],
+                   pipelines=[dict(name='full_native_default', uses='pycmor.core.pipeline.DefaultPipeline',
+                                   workflow_backend='native')])
+        files = f.install_review_steps(doc, 3150, '/exp', '31500101-31591231', '/grid.nc', '/camp', {}, self.land())
+        self.assertEqual(files, ['/mesh/mesh.nc'])
+        rule, = doc['rules']
+        pipeline = next(p for p in doc['pipelines'] if p['name'] == rule['pipelines'][0])
+        steps = list(DefaultPipeline.STEPS)
+        at = steps.index('pycmor.std_lib.attributes.set_global')
+        self.assertEqual(pipeline['steps'], steps[:at] + ['script:///camp/reproduce/extra_steps.py:remove_global_area_mean']
+                         + steps[at:])
+        self.assertEqual(pipeline['workflow_backend'], 'native')
+        self.assertNotIn('uses', pipeline)
+
+    def test_regular_grid_land_and_native_snow_masks(self):
+        steps = ['load', 'compute_snd', 'pycmor.std_lib.attributes.set_global', 'save']
+        doc = dict(inherit=dict(grid_label='g271'),
+                   rules=[dict(compound_name='landIce.snd.tavg-u-hxy-lnd.mon.glb', lr_mask_to_model_land=True,
+                               inputs=[dict(path='/out/oifs', pattern='sd')], pipelines=['snd_pipeline'])],
+                   pipelines=[dict(name='snd_pipeline', steps=list(steps))])
+        files = f.install_review_steps(doc, 3150, '/exp', '31500101-31591231', '/grid.nc', '/camp', {}, self.land())
+        self.assertEqual(files, ['/out/oifs/atm_remapped_1m_lsm_3150-3150.nc'])
+        self.assertEqual(doc['pipelines'][0]['steps'], steps, 'the shared pipeline stays as it was')
+        self.assertEqual(doc['pipelines'][1]['steps'][2], 'script:///camp/reproduce/requested_land.py:mask_to_model_land')
+        doc = dict(inherit=dict(grid_label='g235'),
+                   rules=[dict(compound_name='landIce.tsn.tavg-u-hxy-lnd.day.glb', lr_mask_to_model_land=True,
+                               lr_mask_where_no_snow=True, inputs=[dict(path='/out/oifs', pattern='tsns')],
+                               pipelines=['p'])],
+                   pipelines=[dict(name='p', steps=list(steps))])
+        with patch.object(f.shutil, 'which', return_value='/bin/grib_get_data'):
+            files = f.install_review_steps(doc, 3150, '/exp', '31500101-31591231', '/grid.nc', '/camp', {}, self.land())
+        self.assertIn('/exp/run_31500101-31591231/work/ICMGGawi3INIT', files)
+        self.assertIn('/out/oifs/atmos_day_snw_3150-3150.nc', files)
+        self.assertEqual([s.rsplit(':', 1)[1] for s in doc['pipelines'][1]['steps'][2:4]],
+                         ['mask_to_model_land', 'mask_where_no_snow'])
+
+    def test_rules_without_review_steps_are_untouched(self):
+        doc = dict(inherit={}, rules=[dict(compound_name='land.gpp.tavg-u-hxy-lnd.mon.glb', pipelines=['p'],
+                                           inputs=[dict(path='/x', pattern='y')])], pipelines=[dict(name='p', steps=[])])
+        before = yaml.safe_dump(doc)
+        self.assertEqual(f.install_review_steps(doc, 3150, '/exp', 'p', '/g', '/c', {}, self.land()), [])
+        self.assertEqual(yaml.safe_dump(doc), before)

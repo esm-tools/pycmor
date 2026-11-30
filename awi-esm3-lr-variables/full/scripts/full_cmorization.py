@@ -626,6 +626,59 @@ def new_doc(doc, config, year, compound):
     return doc
 
 
+def install_review_steps(doc, year, experiment, period, full_grid, campaign, config, land):
+    """Add the masks and the zos mean removal that the scientific review set on the rule.
+
+    The steps run just before set_global, after every computation and the time
+    mean, so they only set cells to missing (or remove the zos mean) and change
+    nothing else. Returns the files they read, for the input fingerprint.
+    """
+    rule = doc['rules'][0]
+    reproduce = Path(campaign)/'reproduce'
+    steps, files = [], []
+    source = Path(rule['inputs'][0]['path'])
+    if rule.get('lr_mask_to_model_land'):
+        if rule.get('grid_label', doc['inherit'].get('grid_label')) == 'g271':
+            rule['land_mask_file'] = land._check_file(source/f'atm_remapped_1m_lsm_{year}-{year}.nc')
+            files.append(rule['land_mask_file'])
+        else:
+            work = Path(experiment)/f'run_{period}'/'work'
+            log = land._check_file(Path(experiment)/'log/oifs'/f'NODE.001_01_{period}')
+            if not land._run_flag(log, 'LEFLAKE'):
+                raise ValueError('This native land/lake mask requires OpenIFS LEFLAKE=T')
+            program = shutil.which(config.get('grib_get_data', 'grib_get_data'))
+            if not program:
+                raise ValueError('Missing ecCodes grib_get_data; load ecCodes or set grib_get_data in the campaign config')
+            rule.update(land_grib_program=land._check_file(program), land_grib_file=land._check_file(work/'ICMGGawi3INIT'),
+                        land_grid_file=land._check_file(full_grid))
+            files += [log, rule['land_grib_program'], rule['land_grib_file'], rule['land_grid_file']]
+        steps.append(f'script://{reproduce/"requested_land.py"}:mask_to_model_land')
+    if rule.get('lr_mask_where_no_snow'):
+        rule['snow_mask_file'] = land._check_file(source/f'atmos_day_snw_{year}-{year}.nc')
+        files.append(rule['snow_mask_file'])
+        steps.append(f'script://{reproduce/"requested_land.py"}:mask_where_no_snow')
+    if rule.get('lr_remove_global_area_mean'):
+        grid_file = rule.get('grid_file', doc['inherit'].get('grid_file'))
+        files.append(land._check_file(grid_file))
+        steps.append(f'script://{reproduce/"extra_steps.py"}:remove_global_area_mean')
+    if not steps:
+        return []
+    from pycmor.core.pipeline import DefaultPipeline
+    name, = rule['pipelines']
+    pipeline = copy.deepcopy(next(p for p in doc['pipelines'] if p['name'] == name))
+    if pipeline.get('uses') == 'pycmor.core.pipeline.DefaultPipeline':
+        pipeline.pop('uses')
+        pipeline['steps'] = list(DefaultPipeline.STEPS)
+    elif 'steps' not in pipeline:
+        raise ValueError(f'UNRESOLVED_REVIEW_STEP: pipeline {name} has no explicit steps')
+    anchor = pipeline['steps'].index('pycmor.std_lib.attributes.set_global')
+    pipeline['steps'][anchor:anchor] = steps
+    pipeline['name'] = f'{name}_reviewed'
+    doc['pipelines'].append(pipeline)
+    rule['pipelines'] = [pipeline['name']]
+    return files
+
+
 def catalog_years(period, config):
     """Keep the archived leg context when converting just one model year."""
     years = range(int(period[:4]), int(period[9:13]) + 1)
@@ -888,7 +941,10 @@ def build_catalog(config, experiment, period, identity, campaign):
                             sources = set(sources)
                             spherical.configure(one, experiment, period, config, sources)
                     support_module('oifs_namelist').check_pextra(one['rules'][0], identity)
-                    item.update(doc=one, inputs=list(map(str,sources)), status='READY')
+                    inputs = list(map(str, sources))
+                    inputs += [p for p in install_review_steps(one, year, experiment, period, full_grid, campaign,
+                                                               config, requested_land) if p not in inputs]
+                    item.update(doc=one, inputs=inputs, status='READY')
                 except (ValueError,KeyError,OSError) as e:
                     item.update(status='BLOCKED',reason=str(e))
                 candidates[compound,year].append(item)
@@ -944,6 +1000,8 @@ def build_catalog(config, experiment, period, identity, campaign):
                     sources.update(term['files'])
                 if r.get('grid_file'):
                     sources.add(r['grid_file'])
+                sources.update(install_review_steps(doc, year, experiment, period, full_grid, campaign, config,
+                                                    requested_land))
                 item.update(tier=group,doc=doc,inputs=sorted(sources),status='READY')
             except (ValueError,KeyError,OSError) as e:
                 item.update(status='BLOCKED',reason=str(e))

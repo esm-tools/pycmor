@@ -363,3 +363,71 @@ def load(data, rule):
             result[key].encoding.update(units='days since 1850-01-01',calendar='proleptic_gregorian')
         rule.time_method = 'mean'
     return result
+
+
+def _on_cells(data, mask):
+    """``data`` where ``mask``, laid over the horizontal dimension(s) of its shape."""
+    mask = np.asarray(mask, dtype=bool)
+    names = list(data.dims if isinstance(data, xr.DataArray)
+                 else data[max(data.data_vars, key=lambda k: data[k].ndim)].dims)
+    if mask.ndim == 1:
+        dims = [d for d in names if data.sizes[d] == mask.size]
+    else:
+        dims = names[-mask.ndim:]
+        if tuple(data.sizes[d] for d in dims) != mask.shape:
+            dims = []
+    if len(dims) != mask.ndim:
+        raise ValueError(f'A mask of shape {mask.shape} does not fit dimensions {dict(data.sizes)}')
+    return _where(data, xr.DataArray(mask, dims=dims))
+
+
+def _where(data, mask):
+    if isinstance(data, xr.Dataset):
+        # Leave time_bnds and the other variables without these dimensions alone.
+        return data.assign({k: v.where(mask) for k, v in data.data_vars.items() if set(mask.dims) <= set(v.dims)})
+    return data.where(mask)
+
+
+def mask_to_model_land(data, rule):
+    """Set cells outside OpenIFS land to missing (area: mean where land).
+
+    The native grid uses the land of load(): lsm > 0.5 or a resolved lake
+    (surfbc_ctl_mod). The regular grid uses its remapped lsm > 0.5, the field
+    its sftlf is made from. Values on land are not changed.
+    """
+    if rule.get('land_mask_file'):
+        with netCDF4.Dataset(rule.get('land_mask_file')) as ds:
+            lsm = np.ma.filled(ds['lsm'][:], np.nan).astype(float)
+        if np.nanmax(np.abs(lsm - lsm[:1])) > 0:
+            raise ValueError('The remapped land-sea mask changes within the year')
+        land = lsm[0] > .5
+    else:
+        land, _, _ = _geography(rule.get('land_grib_program'), rule.get('land_grib_file'), rule.get('land_grid_file'))
+    return _on_cells(data, land)
+
+
+def mask_where_no_snow(data, rule):
+    """Set days without snow to missing (area: time: mean where snow on land).
+
+    The daily OpenIFS snow mass decides. Daily means cannot carry the CMIP
+    weighting by snow mass within a day, so a day counts as snow-covered when
+    its mean snow mass is positive. Values on snow are not changed.
+    """
+    with netCDF4.Dataset(rule.get('snow_mask_file')) as ds:
+        snow = np.ma.filled(ds[rule.get('snow_mask_variable', 'snw')][:], 0.).astype(float)
+        bounds = ds['time_counter_bounds']
+        lo, hi = (netCDF4.num2date(bounds[:, i], bounds.units, getattr(bounds, 'calendar', 'standard'),
+                                   only_use_cftime_datetimes=True) for i in (0, 1))
+    if 'time' not in data.dims or data.sizes['time'] != len(snow):
+        raise ValueError(f'The snow mask has {len(snow)} days; the data has {dict(data.sizes)}')
+
+    def key(t):
+        return (t.year, t.month, t.day, t.hour, t.minute, t.second)
+
+    for t, a, b in zip(data['time'].values, lo, hi):
+        if not key(a) <= key(pd.Timestamp(t) if isinstance(t, np.datetime64) else t) < key(b):
+            raise ValueError(f'Data time {t} lies outside snow-mask day {a} to {b}')
+    horizontal = [d for d in data.dims if data.sizes[d] == snow.shape[1]]
+    if len(horizontal) != 1:
+        raise ValueError(f'A snow mask of {snow.shape[1]} cells does not fit dimensions {dict(data.sizes)}')
+    return _where(data, xr.DataArray(snow > 0, dims=('time', horizontal[0])))

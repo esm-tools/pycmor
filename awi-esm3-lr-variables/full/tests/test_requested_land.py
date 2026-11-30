@@ -113,3 +113,53 @@ class TestRequestedLand(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+
+
+class TestReviewMasks(unittest.TestCase):
+    """F64/F65: only cells become missing; every remaining value is unchanged."""
+
+    def setUp(self):
+        self.values = xr.DataArray(np.arange(12, dtype='float32').reshape(3, 4), dims=('time', 'cell'), name='mrro',
+                                   attrs={'units': 'kg m-2 s-1'})
+
+    def test_native_land_keeps_land_values_and_sets_sea_missing(self):
+        land_cells = np.array([True, False, True, False])
+        original = land._geography
+        land._geography = lambda *args: (land_cells, None, None)
+        try:
+            out = land.mask_to_model_land(self.values, Rule())
+        finally:
+            land._geography = original
+        np.testing.assert_array_equal(out.values[:, land_cells], self.values.values[:, land_cells])
+        self.assertTrue(np.isnan(out.values[:, ~land_cells]).all())
+        self.assertEqual((out.dtype, out.attrs), (self.values.dtype, self.values.attrs))
+
+    def test_regular_grid_uses_remapped_lsm_and_leaves_time_bounds(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'atm_remapped_1m_lsm_2000-2000.nc'
+            lsm = np.array([[0., .6], [.5, 1.]])
+            xr.Dataset({'lsm': (('time_counter', 'lat', 'lon'), np.stack([lsm, lsm]))}).to_netcdf(path)
+            data = xr.Dataset({'snd': (('time', 'lat', 'lon'), np.ones((2, 2, 2))),
+                               'time_bnds': (('time', 'bnds'), np.zeros((2, 2)))})
+            out = land.mask_to_model_land(data, Rule(land_mask_file=str(path)))
+        np.testing.assert_array_equal(np.isnan(out.snd.values[0]), [[True, False], [True, False]])
+        self.assertEqual(out.time_bnds.dims, ('time', 'bnds'))
+
+    def test_snow_mask_drops_snow_free_days_only(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'atmos_day_snw_2000-2000.nc'
+            with netCDF4.Dataset(path, 'w') as ds:
+                ds.createDimension('time_counter', 3); ds.createDimension('axis_nbounds', 2)
+                ds.createDimension('cell', 4)
+                b = ds.createVariable('time_counter_bounds', 'f8', ('time_counter', 'axis_nbounds'))
+                b.units = 'days since 2000-01-01'; b.calendar = 'standard'
+                b[:] = [[0, 1], [1, 2], [2, 3]]
+                ds.createVariable('snw', 'f4', ('time_counter', 'cell'))[:] = [[0, 1, 0, 2], [3, 0, 0, 2], [1, 1, 1, 1]]
+            days = pd.date_range('2000-01-01T12:00', periods=3, freq='D')
+            data = self.values.assign_coords(time=days)
+            out = land.mask_where_no_snow(data, Rule(snow_mask_file=str(path)))
+            np.testing.assert_array_equal(np.isnan(out.values), [[1, 0, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]])
+            np.testing.assert_array_equal(out.values[~np.isnan(out.values)], data.values[~np.isnan(out.values)])
+            with self.assertRaisesRegex(ValueError, 'outside snow-mask day'):
+                land.mask_where_no_snow(data.assign_coords(time=days + pd.Timedelta('1D')),
+                                        Rule(snow_mask_file=str(path)))

@@ -142,11 +142,21 @@ def _compare_values(expected, actual, label):
     return float(np.max(np.abs(expected.compressed()-actual.compressed()))) if expected.count() else 0.
 
 
+def _model_land(rule):
+    """The land the conversion masked to (F64), from the same OpenIFS geography."""
+    import importlib.util
+    spec=importlib.util.spec_from_file_location(
+        'lr_requested_land_audit',Path(__file__).resolve().parents[1]/'rules/requested_land.py')
+    land=importlib.util.module_from_spec(spec);spec.loader.exec_module(land)
+    return land._geography(rule['land_grib_program'],rule['land_grib_file'],rule['land_grid_file'])[0]
+
+
 def verify_storage_change(task, cfg, paths):
     """Independently check every daily water-storage difference, including Jan 1."""
     from contextlib import ExitStack
     from input_streams import date_tuple
     rule=dict(cfg.get('inherit',{}),**cfg['rules'][0])
+    land=_model_land(rule) if rule.get('lr_mask_to_model_land') else None
     output_name=task['compound'].split('.')[1]
     weights = {'dcw': {'src': 1.}, 'dsn': {'sd': 1.},
                'dslw': dict(zip(('swvl1', 'swvl2', 'swvl3', 'swvl4'), (.07, .21, .72, 1.89)))}[output_name]
@@ -185,6 +195,8 @@ def verify_storage_change(task, cfg, paths):
                     raise ValueError('Storage audit date mismatch')
                 current = sum(weight * np.ma.asarray(sources[name][si], dtype='f8') for name, weight in weights.items())
                 want = (np.ma.masked_all(current.shape) if previous is None else (current-previous)*1000.)
+                if land is not None:
+                    want=np.ma.masked_where(~land.reshape(want.shape),want)
                 error=_compare_values(want,np.ma.asarray(v[ti]).reshape(want.shape),output_name)
                 previous=current
                 maximum=max(maximum,error);compared+=want.count();seen.append(key)
