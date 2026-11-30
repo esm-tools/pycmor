@@ -419,6 +419,7 @@ python = ">=3.10,<3.13"
 xesmf = "*"
 esmf = { version = "*", build = "nompi_*" }  # as ecearth4 environment.yml (no MPI)
 esmpy = "*"
+python-dateutil = ">=2.8,<3"  # pixi solved 4.0.0 with xesmf, which conflicts with prefect
 
 [tool.pixi.pypi-dependencies]
 pycmor = { path = ".", editable = true }
