@@ -11,6 +11,7 @@
   "decadal_window": null,
   "ghg_dir": "/path/to/oifs/cmip7-data/ghg",
   "results": "/path/to/cmor-results-outside-repository",
+  "drs_version": "v20261201",
   "account": "YOUR_SLURM_ACCOUNT",
   "partition": "YOUR_SLURM_PARTITION",
   "qos": null,

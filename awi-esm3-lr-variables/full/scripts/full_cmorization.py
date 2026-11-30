@@ -84,10 +84,15 @@ def load_config(path):
         aicc_vertical_config=str(ROOT/'config/aicc_vertical_config.json'))
     for key, value in defaults.items():
         config.setdefault(key, value)
-    required = {'metadata', 'cv_dir', 'mesh_dir', 'ghg_dir', 'results', 'esgvoc_home'}
+    required = {'metadata', 'cv_dir', 'mesh_dir', 'ghg_dir', 'results', 'esgvoc_home', 'drs_version'}
     if missing := required - config.keys():
         raise ValueError(f'Missing configuration settings: {sorted(missing)}')
-    for key in ('repo', 'python', *sorted(required), 'experiment',
+    # One ESGF dataset version holds every leg of an experiment. Without a pin
+    # each leg went into the vYYYYMMDD of the day it ran, and on publication
+    # every decade would have replaced the one before.
+    if not isinstance(config['drs_version'], str) or not re.fullmatch(r'v\d{8}', config['drs_version']):
+        raise ValueError('drs_version must look like vYYYYMMDD and stay the same for every leg of the experiment')
+    for key in ('repo', 'python', *sorted(required - {'drs_version'}), 'experiment',
                 'model_level_table', 'basin_mask_file', 'hr_reference_manifest',
                 'cmip7_tables_path', 'aicc_grid_config', 'aicc_vertical_config', 'source_audit_report',
                 'data_request_file', 'field_capacity_context', 'data_root'):
@@ -607,8 +612,6 @@ def new_doc(doc, config, year, compound):
             'aicc:grid_config:' + config['aicc_grid_config'],
             'aicc:vertical_config:' + config.get('aicc_vertical_config',
                 str(ROOT/'config/aicc_vertical_config.json'))]
-    if config.get('drs_version'):
-        inherit['drs_version'] = config['drs_version']
     for rule in doc['rules']:
         if not rule.get('pipelines'):
             # Rule's implicit DefaultPipeline() otherwise starts Prefect despite
@@ -1352,6 +1355,9 @@ def run_one(campaign, task, config, runner=None):
              PREFECT_SERVER_ANALYTICS_ENABLED='false')
     if config.get('cmip7_tables_path'):
         env['CMIP7_TABLES_PATH'] = config['cmip7_tables_path']
+    # Plans made before drs_version was required keep the date of the write.
+    if config.get('drs_version'):
+        env['PYCMOR_DRS_VERSION'] = config['drs_version']
     native = config.get('native_io', {})
     if native:
         env['HDF5_PLUGIN_PATH'] = native['plugin_path']

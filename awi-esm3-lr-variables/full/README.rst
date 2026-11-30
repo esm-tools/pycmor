@@ -93,6 +93,11 @@ resources. Provide reviewed experiment metadata rather than treating spinup
 metadata as a publication template. The current scientific routes are for
 TCO95/CORE3; a different grid needs scientific review.
 
+``drs_version`` (``vYYYYMMDD``) is required and names the version directory of
+every file. Keep it the same for every leg of an experiment: one ESGF dataset
+version holds all legs, and a leg in a different version directory would
+replace the earlier ones on publication instead of adding to them.
+
 For a run with prescribed ice-sheet orography and a mask, set
 ``"land_ice_representation": "orography_and_mask"`` in the configuration to
 enable fixed ``lithk``. The workflow also checks the archived OpenIFS

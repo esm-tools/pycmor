@@ -438,17 +438,28 @@ class PortableConfigTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.base = Path(self.directory.name)
         self.config_file = self.base / 'site.json'
-        self.config = dict(metadata='metadata.json', cv_dir='cv', mesh_dir='mesh',
-                           ghg_dir='ghg', results='results', esgvoc_home='cache')
+        self.paths = dict(metadata='metadata.json', cv_dir='cv', mesh_dir='mesh',
+                          ghg_dir='ghg', results='results', esgvoc_home='cache')
+        self.config = dict(self.paths, drs_version='v20261201')
 
     def test_config_uses_checkout_and_config_relative_paths(self):
         f.write(self.config_file, self.config)
         loaded = f.load_config(self.config_file)
         self.assertEqual(loaded['repo'], str(REPO))
-        for key, value in self.config.items():
+        for key, value in self.paths.items():
             self.assertEqual(loaded[key], str(self.base / value))
+        self.assertEqual(loaded['drs_version'], 'v20261201')
         self.assertIsNone(loaded['commit'])
         self.assertFalse(loaded['allow_dirty'])
+
+    def test_config_requires_one_drs_version_for_all_legs(self):
+        f.write(self.config_file, self.paths)
+        with self.assertRaisesRegex(ValueError, 'drs_version'):
+            f.load_config(self.config_file)
+        for value in ('20261201', 'v2026-12-01', 20261201):
+            f.write(self.config_file, dict(self.paths, drs_version=value))
+            with self.assertRaisesRegex(ValueError, 'vYYYYMMDD'):
+                f.load_config(self.config_file)
 
     def test_config_preserves_virtual_environment_python_symlink(self):
         interpreter = self.base / 'venv/bin/python'

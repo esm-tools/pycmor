@@ -174,7 +174,13 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "site.json"
             base = dict(
-                metadata="m.json", cv_dir="cv", mesh_dir="mesh", ghg_dir="ghg", results="results", esgvoc_home="cache"
+                metadata="m.json",
+                cv_dir="cv",
+                mesh_dir="mesh",
+                ghg_dir="ghg",
+                results="results",
+                esgvoc_home="cache",
+                drs_version="v20261201",
             )
             f.write(path, base)
             config = f.load_config(path)
