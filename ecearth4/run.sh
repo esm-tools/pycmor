@@ -5,6 +5,7 @@
 # log to <root>/logs/<exp>; OUT_DIR and LOG_DIR override. The log holds the
 # rendered config, pycmor's log and a summary of each output file.
 # run on a compute or interactive node; env from env_mn5.sh.
+# REMAP_METHOD (env var): pycdo|xesmf|xcdat, conservative remap of the lpjg cases (default pycdo).
 set -euo pipefail
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -33,7 +34,7 @@ OUTPUT=${EXP_OUTPUT:-$ROOT/$EXP/output}
 NEMO_DOMAIN=${NEMO_DOMAIN:-$SAMPLES/$EXP/domain_cfg.nc}
 DREQ_VERSION=${DREQ_VERSION:-v1.2.2.4}
 METADATA=$WORK/cmip7_metadata/$DREQ_VERSION/metadata.json
-# cdo for remap_conservative (env_mn5.sh install).
+# cdo for remap_conservative (remap_method pycdo; env_mn5.sh install).
 export PATH=$WORK/pixi-global/bin:$PATH
 TS=$(date +%Y%m%d_%H%M%S)
 OUT=${OUT_DIR:-$ROOT/pycmor-out/$EXP}
@@ -48,7 +49,7 @@ export PIXI_CACHE_DIR=$WORK/cache/pixi RATTLER_CACHE_DIR=$WORK/cache/rattler
 render() {
     sed -e "s|@SRC@|$SRC|g" -e "s|@METADATA@|$METADATA|g" \
         -e "s|@SAMPLES@|$SAMPLES|g" -e "s|@ROOT@|$ROOT|g" -e "s|@SOURCE@|$SOURCE|g" -e "s|@OUT@|$OUT|g" \
-        -e "s|@EXP@|$EXP|g" -e "s|@OUTPUT@|$OUTPUT|g" \
+        -e "s|@REMAP_METHOD@|${REMAP_METHOD:-pycdo}|g" -e "s|@EXP@|$EXP|g" -e "s|@OUTPUT@|$OUTPUT|g" \
         -e "s|@NEMO_DOMAIN_DIR@|$(dirname "${NEMO_DOMAIN:-.}")|g" -e "s|@NEMO_DOMAIN_NAME@|$(basename "${NEMO_DOMAIN:-.}")|g" \
         -e "s|@NEMO_DOMAIN@|$NEMO_DOMAIN|g" "$TEMPLATE"
 }

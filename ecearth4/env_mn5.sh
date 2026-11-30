@@ -9,7 +9,8 @@ PIXI_VERSION=${PIXI_VERSION:-0.81.0}
 PIXI_SHA256=${PIXI_SHA256:-7aa3ec39aecceff9062fa2ed4d42cbaa0bdc25ddea727d048e061cf188d434f6}
 DREQ_VERSION=${DREQ_VERSION:-v1.2.2.4}
 DREQ_API_VERSION=${DREQ_API_VERSION:-1.5.1}
-# cdo from conda-forge (pixi global): checks only (check_cdo.py, check_remapcon.py baseline).
+# remap_conservative (remap_method pycdo): pycdo in the env, cdo from conda-forge (pixi global).
+PYCDO_VERSION=${PYCDO_VERSION:-0.2.1}
 CDO_VERSION=${CDO_VERSION:-2.6.5}
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -51,7 +52,8 @@ submodules $(git -C "$SRC" submodule status | awk '{printf "%s@%.8s ", $2, $1}')
 dreq       CMIP7-data-request-api $DREQ_API_VERSION in $DREQ_VENV
 metadata   $METADATA
 common     $COMMON_SRC $([ -n "$COMMON" ] && git -C "$COMMON" log -1 --format="(%h %s)" 2>/dev/null)
-cdo        $CDO_VERSION -> $PIXI_HOME/bin/cdo (pixi global, conda-forge, checks only)
+pycdo      $PYCDO_VERSION in the env
+cdo        $CDO_VERSION -> $PIXI_HOME/bin/cdo (pixi global, conda-forge)
 EOF
 }
 
@@ -80,7 +82,8 @@ install() {
     # common deps (numpy, netCDF4) are in the lock: --no-deps keeps it intact.
     "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -m ensurepip > /dev/null
     "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -m pip install -q --no-deps --force-reinstall "$COMMON_SRC"
-    "$PIXI" global install "cdo==$CDO_VERSION"  # checks only
+    "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -m pip install -q --no-deps "pycdo==$PYCDO_VERSION"
+    "$PIXI" global install "cdo==$CDO_VERSION"
     if [ ! -s "$METADATA" ]; then
         tmp=$(mktemp -d)
         "$DREQ_VENV/bin/export_dreq_lists_json" -a "$DREQ_VERSION" "$tmp/experiments.json" -m "$METADATA"
@@ -110,8 +113,10 @@ print("cmip7-cmor-common", v, "ok" if ok else "OLDER THAN " + sys.argv[1] + ": r
 ' "$COMMON_MIN" 2>/dev/null || echo "cmip7-cmor-common not installed: rerun install"
     "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -c \
         'import sys, esmpy, xesmf; [print(m.__name__, m.__version__, "ok" if m.__file__.startswith(sys.prefix) else "OUTSIDE ENV " + m.__file__) for m in (xesmf, esmpy)]' \
-        || echo "xesmf/esmpy not importable: relock and rerun install"
-    "$PIXI_HOME/bin/cdo" -V 2>&1 | sed -n 1p || echo "cdo (checks only) not installed: rerun install"
+        || echo "xesmf/esmpy not importable: only needed for remap_method xesmf"
+    "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -c \
+        'from importlib.metadata import version; print("pycdo", version("pycdo"))' 2>/dev/null || echo "pycdo not installed: rerun install"
+    "$PIXI_HOME/bin/cdo" -V 2>&1 | sed -n 1p || echo "cdo not installed: rerun install"
     python3 - "$METADATA" <<'EOF'
 import hashlib, json, sys
 p = sys.argv[1]

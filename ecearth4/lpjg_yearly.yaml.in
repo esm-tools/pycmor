@@ -3,7 +3,8 @@
 # (or .out.gz), all legs found. Rendered by run.sh; @...@ from its environment.
 # LPJ-GUESS loader from examples/custom_steps.py. Land points go on the TL255
 # grid of the run's OIFS files, 0 over ocean (fractions of the whole grid
-# cell), then conservative remap to the regular N128 grid.
+# cell), then conservative remap to the regular N128 grid. remap_method
+# (REMAP_METHOD env var of run.sh): pycdo (default), xesmf or xcdat.
 general:
   name: "ecearth4-@EXP@-lpjg-yearly"
   cmor_version: "CMIP7"
@@ -51,6 +52,7 @@ inherit:
   nominal_resolution: "100 km"
   qc_enabled: false
   remap_source_grid: "@OUTPUT@/*/oifs/*_1m_*.nc"
+  remap_method: "@REMAP_METHOD@"
   remap_fill: 0.0
   output_directory: "@OUT@"
 
