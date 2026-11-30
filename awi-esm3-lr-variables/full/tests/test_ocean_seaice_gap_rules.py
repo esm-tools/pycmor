@@ -238,8 +238,7 @@ class OceanDerivedTests(unittest.TestCase):
         for compound, stream in (('ocean.tauuo.tavg-u-hxy-sea.3hr.glb', 'tx_sur_3h'),
                                  ('ocean.tauvo.tavg-u-hxy-sea.3hr.glb', 'ty_sur_3h'),
                                  ('ocean.mlotst.tmax-u-hxy-sea.mon.glb', 'MLD3'),
-                                 ('ocean.mlotst.tmin-u-hxy-sea.mon.glb', 'MLD3'),
-                                 ('ocean.rsds.tavg-u-hxy-ifs.mon.glb', 'atmos_1h_sfc_rsds')):
+                                 ('ocean.mlotst.tmin-u-hxy-sea.mon.glb', 'MLD3')):
             with self.subTest(compound=compound):
                 self.assertTrue(reviewed(compound)['inputs'][0]['pattern'].startswith(stream))
 

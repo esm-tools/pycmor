@@ -21,7 +21,8 @@ class ScientificReviewTests(unittest.TestCase):
         self.assertTrue(all(r['action'] not in ('documented','review_required') for r in confirmed))
 
     def test_wrong_physical_proxy_is_blocked_on_every_route(self):
-        for product in ('atmos.ci.tavg-u-hxy-u.mon.glb','ocean.difmxylo.tavg-ol-hxy-sea.yr.glb'):
+        for product in ('atmos.ci.tavg-u-hxy-u.mon.glb','ocean.difmxylo.tavg-ol-hxy-sea.yr.glb',
+                        'ocean.rsds.tavg-u-hxy-ifs.mon.glb','land.sftgif.ti-u-hxy-u.fx.glb'):
             with self.subTest(product=product),self.assertRaisesRegex(ValueError,'SCIENTIFIC_MAPPING_DISABLED'):
                 review_document(self.doc(product),IDENTITY,CONFIG)
 
