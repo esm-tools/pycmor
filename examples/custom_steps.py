@@ -7797,10 +7797,15 @@ def daily_statistic_time(data, rule):
 
 
 def _reduced_gaussian_bounds(lat, lon):
-    """Cell corners (cell, 4) of a reduced Gaussian grid.
+    """Cell corners (cell, 4) of a reduced Gaussian grid, computed from the cell centres.
 
     Longitude: centre plus or minus half the row spacing. Latitude: midpoint
     between rows, 90 and -90 at the first and last row.
+
+    The OIFS XIOS files also carry bounds_lat/bounds_lon (float32, (cell, 4)); on the abxi file these agree with
+    this function to float32 rounding (3.8e-6 deg in latitude, 1.5e-5 in longitude, cell areas to 3e-5), so the
+    two can be used interchangeably. The corners are computed here because the remap works on the full grid of
+    the cell centres (remap_source_grid) and the LPJ-GUESS data cells have no corners.
     """
     starts, counts, rlat = _reduced_gaussian_rows(lat, lon)
     edges = np.concatenate([[90.0], (rlat[:-1] + rlat[1:]) / 2.0, [-90.0]])
