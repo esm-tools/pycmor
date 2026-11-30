@@ -17,7 +17,8 @@ Prints: for the xesmf and numpy weights (and the time to build the numpy ones) n
 max |w - w_cdo| (row-normalised weights);
 for every method the result on a constant field, a smooth random field, a land-box mask field and a random
 50 % mask field against CDO's weights applied with the same skip-NaN rule (max abs difference, number of
-valid cells only in one of the two).
+valid cells only in one of the two); then the mask-aware comparison against pycdo, also on the real field
+/data/work/tmp_mn5_dump/cLand.npz (values (steps, cells) with NaN, full_lat, full_lon, target) when that file exists.
 """
 
 import argparse
@@ -30,6 +31,8 @@ import scipy.sparse as sp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
 import custom_steps as cs  # noqa: E402
+
+REAL = "/data/work/tmp_mn5_dump/cLand.npz"
 
 
 class Rule(dict):
@@ -159,6 +162,33 @@ def main():
             print(
                 f"{label:18s} {name:9s} max|diff| {diff:.3e}  valid {ok.sum()} cdo {ok_ref.sum()}  "
                 f"only-method {(ok & ~ok_ref).sum()} only-cdo {(~ok & ok_ref).sum()}  {dt:.2f} s"
+            )
+
+    # mask-aware: pycdo (cdo remapcon on the field with its missing values) against cdo_weights (weights per mask)
+    # and numpy; valid-cell masks and values, one slice each
+    print("mask-aware comparison against pycdo (cdo_weights: remap_weights_mask data and none):")
+    masked = [(n, fields[n][None], lat, lon, a.target) for n in ("land-box", "random50")]
+    if Path(REAL).exists():  # exact source field of a real LPJ-GUESS cLand remap: all steps, own grid
+        d = np.load(REAL)
+        masked.append(("cLand", d["values"], d["full_lat"], d["full_lon"], str(d["target"])))
+    for name, v, lat, lon, target in masked:
+        try:
+            ref = cs._REMAP_METHODS["pycdo"](v, lat, lon, target, 1.0, Rule())[0].reshape(len(v), -1)
+        except ImportError as e:
+            print(f"  skipped ({e})")
+            break
+        for label, method, opt in (
+            ("cdo_weights data", "cdo_weights", {}),
+            ("cdo_weights none", "cdo_weights", {"remap_weights_mask": "none"}),
+            ("numpy", "numpy", {}),
+        ):
+            res = cs._REMAP_METHODS[method](v, lat, lon, target, 1.0, Rule(opt))[0].reshape(len(v), -1)
+            ok, ok_ref = ~np.isnan(res), ~np.isnan(ref)
+            both = ok & ok_ref
+            rel = (np.abs(res - ref)[both] / np.abs(ref[both]).clip(1e-300)).max() if both.any() else np.nan
+            print(
+                f"  {name:9s} {label:17s} max rel diff {rel:.3e}  valid {ok.sum()} pycdo {ok_ref.sum()}  "
+                f"only-method {(ok & ~ok_ref).sum()} only-pycdo {(~ok & ok_ref).sum()}"
             )
 
 

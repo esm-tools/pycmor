@@ -256,6 +256,19 @@ def test_remap_default_method_is_pycdo(monkeypatch):
     assert seen
 
 
+def test_remap_dump(tmp_path, monkeypatch):
+    method = "pycdo" if shutil.which("cdo") else "numpy"
+    rule = _Rule(name="tas", remap_target="r8x4", remap_method=method)
+    monkeypatch.delenv("PYCMOR_REMAP_DUMP", raising=False)
+    cs.remap_conservative(_reduced(ntime=1), rule)
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setenv("PYCMOR_REMAP_DUMP", str(tmp_path / "d"))
+    cs.remap_conservative(_reduced(ntime=1), rule)
+    z = np.load(tmp_path / "d" / "tas.npz")
+    assert set(z) == {"values", "full_lat", "full_lon", "target", "method", "remap_fill", "na_thres", "shape", "dtype"}
+    assert tuple(z["shape"]) == z["values"].shape and str(z["method"]) == method
+
+
 def test_remap_unknown_method_rejected():
     with pytest.raises(ValueError, match="pycdo, xesmf, xcdat, numpy"):
         cs.remap_conservative(_reduced(ntime=1), _Rule(remap_method="nope"))
@@ -418,15 +431,18 @@ def test_cdo_weights_file_roundtrip(tmp_path, monkeypatch):
     _needs_cdo()
     da = _reduced(np.random.default_rng(7).normal(size=24) + 280.0)
     f = str(tmp_path / "w.npz")
-    a = cs.remap_conservative(da, _cdo_rule(remap_weights_file=f))
+    a = cs.remap_conservative(da, _cdo_rule(remap_weights_file=f, remap_weights_mask="none"))
     assert Path(f).exists()
     cs._REMAP_CDO_WEIGHTS.clear()  # force the read of the file
     monkeypatch.setenv("PATH", str(tmp_path))  # cdo not found: the file must be enough
-    b = cs.remap_conservative(da, _cdo_rule(remap_weights_file=f))
+    b = cs.remap_conservative(da, _cdo_rule(remap_weights_file=f, remap_weights_mask="none"))
     np.testing.assert_array_equal(b.values, a.values)
     with pytest.raises(ValueError, match="holds weights"):
         cs._REMAP_CDO_WEIGHTS.clear()
-        cs.remap_conservative(da, _Rule(remap_method="cdo_weights", remap_target="r16x2", remap_weights_file=f))
+        cs.remap_conservative(
+            da,
+            _Rule(remap_method="cdo_weights", remap_target="r16x2", remap_weights_file=f, remap_weights_mask="none"),
+        )
 
 
 def test_cdo_weights_na_thres():
@@ -453,3 +469,96 @@ def test_cdo_weights_xesmf_apply_equals_numpy():
         b = cs.remap_conservative(da, _cdo_rule(remap_na_thres=t, remap_apply="xesmf"))
         np.testing.assert_array_equal(np.isnan(a.values), np.isnan(b.values))
         np.testing.assert_allclose(b.values, a.values, rtol=1e-10)
+
+
+def _masked(seed, p, ntime=2):
+    rng = np.random.default_rng(seed)
+    v = rng.normal(size=24) + 280.0
+    return _reduced(np.where(rng.random(24) < p, v, np.nan), ntime=ntime)
+
+
+def test_cdo_weights_data_mask_equals_pycdo():
+    _needs_cdo()
+    pytest.importorskip("pycdo")
+    for target in ("r8x4", "r7x5"):  # r7x5: target cells touched by slivers of source cells
+        for seed, p in ((1, 0.2), (2, 0.5), (3, 0.8), (4, 0.95)):
+            da = _masked(seed, p)
+            a = cs.remap_conservative(da, _Rule(remap_method="pycdo", remap_target=target))
+            b = cs.remap_conservative(da, _Rule(remap_method="cdo_weights", remap_target=target))
+            np.testing.assert_array_equal(np.isnan(b.values), np.isnan(a.values))
+            np.testing.assert_allclose(b.values, a.values, rtol=1e-10)
+
+
+def test_cdo_weights_data_mask_per_slice_mask():
+    _needs_cdo()
+    pytest.importorskip("pycdo")
+    da = _masked(5, 0.7)
+    da[1] = _masked(9, 0.5, ntime=1).values[0]  # cdo rebuilds its weights for the mask of every time step
+    a = cs.remap_conservative(da, _Rule(remap_method="pycdo", remap_target="r8x4"))
+    b = cs.remap_conservative(da, _cdo_rule())
+    np.testing.assert_array_equal(np.isnan(b.values), np.isnan(a.values))
+    np.testing.assert_allclose(b.values, a.values, rtol=1e-10)
+
+
+def test_cdo_weights_mask_none_is_unmasked_weights():
+    _needs_cdo()
+    da = _masked(6, 0.6, ntime=1)
+    a = cs.remap_conservative(da, _cdo_rule(remap_weights_mask="none"))
+    w = cs._remap_cdo_weights(da["lat"].values, da["lon"].values, "r8x4")[0]
+    v = da.values[0]
+    ok = ~np.isnan(v)
+    ref = (w @ np.where(ok, v, 0.0)) / (w @ ok.astype(float))  # the former behaviour
+    np.testing.assert_allclose(a.values.reshape(-1), ref, rtol=1e-12)
+
+
+def test_cdo_weights_cache_key_per_mask():
+    _needs_cdo()
+    cs._REMAP_CDO_WEIGHTS.clear()
+    for seed in (1, 2, 1):
+        cs.remap_conservative(_masked(seed, 0.5, ntime=1), _cdo_rule())
+    cs.remap_conservative(_reduced(ntime=1), _cdo_rule())  # all valid: the unmasked key
+    assert len(cs._REMAP_CDO_WEIGHTS) == 3 and sum(k[2] is None for k in cs._REMAP_CDO_WEIGHTS) == 1
+
+
+def test_cdo_weights_file_needs_mask_none(tmp_path):
+    with pytest.raises(ValueError, match="remap_weights_mask: none"):
+        cs.remap_conservative(_reduced(ntime=1), _cdo_rule(remap_weights_file=str(tmp_path / "w.npz")))
+    with pytest.raises(ValueError, match="remap_weights_mask"):
+        cs.remap_conservative(_reduced(ntime=1), _cdo_rule(remap_weights_mask="nope"))
+
+
+def test_cdo_weights_data_mask_na_thres():
+    _needs_cdo()
+    da = _masked(7, 0.5, ntime=1)
+    n = {
+        t: int(np.isfinite(cs.remap_conservative(da, _cdo_rule(remap_na_thres=t)).values).sum())
+        for t in (1.0, 0.5, 0.1)
+    }
+    m = {
+        t: int(
+            np.isfinite(cs.remap_conservative(da, _cdo_rule(remap_na_thres=t, remap_weights_mask="none")).values).sum()
+        )
+        for t in n
+    }
+    assert n == m and n[1.0] > n[0.5] > n[0.1]
+
+
+def test_numpy_drops_sliver_links_like_cdo():
+    _needs("numpy")
+    # source row 0 reaches 1e-8 degrees (< 1e-9 rad) into the target row 40..30: valid only there
+    lat = np.concatenate([[la] * n for la, n in zip((60.0 - 2e-8, 20.0, -20.0, -60.0), ROWS)])
+    lon = np.concatenate([np.arange(n) * 360.0 / n for n in ROWS])
+    da = xr.DataArray(
+        np.where(lat > 50, 1.0, np.nan)[None],
+        dims=("time", "cell"),
+        coords={"lat": ("cell", lat), "lon": ("cell", lon)},
+        attrs={"coordinates": "lat lon"},
+    )
+    out = {
+        m: cs.remap_conservative(da, _Rule(remap_method="numpy", remap_target="r8x18", remap_min_overlap=m)).values[0]
+        for m in (0.0, 1e-9)
+    }
+    assert np.isfinite(out[0.0][5]).all()  # target row 40..30: the sliver is its only valid link
+    assert np.isnan(out[1e-9][5]).all() and np.isfinite(out[1e-9][:4]).all()
+    default = cs.remap_conservative(da, _Rule(remap_method="numpy", remap_target="r8x18")).values[0]
+    np.testing.assert_array_equal(default, out[1e-9])
