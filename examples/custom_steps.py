@@ -21,7 +21,7 @@ Function index (keep this list in sync when adding/removing steps; helps avoid d
   Generic scaling / arithmetic / selection
     scale_by_constant, fraction_to_percent, compute_square,
     compute_constant_field, compute_temporal_diff,
-    extract_bottom, extract_surface, extract_single_plevel,
+    extract_bottom, extract_surface, extract_single_plevel, extract_plevels,
     select_southern_hemisphere, integrate_over_hemisphere, vertical_integrate
 
   Ocean fx (FESOM mesh)
@@ -5612,6 +5612,23 @@ def extract_single_plevel(data, rule):
     result = da.sel({plev_dim: plevel}, method="nearest")
     result = result.drop_vars(plev_dim, errors="ignore")
     return result.to_dataset()
+
+
+def extract_plevels(data, rule):
+    """
+    Keep a list of pressure levels, nearest match, level axis preserved.
+
+    Rule attributes:
+      - model_variable: variable name in dataset
+      - target_plevels: pressure levels in Pa (e.g. [20000, 85000])
+    """
+    import xarray as xr
+
+    da = data if isinstance(data, xr.DataArray) else data[rule.model_variable]
+    plev_dim = next((d for d in da.dims if "lev" in d or "plev" in d or "pressure" in d), None)
+    if plev_dim is None:
+        raise ValueError(f"Cannot find pressure level dimension in {da.dims}")
+    return da.sel({plev_dim: [float(p) for p in rule.target_plevels]}, method="nearest").to_dataset()
 
 
 # ============================================================
