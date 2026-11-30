@@ -945,6 +945,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                             sources = set(sources)
                             spherical.configure(one, experiment, period, config, sources)
                     support_module('oifs_namelist').check_pextra(one['rules'][0], identity)
+                    support_module('grid_auxiliary').apply_grid_metadata(one)
                     inputs = list(map(str, sources))
                     inputs += [p for p in install_review_steps(one, year, experiment, period, full_grid, campaign,
                                                                config, requested_land) if p not in inputs]
@@ -1004,6 +1005,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                     sources.update(term['files'])
                 if r.get('grid_file'):
                     sources.add(r['grid_file'])
+                support_module('grid_auxiliary').apply_grid_metadata(doc)
                 sources.update(install_review_steps(doc, year, experiment, period, full_grid, campaign, config,
                                                     requested_land))
                 item.update(tier=group,doc=doc,inputs=sorted(sources),status='READY')

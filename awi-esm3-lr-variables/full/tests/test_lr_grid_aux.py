@@ -244,5 +244,39 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(got[0].sizes['time'], 2)
 
 
+class GridMetadataTests(unittest.TestCase):
+    def test_resolution_follows_the_grid_not_the_tier(self):
+        # The REcoM/iceberg profile and the ocean tier templates disagreed on CORE3.
+        recom = dict(inherit=dict(grid_label='gn', nominal_resolution='100 km'),
+                     rules=[dict(compound_name='ocnBgchem.dissic.tavg-ol-hxy-sea.mon.glb', grid_label='g236')])
+        ocean = dict(inherit=dict(grid_label='g236', nominal_resolution='25 km'),
+                     rules=[dict(compound_name='ocean.tos.tavg-u-hxy-sea.mon.glb')])
+        for doc in (recom, ocean):
+            rule, = auxiliary.apply_grid_metadata(doc)['rules']
+            self.assertEqual(rule['nominal_resolution'], '100 km')
+            self.assertEqual(rule['grid_cell_measures'], {'area': 'areacello', 'volume': 'volcello'})
+
+    def test_each_rule_of_a_multi_grid_recipe_gets_its_own_grid(self):
+        doc = dict(inherit=dict(grid_label='g236'),
+                   rules=[dict(name='so'), dict(name='so_g131', grid_label='g131')])
+        native, regular = auxiliary.apply_grid_metadata(doc)['rules']
+        self.assertEqual((native['nominal_resolution'], regular['nominal_resolution']), ('100 km', '50 km'))
+        self.assertEqual(regular['grid_cell_measures'], {})
+
+    def test_measures_point_at_the_fx_file_published_on_that_grid(self):
+        measures = {label: grid['cell_measures'] for label, grid in auxiliary.LR_GRIDS.items()}
+        self.assertEqual(measures['g235'], {'area': 'areacella'})
+        self.assertEqual(measures['g271'], {'area': 'areacellr'})
+        for label in ('g150', 'g238', 'g010', 'g011', 'g012', 'g239'):
+            self.assertEqual(measures[label], {}, label)
+
+    def test_every_delivered_grid_is_registered(self):
+        # Grids full_cmorization.validate counts cells for, plus the area-mean grids.
+        for label in ('g131', 'g150', 'g235', 'g236', 'g238', 'g271', 'g010', 'g011', 'g012', 'g239'):
+            self.assertIn(auxiliary.LR_GRIDS[label]['nominal_resolution'], ('50 km', '100 km'))
+        with self.assertRaisesRegex(ValueError, 'UNREGISTERED_GRID'):
+            auxiliary.apply_grid_metadata(dict(inherit=dict(grid_label='gn'), rules=[{}]))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -10,6 +10,61 @@ import numpy as np
 from pycmor.std_lib.basins import basin_flag_mapping, canonical_basin_ids
 
 
+# Grid-level metadata of every grid an LR product is delivered on. The tier
+# templates used to carry nominal_resolution per tier, so the same CORE3 grid
+# came out as "25 km" (ocean/seaIce tiers, copied from HR) and "100 km"
+# (REcoM, icebergs, transit tracers via profile.yaml).
+#
+# nominal_resolution follows the CMIP6/CMIP7 algorithm (Taylor et al., CMIP6
+# global attributes, Appendix 2; the WCRP-universe nominal_resolution ranges
+# are the same): area-weighted mean over all cells of the largest distance
+# between two vertices of a cell, binned 36-72 km -> 50 km, 72-160 km ->
+# 100 km. Measured on the published 3170 fx geometry and the CORE3 mesh:
+#   g235 TCo95 octahedral          161.3 km  (EMD g235: "100 x 100 km")
+#   g271 0.9 x 0.9375 deg regular  131.9 km
+#   g236 CORE3 nodes (dual cells)   92.1 km  (unweighted 42 km)
+#   g238 CORE3 elements             82.5 km
+#   g150 1 x 1 deg regular         142.9 km
+#   g131 0.5 x 0.5 deg regular      71.5 km  (the value Appendix 2 quotes)
+# g235 sits 1 km above the 100/250 km boundary because octahedral rows are
+# zonally coarser in mid-latitudes; it stays "100 km" as registered in EMD.
+# Global, hemispheric and basin means take the resolution of the native grid
+# they are computed on (Appendix 2 allows this), which is 100 km for every
+# LR source grid.
+#
+# cell_measures names the fx measure that is published ON THE SAME GRID.
+# The data request names one per variable regardless of the grid, which left
+# areacella on g271/g236, areacellr on g235 and areacello/volcello on g150 and
+# g238, none of which exist there. Where the grid has a published measure of
+# the same kind, the reference points to it (river grid == atmosphere grid,
+# so areacellr carries the g271 cell areas); where it has none, the pair is
+# dropped rather than left pointing at another grid's file.
+LR_GRIDS = {
+    'g235': dict(nominal_resolution='100 km', cell_measures={'area': 'areacella'}),
+    'g271': dict(nominal_resolution='100 km', cell_measures={'area': 'areacellr'}),
+    'g236': dict(nominal_resolution='100 km', cell_measures={'area': 'areacello', 'volume': 'volcello'}),
+    'g238': dict(nominal_resolution='100 km', cell_measures={}),
+    'g150': dict(nominal_resolution='100 km', cell_measures={}),
+    'g131': dict(nominal_resolution='50 km', cell_measures={}),
+    'g010': dict(nominal_resolution='100 km', cell_measures={}),
+    'g011': dict(nominal_resolution='100 km', cell_measures={}),
+    'g012': dict(nominal_resolution='100 km', cell_measures={}),
+    'g239': dict(nominal_resolution='100 km', cell_measures={}),
+}
+
+
+def apply_grid_metadata(doc):
+    """Set nominal_resolution and the published cell measures from each rule's output grid."""
+    for rule in doc['rules']:
+        label = rule.get('grid_label', doc.get('inherit', {}).get('grid_label'))
+        if label not in LR_GRIDS:
+            raise ValueError(f'UNREGISTERED_GRID: no LR grid metadata for grid_label {label!r}')
+        grid = LR_GRIDS[label]
+        rule['nominal_resolution'] = grid['nominal_resolution']
+        rule['grid_cell_measures'] = dict(grid['cell_measures'])
+    return doc
+
+
 def read_vtable(path):
     text = Path(path).read_text()
     arrays = []

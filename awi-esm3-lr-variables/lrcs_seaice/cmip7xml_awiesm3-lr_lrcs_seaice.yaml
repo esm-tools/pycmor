@@ -774,7 +774,7 @@ inherit:
   # siareas/sivols scalars; with nod_area[0] siarea matches to 0.1%.
   surface_area_file: /work/ab0246/a270092/input/fesom2/core3/fesom.mesh.diag.nc
   grid: "FESOM 2.8 CORE3 unstructured mesh (~10-120 km, 220509 nodes)"
-  nominal_resolution: "25 km"
+  nominal_resolution: "100 km"
   output_directory: ./cmorized_output/awiesm3
   # QC: in-pipeline CF + WCRP-CMIP7 compliance check on every saved file.
   qc_enabled: true
@@ -1694,7 +1694,6 @@ rules:
         pattern: atm_remapped_1m_ci_.*\.nc
     compound_name: seaIce.siconca.tavg-u-hxy-u.mon.glb
     model_variable: ci
-    nominal_resolution: "100 km"
     time_dimname: time_counter
     pipelines:
       - fraction_to_percent_pipeline
@@ -1707,7 +1706,6 @@ rules:
         pattern: atm_remapped_1d_ci_.*\.nc
     compound_name: seaIce.siconca.tavg-u-hxy-u.day.glb
     model_variable: ci
-    nominal_resolution: "100 km"
     time_dimname: time_counter
     pipelines:
       - fraction_to_percent_pipeline

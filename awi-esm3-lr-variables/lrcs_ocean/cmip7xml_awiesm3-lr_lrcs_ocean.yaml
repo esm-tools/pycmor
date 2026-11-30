@@ -692,7 +692,7 @@ inherit:
   depth_lev_counts_levels: true
   basin_mask_file: /work/ab0246/a270092/input/fesom2/core3/basin_mask.nc
   grid: "FESOM 2.8 CORE3 unstructured mesh (~10-120 km, 220509 nodes)"
-  nominal_resolution: "25 km"
+  nominal_resolution: "100 km"
   output_directory: ./cmorized_output/awiesm3
   # QC: in-pipeline CF + WCRP-CMIP7 compliance check on every saved file.
   qc_enabled: true
