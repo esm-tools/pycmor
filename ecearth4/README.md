@@ -1,7 +1,7 @@
 # EC-Earth4 CMORization cases (MN5)
 
 `run.sh plan|run <case> [<exp>]` renders `<case>.yaml.in` and runs `pycmor process` on it.
-Cases: `nemo_core`, `oifs_core`, `lpjg_carbon`, `lpjg_yearly`. Settings: `settings.example`
+Cases: `nemo_core`, `oifs_core`, `nemo_repro`, `oifs_repro`, `lpjg_carbon`, `lpjg_yearly`. Settings: `settings.example`
 (copy it to `ecearth4/ecearth4.env`, which git ignores). Run `run.sh` on a compute or interactive node
 (heavy work is killed on the login nodes).
 
@@ -88,6 +88,8 @@ Same steps, with these differences:
 
 Results (1990, rc 0), for abxi and abx2:
 - `nemo_core`: `areacello`, `tos`, `thetao`, `tauuo`, `siconc` (monthly).
+- `nemo_repro`: `tos`, `sos`, `siconc` (monthly; no hfsso/hflso in the CMIP7 data request). Not run yet.
+- `oifs_repro`: monthly `tas`, `psl`, `pr`, `tauu`, `tauv`, `hfss`, `hfls`, `rlds`, `rsds`, `rlus`, `rsus`, `ua`, `va`, `ta` (200, 850 hPa), `hus` (300, 850 hPa). Not run yet; pressure levels and units to verify (the radiation fields need the new XIOS _1m file).
 - `oifs_core`: `tas` (daily `tavg`, `tmax`, `tmin`; monthly `tavg`, `tmaxavg`, `tminavg`), `pr`, `psl`
   (monthly). The reduced-to-regular remapping preserves the global means (checked on `tas`, `psl`, `pr`).
 
@@ -104,3 +106,15 @@ follow the longest row, so not N80's 320).
   `check_interp.py` and `check_cdo.py` pass too.
 - **Labels (provisional)**: `oifs_core.yaml.in` has the abxi values (`g114`, "N128", "100 km"),
   which do not match this grid.
+
+## 4. abx4 (reproducibility test: new XIOS templates and output-prediction.yml)
+
+Run with the new XIOS templates (`nemo-daily-output`: monthly `rsds`, `rsus`, `rlds`, `rlus` in the
+`_1m` file) and `output-prediction.yml` (`daily_sfc: true`). Cases: `oifs_repro`, `nemo_repro`.
+
+- **Layout**: `samples/abx4/output/001/{nemo,oifs}/`, with `samples/abx4/domain_cfg.nc`.
+- **Experiment name**: the files were renamed from `abxi_*` to `abx4_*` (the patterns use `@EXP@`).
+- **Variables in the files** (1990): monthly `tas`, `psl`, `pr`, `tauu`, `tauv`, `hfss`, `hfls`,
+  `rlds`, `rsds`, `rlus`, `rsus` (`_1m`), `ua`, `va`, `ta`, `hus` (`_pl_1m`), `tos`, `sos`, `siconc`.
+- **Run**: `ecearth4/run.sh plan oifs_repro abx4`, then `run` (or `hpc submit`); same for
+  `nemo_repro`. Output `<ECE4_SAMPLES_ROOT>/pycmor-out/abx4`. Not run yet.
