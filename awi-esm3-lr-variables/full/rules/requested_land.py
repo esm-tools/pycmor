@@ -415,8 +415,9 @@ def mask_where_no_snow(data, rule):
     """
     with netCDF4.Dataset(rule.get('snow_mask_file')) as ds:
         snow = np.ma.filled(ds[rule.get('snow_mask_variable', 'snw')][:], 0.).astype(float)
-        bounds = ds['time_counter_bounds']
-        lo, hi = (netCDF4.num2date(bounds[:, i], bounds.units, getattr(bounds, 'calendar', 'standard'),
+        # CF bounds carry no units of their own; they are those of time_counter.
+        time, bounds = ds['time_counter'], ds['time_counter_bounds']
+        lo, hi = (netCDF4.num2date(bounds[:, i], time.units, getattr(time, 'calendar', 'standard'),
                                    only_use_cftime_datetimes=True) for i in (0, 1))
     if 'time' not in data.dims or data.sizes['time'] != len(snow):
         raise ValueError(f'The snow mask has {len(snow)} days; the data has {dict(data.sizes)}')

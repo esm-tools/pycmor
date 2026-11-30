@@ -151,9 +151,11 @@ class TestReviewMasks(unittest.TestCase):
             with netCDF4.Dataset(path, 'w') as ds:
                 ds.createDimension('time_counter', 3); ds.createDimension('axis_nbounds', 2)
                 ds.createDimension('cell', 4)
-                b = ds.createVariable('time_counter_bounds', 'f8', ('time_counter', 'axis_nbounds'))
-                b.units = 'days since 2000-01-01'; b.calendar = 'standard'
-                b[:] = [[0, 1], [1, 2], [2, 3]]
+                t = ds.createVariable('time_counter', 'f8', ('time_counter',))
+                t.units = 'days since 2000-01-01'; t.calendar = 'standard'; t.bounds = 'time_counter_bounds'
+                t[:] = [.5, 1.5, 2.5]
+                # As XIOS writes them: the bounds have no units attribute.
+                ds.createVariable('time_counter_bounds', 'f8', ('time_counter', 'axis_nbounds'))[:] = [[0, 1], [1, 2], [2, 3]]
                 ds.createVariable('snw', 'f4', ('time_counter', 'cell'))[:] = [[0, 1, 0, 2], [3, 0, 0, 2], [1, 1, 1, 1]]
             days = pd.date_range('2000-01-01T12:00', periods=3, freq='D')
             data = self.values.assign_coords(time=days)
