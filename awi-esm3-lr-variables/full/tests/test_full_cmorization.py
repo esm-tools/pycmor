@@ -440,7 +440,7 @@ class PortableConfigTests(unittest.TestCase):
         self.config_file = self.base / 'site.json'
         self.paths = dict(metadata='metadata.json', cv_dir='cv', mesh_dir='mesh',
                           ghg_dir='ghg', results='results', esgvoc_home='cache')
-        self.config = dict(self.paths, drs_version='v20261201')
+        self.config = dict(self.paths, drs_version='v20261201', grib_get_data=sys.executable)
 
     def test_config_uses_checkout_and_config_relative_paths(self):
         f.write(self.config_file, self.config)
@@ -457,9 +457,14 @@ class PortableConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'drs_version'):
             f.load_config(self.config_file)
         for value in ('20261201', 'v2026-12-01', 20261201):
-            f.write(self.config_file, dict(self.paths, drs_version=value))
+            f.write(self.config_file, dict(self.config, drs_version=value))
             with self.assertRaisesRegex(ValueError, 'vYYYYMMDD'):
                 f.load_config(self.config_file)
+
+    def test_config_requires_an_ecCodes_program_for_the_land_mask(self):
+        f.write(self.config_file, dict(self.config, grib_get_data=str(self.base / 'no-such-program')))
+        with self.assertRaisesRegex(ValueError, 'not an executable ecCodes program'):
+            f.load_config(self.config_file)
 
     def test_config_preserves_virtual_environment_python_symlink(self):
         interpreter = self.base / 'venv/bin/python'

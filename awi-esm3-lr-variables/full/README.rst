@@ -98,6 +98,10 @@ every file. Keep it the same for every leg of an experiment: one ESGF dataset
 version holds all legs, and a leg in a different version directory would
 replace the earlier ones on publication instead of adding to them.
 
+``grib_get_data`` (the ecCodes program) is required as well. The OpenIFS land
+and lake cover that masks the land products comes from the initial GRIB of the
+leg; without it those products would be planned as blocked.
+
 For a run with prescribed ice-sheet orography and a mask, set
 ``"land_ice_representation": "orography_and_mask"`` in the configuration to
 enable fixed ``lithk``. The workflow also checks the archived OpenIFS

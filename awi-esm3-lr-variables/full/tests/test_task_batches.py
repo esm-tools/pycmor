@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -181,6 +182,7 @@ class ConfigTests(unittest.TestCase):
                 results="results",
                 esgvoc_home="cache",
                 drs_version="v20261201",
+                grib_get_data=sys.executable,
             )
             f.write(path, base)
             config = f.load_config(path)
