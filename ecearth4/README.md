@@ -1,7 +1,8 @@
 # EC-Earth4 CMORization cases (MN5)
 
 `run.sh plan|run <case> [<exp>]` renders `<case>.yaml.in` and runs `pycmor process` on it.
-Cases: `nemo_core`, `oifs_core`, `nemo_repro`, `oifs_repro`, `lpjg_carbon`, `lpjg_yearly`. Settings: `settings.example`
+Cases: `nemo_core`, `oifs_core` (core variables), `nemo_repro`, `oifs_repro` (issue-332 repro, section 4),
+`lpjg_carbon`, `lpjg_yearly` (LPJ-GUESS, section 1 step 7). Settings: `settings.example`
 (copy it to `ecearth4/ecearth4.env`, which git ignores). Run `run.sh` on a compute or interactive node
 (heavy work is killed on the login nodes).
 
@@ -58,23 +59,12 @@ Sample data layout: `<ECE4_SAMPLES_ROOT>/samples/abxi/output/<leg>/{nemo,oifs}/a
    `ecearth4/run.sh run lpjg_yearly abxi` (same options). The input is
    `*/lpjg/<var>_{monthly,yearly}.out[.gz]` (`.out.gz` is read as is). The land points are put on the
    reduced Gaussian grid of the OIFS files (`*/oifs/*_1m_*.nc`, so the OIFS output must exist) and
-   remapped conservatively to the regular F128 grid with `cdo remapcon` via pycdo (default). `xesmf` (in the
-   pixi env), `xcdat` (conda-forge only) and `numpy` (exact lat/lon-rectangle weights in numpy, no intermediate
-   grid, no extra packages besides scipy) are opt-in through the rule option `remap_method`:
-   `REMAP_METHOD=xesmf bash ecearth4/run.sh run lpjg_carbon abxi`.
-   `REMAP_APPLY=xesmf` selects the xesmf apply for cdo_weights.
-   - `remap_target_edges`: `gauss` or `midpoint`, the edges of the target grid cells.
-   - `remap_method: cdo_weights`: conservative weights from the `cdo gencon` command (no pycdo), applied here; `remap_apply: numpy|xesmf` (default numpy) picks how, `remap_weights_mask: data|none` (default `data`: gencon weights built on the source grid masked like each slice of the variable, as `cdo remapcon` does, cached per mask; `none`: one set of unmasked weights); `remap_weights_file: <path>` keeps the unmasked weights (npz, reused when it exists; only with `remap_weights_mask: none`). `remap_target_edges` does not apply.
-   - `remap_min_overlap` (`numpy` only, radians, default `1e-9`): links with a smaller latitude overlap are dropped before normalising, as `cdo remapcon` does; 0 keeps every positive overlap.
-   - `remap_na_thres`: a target cell is masked when more than this fraction of its source area is missing
-     (1.0 keeps any cell with some valid source area).
-   - `ecearth4/check_remapcon.py <baseline_dir> <new_dir>`: comparison with the cdo baseline per variable and
-     period (max difference over the field sd < 1e-3, relative global mean < 1e-6). pycdo must match exactly;
-     xesmf is known to exceed it.
+   remapped conservatively to the regular F128 grid (method, options and results: section 5; default
+   `cdo remapcon` via pycdo).
    - `lpjg_carbon` (monthly): `cLand`, `netAtmosLandCO2Flux`, `nbp` (land means, missing over
      ocean), `fco2antt`, `fco2nat` (grid-cell means, 0 over ocean).
    - `lpjg_yearly`: `vegFrac`, `treeFrac` (fractions of the grid cell, 0 over ocean).
-   Both ran for abxi (1990, rc 0); the values were not checked.
+   Both ran for abxi (1990, rc 0); the methods are compared in section 5.
 
 Output: `<ECE4_SAMPLES_ROOT>/pycmor-out/abxi`, log: `<ECE4_SAMPLES_ROOT>/logs/abxi/`.
 
@@ -100,8 +90,7 @@ Same steps, with these differences:
 
 Results (1990, rc 0), for abxi and abx2:
 - `nemo_core`: `areacello`, `tos`, `thetao`, `tauuo`, `siconc` (monthly).
-- `nemo_repro`: `tos`, `sos`, `siconc` (monthly; no hfsso/hflso in the CMIP7 data request). Not run yet.
-- `oifs_repro`: monthly `tas`, `psl`, `pr`, `tauu`, `tauv`, `hfss`, `hfls`, `rlds`, `rsds`, `rlus`, `rsus`, `ua`, `va`, `ta` (200, 850 hPa), `hus` (300, 850 hPa). Not run yet; pressure levels and units to verify (the radiation fields need the new XIOS _1m file).
+- `nemo_repro`, `oifs_repro` (issue-332 repro cases): see section 4 (ran for abx4 only).
 - `oifs_core`: `tas` (daily `tavg`, `tmax`, `tmin`; monthly `tavg`, `tmaxavg`, `tminavg`), `pr`, `psl`
   (monthly). The reduced-to-regular remapping preserves the global means (checked on `tas`, `psl`, `pr`).
 
@@ -121,12 +110,84 @@ follow the longest row, so not N80's 320).
 
 ## 4. abx4 (reproducibility test: new XIOS templates and output-prediction.yml)
 
-Run with the new XIOS templates (`nemo-daily-output`: monthly `rsds`, `rsus`, `rlds`, `rlus` in the
-`_1m` file) and `output-prediction.yml` (`daily_sfc: true`). Cases: `oifs_repro`, `nemo_repro`.
+Cases `oifs_repro` and `nemo_repro` (issue 332), run with the new XIOS templates and `output-prediction.yml`.
+Monthly `rsds`, `rsus`, `rlds`, `rlus` need the XIOS `_1m` file with the four radiation fields (change on
+branch `nemo-daily-output` of the ecearth4 fork) and the preset `output_cfg/output-prediction.yml` with
+`daily_sfc: true`.
 
-- **Layout**: `samples/abx4/output/001/{nemo,oifs}/`, with `samples/abx4/domain_cfg.nc`.
-- **Experiment name**: the files were renamed from `abxi_*` to `abx4_*` (the patterns use `@EXP@`).
-- **Variables in the files** (1990): monthly `tas`, `psl`, `pr`, `tauu`, `tauv`, `hfss`, `hfls`,
-  `rlds`, `rsds`, `rlus`, `rsus` (`_1m`), `ua`, `va`, `ta`, `hus` (`_pl_1m`), `tos`, `sos`, `siconc`.
-- **Run**: `ecearth4/run.sh plan oifs_repro abx4`, then `run` (or `hpc submit`); same for
-  `nemo_repro`. Output `<ECE4_SAMPLES_ROOT>/pycmor-out/abx4`. Not run yet.
+- **Layout**: `samples/abx4/output/001/{nemo,oifs}/`, with `samples/abx4/domain_cfg.nc`. The files were
+  renamed from `abxi_*` to `abx4_*` (the patterns use `@EXP@`).
+- **Variables** (1990, monthly): `nemo_repro` `tos`, `sos`, `siconc`; `oifs_repro` `tas`, `psl`, `pr`, `tauu`,
+  `tauv`, `hfss`, `hfls`, `rlds`, `rsds`, `rlus`, `rsus` (`_1m`), and `ua`, `va`, `ta` (200, 850 hPa),
+  `hus` (300, 850 hPa) from `_pl_1m` via `extract_plevels`. `hfsso`/`hflso` are not in the CMIP7 data
+  request and NEMO does not write them.
+- **Run**: `ecearth4/run.sh plan oifs_repro abx4`, then `bash ecearth4/submit_repro.sh [abx4]` as a plain
+  shell script on the login node (`scripts/hpc/RULES.md`: not `sbatch`). It runs both cases.
+- **Result**: 18 monthly files (15 OIFS, 3 NEMO) in `<ECE4_SAMPLES_ROOT>/pycmor-out/abx4`.
+- **Open points**: the plev axis keeps the name `plev19` with only 2 levels; the grid label `g114`/N128
+  is provisional for the TCO grid; `pr` is in kg m-2 s-1.
+
+## 5. Conservative remap methods (LPJ-GUESS cases)
+
+Select with the env var `REMAP_METHOD` (and `REMAP_APPLY`) of `run.sh`, rendered into the `inherit` section
+of the templates (`@REMAP_METHOD@`, `@REMAP_APPLY@`); a rule can override. Example:
+`REMAP_METHOD=numpy bash ecearth4/run.sh run lpjg_carbon abxi`.
+
+| `remap_method` | How | Needs |
+|---|---|---|
+| `pycdo` (default) | `cdo remapcon` through pycdo: the baseline | pycdo, cdo |
+| `cdo_weights` | weights from the `cdo gencon` command, applied here (no pycdo) | cdo, scipy (+ xesmf for `remap_apply: xesmf`) |
+| `numpy` | exact lat/lon-rectangle weights, no intermediate grid | scipy |
+| `xcdat` | xCDAT regrid2 through an exact rectilinear supergrid (256 x 28429) | xcdat |
+| `xesmf` | ESMF mesh weights | xesmf, esmf (nompi), esmpy |
+
+Options (rule level):
+
+| Option | Meaning |
+|---|---|
+| `remap_na_thres` | a target cell is masked when more than this fraction of its source area is missing (1.0 keeps any cell with some valid source area) |
+| `remap_target_edges` | `gauss` or `midpoint` (cdo convention) target cell edges; default `gauss` for xesmf, `midpoint` for xcdat and numpy; not used by pycdo and cdo_weights |
+| `remap_min_overlap` | numpy only: links with a latitude overlap below it (radians, default `1e-9`) are dropped, as cdo does; 0 keeps all |
+| `remap_apply` | cdo_weights only: `numpy` (default) or `xesmf` |
+| `remap_weights_mask` | cdo_weights only: `data` (default) builds the weights per variable mask, one set per distinct valid mask plus one unmasked set shared by all-valid variables, cached per process (max 8 masked sets); `none` uses one unmasked set |
+| `remap_weights_file` | cdo_weights, only with mask `none`: npz of the weights, reused when it exists |
+| `remap_fill` | value (float) for the cells of the full source grid that the data does not contain, and for any NaN already in the data; default: missing, so they do not count in the remap (0.0 gives grid-cell means with 0 over the ocean, as for fco2antt, fco2nat, vegFrac, treeFrac) |
+
+Per-mask weights are needed because `gencon` on an all-valid field leaves 4 coastal `cLand` cells
+(sliver links) that `cdo remapcon` masks.
+
+Debug: `PYCMOR_REMAP_DUMP=<dir>` writes the exact source field handed to the remap (`<rule>.npz`).
+
+**Results** (abxi, 1990, N128 -> F128, 7 variable/period files against the pycdo baseline with
+`check_remapcon.py`; tolerance max difference 1e-3 of the sd, relative mean 1e-6):
+
+| Method | Passed | Notes |
+|---|---|---|
+| `pycdo` | 7/7 | exact (it is the baseline) |
+| `cdo_weights` (data mask) | 7/7 | bit-identical, numpy or xesmf apply; about 18-36 s for `lpjg_carbon` |
+| `numpy` | 7/7 | max/sd up to 8.4e-6; same masks (33519 valid `cLand` cells), values within 1.5e-5 relative |
+| `xcdat` | 3/7 | `fco2nat` fails (2.7e-3 of the sd); `cLand` mask has 1102 cells only in the baseline; about 116 s for `lpjg_carbon` |
+| `xesmf` | 0/7 | ESMF great-circle edges: about 329k extra sliver weights, row sums 0.976-1.017 (cdo: exactly 1); `cLand` mask has 1234 cells only in xesmf and 262 only in the baseline |
+
+**Bounds**: the raw OIFS XIOS files carry `bounds_lat`/`bounds_lon` (float32) that agree with
+`_reduced_gaussian_bounds` to float32 rounding. The regular-grid output `lat_bnds`/`lon_bnds` are midpoint
+edges, equal to cdo's within float32.
+
+## 6. Environment for the remap methods (MN5)
+
+- pycdo and cdo (pixi global, `env_mn5.sh install`) for the default; scipy for numpy and cdo_weights;
+  xesmf, esmf (nompi) and esmpy for xesmf. `pyproject.toml` carries these.
+- xcdat 0.11.5 is conda-forge only and needs `cftime <1.6.6` (a conda cftime 1.6.6 py311 build broke the
+  imports); `python-dateutil <3` is pinned because the solve picked 4.0.0, which conflicts with prefect.
+- The MN5 `pixi.lock` was relocked on MN5 only; the committed/local `pixi.lock` is stale and unchanged.
+  Backups on MN5: `pixi.lock.before_xesmf`, `before_xcdat`, `before_cftimepin`.
+
+## 7. Tools
+
+- `ecearth4/check_remapcon.py <baseline_dir> <new_dir>`: matches `*.nc` by variable_id and period; per
+  variable prints max and rms difference over the field sd and the relative area-weighted global mean
+  difference; exit 1 on failure or an unmatched baseline file.
+- `ecearth4/compare_remap_methods.py`: local script comparing the weights and fields of the five methods with
+  cdo's weights (needs the `cdo gencon` weights file and the N128 grid npz, see its header).
+- `bash ecearth4/submit_lpjg.sh <exp> <out_dir> <log_dir>`: runs `lpjg_carbon` and `lpjg_yearly` (with
+  `REMAP_METHOD`) into a separate output dir, to compare with an earlier run. Plain bash command.
