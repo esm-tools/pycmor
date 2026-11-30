@@ -10,6 +10,25 @@ from ..core.logging import logger
 from ..core.rule import Rule
 
 
+def restrict_cell_measures(cell_measures: str, available: dict) -> str:
+    """Point each ``measure: variable`` pair at the measure published on the grid.
+
+    ``available`` maps a measure (``area``, ``volume``) to the variable that
+    carries it on the output grid. Pairs whose measure the grid has none of
+    are dropped; an empty result means no cell_measures at all.
+
+    >>> restrict_cell_measures("area: areacella", {"area": "areacellr"})
+    'area: areacellr'
+    >>> restrict_cell_measures("area: areacello volume: volcello", {"area": "areacello"})
+    'area: areacello'
+    >>> restrict_cell_measures("area: areacello", {})
+    ''
+    """
+    tokens = cell_measures.split()
+    pairs = [(tokens[i][:-1], tokens[i + 1]) for i in range(len(tokens) - 1) if tokens[i].endswith(":")]
+    return " ".join(f"{measure}: {available[measure]}" for measure, _ in pairs if measure in available)
+
+
 def set_variable_attrs(ds: Union[xr.Dataset, xr.DataArray], rule: Rule) -> Union[xr.Dataset, xr.DataArray]:
     if isinstance(ds, xr.Dataset):
         given_dtype = xr.Dataset
@@ -155,6 +174,26 @@ def set_variable_attrs(ds: Union[xr.Dataset, xr.DataArray], rule: Rule) -> Union
     # cf §7.2 and wcrp ATTR004 accept when the registry has no value.
     if _cm_drop:
         da.attrs.pop("cell_measures", None)
+
+    # The data request names one cell measure per variable whatever the grid,
+    # so a product delivered on a second grid can point at a measure that is
+    # only published for another one (areacella for an atmosphere field on a
+    # regridded lat-lon grid, areacello for waves on a 1x1 degree grid). A rule
+    # may state which measures exist on its own grid; references are then
+    # moved to that grid's measure of the same kind or dropped. Applied last,
+    # so the saved cell_measures and external_variables match the grid.
+    available = rule.get("grid_cell_measures")
+    if available is not None and "cell_measures" in da.attrs:
+        restricted = restrict_cell_measures(da.attrs["cell_measures"], available)
+        if restricted != da.attrs["cell_measures"]:
+            logger.info(
+                f"variable_attrs: cell_measures {da.attrs['cell_measures']!r} -> {restricted!r} "
+                f"for grid {rule.get('grid_label')!r}"
+            )
+        if restricted:
+            da.attrs["cell_measures"] = restricted
+        else:
+            da.attrs.pop("cell_measures", None)
 
     # Source-inherited units may also be non-canonical even when the DReq
     # supplies no units (skip_setting_unit_attr=True path) or when the
