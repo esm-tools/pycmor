@@ -1,5 +1,6 @@
 """reduced_to_regular and daily_statistic_time (EC-Earth4 OIFS output)."""
 
+import shutil
 import sys
 from pathlib import Path
 
@@ -118,7 +119,8 @@ def test_remap_constant_subset_with_fill(tmp_path):
     full.to_dataset().to_netcdf(tmp_path / "ref.nc")
     land = full.isel(cell=[4, 5, 6, 7, 8, 9])
     out = cs.remap_conservative(
-        land, _Rule(remap_source_grid=str(tmp_path / "ref.nc"), remap_fill=7.0, remap_target="r8x4")
+        land,
+        _Rule(remap_method="xesmf", remap_source_grid=str(tmp_path / "ref.nc"), remap_fill=7.0, remap_target="r8x4"),
     )
     assert out.dims == ("time", "lat", "lon") and out.shape == (1, 4, 8)
     assert bool(np.all(out["lat"].diff("lat") < 0))
@@ -131,7 +133,9 @@ def test_remap_not_a_subset_rejected(tmp_path):
     full.to_dataset().to_netcdf(tmp_path / "ref.nc")
     other = full.isel(cell=[4, 5]).assign_coords(lat=("cell", [10.0, 10.0]))
     with pytest.raises(ValueError):
-        cs.remap_conservative(other, _Rule(remap_source_grid=str(tmp_path / "ref.nc"), remap_target="r8x4"))
+        cs.remap_conservative(
+            other, _Rule(remap_method="xesmf", remap_source_grid=str(tmp_path / "ref.nc"), remap_target="r8x4")
+        )
 
 
 def test_remap_dataset_keeps_time_encoding(tmp_path):
@@ -141,7 +145,7 @@ def test_remap_dataset_keeps_time_encoding(tmp_path):
     ds = full.isel(cell=[4, 5, 6]).assign_coords(time=[0.0, 31.0]).to_dataset()
     ds["time"].encoding["units"] = "days since 1850-01-01"
     out = cs.remap_conservative(
-        ds, _Rule(remap_source_grid=str(tmp_path / "ref.nc"), remap_fill=3.0, remap_target="r8x4")
+        ds, _Rule(remap_method="xesmf", remap_source_grid=str(tmp_path / "ref.nc"), remap_fill=3.0, remap_target="r8x4")
     )
     assert isinstance(out, xr.Dataset) and out["tas"].dims == ("time", "lat", "lon")
     assert out["time"].encoding["units"] == "days since 1850-01-01"
@@ -152,9 +156,26 @@ def test_remap_default_target_same_latitudes(tmp_path):
     _needs_xesmf()
     full = _reduced(np.full(24, 2.0), ntime=1)
     full.to_dataset().to_netcdf(tmp_path / "ref.nc")
-    out = cs.remap_conservative(full, _Rule(remap_source_grid=str(tmp_path / "ref.nc")))
+    out = cs.remap_conservative(full, _Rule(remap_method="xesmf", remap_source_grid=str(tmp_path / "ref.nc")))
     assert out.shape == (1, 4, 8)  # F2: 4 latitude rows, as the source
     np.testing.assert_allclose(out.values, 2.0, rtol=1e-6)
+
+
+def test_remap_na_thres():
+    _needs_xesmf()
+    vals = np.where(np.arange(24) % 2 == 0, np.nan, 1.0)  # NaN on half the source cells
+    da = _reduced(vals, ntime=1)
+    n = {
+        t: int(
+            np.isfinite(
+                cs.remap_conservative(da, _Rule(remap_method="xesmf", remap_target="r8x4", remap_na_thres=t)).values
+            ).sum()
+        )
+        for t in (1.0, 0.5)
+    }
+    assert n[1.0] > n[0.5]
+    with pytest.raises(ValueError):
+        cs.remap_conservative(da, _Rule(remap_method="xesmf", remap_target="r8x4", remap_na_thres=1.5))
 
 
 def test_remap_conserves_global_mean():
@@ -166,7 +187,7 @@ def test_remap_conserves_global_mean():
     lon = np.concatenate([np.arange(n) * 360.0 / n for n in counts])
     vals = np.random.default_rng(0).normal(size=8) + 280.0
     da = xr.DataArray(vals[None], dims=("time", "cell"), coords={"lat": ("cell", lat), "lon": ("cell", lon)})
-    out = cs.remap_conservative(da, _Rule(remap_target="r16x2"))  # 2 equal-area rows
+    out = cs.remap_conservative(da, _Rule(remap_method="xesmf", remap_target="r16x2"))  # 2 equal-area rows
     expected = (vals[:3].mean() + vals[3:].mean()) / 2.0
     np.testing.assert_allclose(out.values.mean(), expected, rtol=1e-10)
 
@@ -194,7 +215,7 @@ def test_remap_conserves_global_mean_with_pole_cells():
     # 4 rows: pole cells are triangles. Parallels are not great circles, so ESMF areas differ a little
     # from the analytic ones (sin differences of the row edges): loose tolerance
     da = _reduced(np.random.default_rng(1).normal(size=24) + 280.0, ntime=1)
-    out = cs.remap_conservative(da, _Rule(remap_target="r16x2"))
+    out = cs.remap_conservative(da, _Rule(remap_method="xesmf", remap_target="r16x2"))
     sin = np.sin(np.radians([90, 40, 0, -40, -90]))
     w = np.repeat(-np.diff(sin) / np.array(ROWS), ROWS)
     expected = (da.values[0] * w).sum() / w.sum()
@@ -204,4 +225,231 @@ def test_remap_conserves_global_mean_with_pole_cells():
 def test_remap_unsupported_target_rejected():
     _needs_xesmf()
     with pytest.raises(ValueError, match="remap_target"):
-        cs.remap_conservative(_reduced(ntime=1), _Rule(remap_target="n64"))
+        cs.remap_conservative(_reduced(ntime=1), _Rule(remap_method="xesmf", remap_target="n64"))
+
+
+# ---- remap_method: pycdo (default), xesmf, xcdat, numpy ----
+
+
+def _needs(method):
+    if method == "xesmf":
+        _needs_xesmf()
+    elif method == "pycdo":
+        pytest.importorskip("pycdo")
+        if shutil.which("cdo") is None:
+            pytest.skip("cdo not on PATH")
+    else:
+        pytest.importorskip("scipy" if method == "numpy" else method)
+
+
+METHODS = ("pycdo", "xesmf", "xcdat", "numpy")
+# analytic cell areas (planar edges in lon-lat) hold for xcdat (to 1e-7); CDO and ESMF use great-circle edges
+RTOL = {"pycdo": 2e-2, "xesmf": 2e-2, "xcdat": 1e-7, "numpy": 1e-12}  # xcdat regrid2 conserves to about 4e-9 here
+
+
+def test_remap_default_method_is_pycdo(monkeypatch):
+    seen = []
+    monkeypatch.setitem(
+        cs._REMAP_METHODS, "pycdo", lambda *a: seen.append(1) or (np.zeros((1, 4, 8)), np.arange(4.0), np.arange(8.0))
+    )
+    cs.remap_conservative(_reduced(ntime=1), _Rule(remap_target="r8x4"))
+    assert seen
+
+
+def test_remap_unknown_method_rejected():
+    with pytest.raises(ValueError, match="pycdo, xesmf, xcdat, numpy"):
+        cs.remap_conservative(_reduced(ntime=1), _Rule(remap_method="nope"))
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_remap_method_constant_field(method):
+    _needs(method)
+    out = cs.remap_conservative(_reduced(np.full(24, 7.0), ntime=2), _Rule(remap_method=method, remap_target="r8x4"))
+    assert out.shape == (2, 4, 8) and bool(np.all(out["lat"].diff("lat") < 0))
+    np.testing.assert_allclose(out.values, 7.0, rtol=1e-6)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_remap_method_global_mean(method):
+    _needs(method)
+    da = _reduced(np.random.default_rng(1).normal(size=24) + 280.0, ntime=1)
+    out = cs.remap_conservative(da, _Rule(remap_method=method, remap_target="r16x2"))
+    sin = np.sin(np.radians([90, 40, 0, -40, -90]))
+    w = np.repeat(-np.diff(sin) / np.array(ROWS), ROWS)
+    np.testing.assert_allclose(out.values.mean(), (da.values[0] * w).sum() / w.sum(), rtol=RTOL[method])
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_remap_method_na_thres(method):
+    _needs(method)
+    da = _reduced(np.where(np.arange(24) % 2 == 0, np.nan, 1.0), ntime=1)  # valid fractions 0, .09, .5, .96, 1
+    n = {
+        t: int(
+            np.isfinite(
+                cs.remap_conservative(da, _Rule(remap_method=method, remap_target="r8x4", remap_na_thres=t)).values
+            ).sum()
+        )
+        for t in (1.0, 0.3)
+    }
+    assert n == {1.0: 24, 0.3: 12} or method == "xesmf" and n[1.0] > n[0.3]
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_remap_method_cell_straddling_zero(method):
+    _needs(method)
+    # only the cells centred on lon 0 (each straddles 0/360) are 1: the result is symmetric about lon 0
+    da = _reduced((_reduced(ntime=1)["lon"].values == 0).astype("f8"), ntime=1)
+    out = cs.remap_conservative(da, _Rule(remap_method=method, remap_target="r8x4")).values[0]
+    assert out[:, 0].min() > 0.4
+    np.testing.assert_allclose(out[:, 1:], out[:, :0:-1], atol=1e-9)
+
+
+def test_remap_xcdat_midpoint_equals_pycdo():
+    _needs("xcdat")
+    _needs("pycdo")
+    da = _reduced(np.random.default_rng(2).normal(size=24) + 280.0)
+    a = cs.remap_conservative(da, _Rule(remap_method="pycdo", remap_target="r8x4")).values
+    b = cs.remap_conservative(da, _Rule(remap_method="xcdat", remap_target="r8x4")).values
+    # not 1e-10: CDO takes parallels as great circles, xcdat as parallels (relative difference ~1e-7 here)
+    np.testing.assert_allclose(b, a, rtol=1e-6)
+
+
+def test_remap_xesmf_equals_pycdo():
+    _needs("xesmf")
+    _needs("pycdo")
+    da = _reduced(np.random.default_rng(3).normal(size=24) + 280.0, ntime=1)
+    a = cs.remap_conservative(da, _Rule(remap_method="pycdo", remap_target="r8x4")).values
+    b = cs.remap_conservative(da, _Rule(remap_method="xesmf", remap_target="r8x4")).values
+    np.testing.assert_allclose(b, a, rtol=2e-2)
+
+
+def test_numpy_constant_field_exact():
+    _needs("numpy")
+    out = cs.remap_conservative(_reduced(np.full(24, 7.0)), _Rule(remap_method="numpy", remap_target="F2"))
+    np.testing.assert_allclose(out.values, 7.0, rtol=0, atol=1e-14 * 7)
+
+
+@pytest.mark.parametrize("edges", ("midpoint", "gauss"))
+def test_numpy_weights_row_sums_and_global_mean(edges):
+    _needs("numpy")
+    da = _reduced(np.random.default_rng(4).normal(size=24) + 280.0, ntime=1)
+    lat, lon = da["lat"].values, da["lon"].values
+    w, tlat, tlon = cs._remap_numpy_weights(lat, lon, "r16x6", edges)  # 6 rows: pole rows covered by the 4 rows
+    _, _, tlat_b, tlon_b = cs._remap_target_grid("r16x6", edges)
+    area = np.repeat(-np.diff(np.sin(np.radians(tlat_b))), tlon.size) * np.tile(np.diff(tlon_b), tlat.size)
+    np.testing.assert_allclose(np.asarray(w.sum(axis=1)).ravel(), area, rtol=1e-12, atol=1e-14)
+    out = cs.remap_conservative(da, _Rule(remap_method="numpy", remap_target="r16x6", remap_target_edges=edges))
+    sin = np.sin(np.radians([90, 40, 0, -40, -90]))
+    src = (da.values[0] * np.repeat(-np.diff(sin) / np.array(ROWS), ROWS)).sum()  # area integral on the sphere / 2pi
+    dst = (out.values[0].ravel() * area).sum() / 360.0  # same, area in degrees * sin
+    np.testing.assert_allclose(dst, src, rtol=1e-12)
+
+
+def test_numpy_missing_values_and_straddling_cell():
+    _needs("numpy")
+    # NaN only on the cells centred on lon 0 (they straddle 0/360)
+    v = np.where(_reduced(ntime=1)["lon"].values == 0, np.nan, 1.0)
+    da = _reduced(v, ntime=1)
+    o = {
+        t: cs.remap_conservative(da, _Rule(remap_method="numpy", remap_target="r8x4", remap_na_thres=t)).values[0]
+        for t in (1.0, 0.0)
+    }
+    assert np.all(o[1.0][np.isfinite(o[1.0])] == 1.0)
+    assert np.isnan(o[1.0][:, 0]).all() and np.isfinite(o[1.0][:, 1:]).all()  # lon 0 column: all area NaN
+    assert np.isnan(o[0.0][:, :2]).all() and (o[0.0][:, 2] == 1).all()  # lon 90 column: part of its area NaN
+    np.testing.assert_array_equal(np.isnan(o[0.0][:, 1:]), np.isnan(o[0.0][:, :0:-1]))
+    allnan = _reduced(np.full(24, np.nan), ntime=1)
+    assert np.isnan(cs.remap_conservative(allnan, _Rule(remap_method="numpy", remap_target="r8x4")).values).all()
+
+
+def test_numpy_equals_pycdo_and_xcdat():
+    _needs("numpy")
+    _needs("pycdo")
+    da = _reduced(np.random.default_rng(5).normal(size=24) + 280.0)
+    b = cs.remap_conservative(da, _Rule(remap_method="numpy", remap_target="r8x4")).values
+    a = cs.remap_conservative(da, _Rule(remap_method="pycdo", remap_target="r8x4")).values
+    np.testing.assert_allclose(b, a, rtol=1e-6)
+    pytest.importorskip("xcdat")
+    c = cs.remap_conservative(da, _Rule(remap_method="xcdat", remap_target="r8x4")).values
+    np.testing.assert_allclose(b, c, rtol=1e-6)  # xcdat returns float32 here
+
+
+def test_remap_target_edges():
+    _, _, gb, _ = cs._remap_target_grid("F4")
+    lat, _, mb, _ = cs._remap_target_grid("F4", "midpoint")
+    np.testing.assert_allclose(mb[1:-1], (lat[:-1] + lat[1:]) / 2)
+    assert mb[0] == 90.0 and mb[-1] == -90.0 and not np.allclose(gb, mb)
+    with pytest.raises(ValueError):
+        cs._remap_target_grid("F4", "x")
+
+
+# ---- remap_method cdo_weights: cdo gencon weights applied in numpy or xesmf ----
+
+
+def _needs_cdo():
+    pytest.importorskip("scipy")
+    if shutil.which("cdo") is None:
+        pytest.skip("cdo not on PATH")
+
+
+def _cdo_rule(**kw):
+    return _Rule(remap_method="cdo_weights", remap_target="r8x4", **kw)
+
+
+def test_cdo_weights_constant_field_exact():
+    _needs_cdo()
+    out = cs.remap_conservative(_reduced(np.full(24, 7.0)), _cdo_rule())
+    assert out.shape == (2, 4, 8) and bool(np.all(out["lat"].diff("lat") < 0))
+    np.testing.assert_allclose(out.values, 7.0, rtol=0, atol=1e-13 * 7)
+
+
+def test_cdo_weights_equal_pycdo():
+    _needs_cdo()
+    pytest.importorskip("pycdo")
+    da = _reduced(np.random.default_rng(6).normal(size=24) + 280.0)
+    a = cs.remap_conservative(da, _Rule(remap_method="pycdo", remap_target="r8x4"))
+    b = cs.remap_conservative(da, _cdo_rule())
+    np.testing.assert_allclose(b.values, a.values, rtol=1e-10)
+    np.testing.assert_allclose(b["lat"].values, a["lat"].values)
+    np.testing.assert_allclose(b["lon"].values, a["lon"].values)
+
+
+def test_cdo_weights_file_roundtrip(tmp_path, monkeypatch):
+    _needs_cdo()
+    da = _reduced(np.random.default_rng(7).normal(size=24) + 280.0)
+    f = str(tmp_path / "w.npz")
+    a = cs.remap_conservative(da, _cdo_rule(remap_weights_file=f))
+    assert Path(f).exists()
+    cs._REMAP_CDO_WEIGHTS.clear()  # force the read of the file
+    monkeypatch.setenv("PATH", str(tmp_path))  # cdo not found: the file must be enough
+    b = cs.remap_conservative(da, _cdo_rule(remap_weights_file=f))
+    np.testing.assert_array_equal(b.values, a.values)
+    with pytest.raises(ValueError, match="holds weights"):
+        cs._REMAP_CDO_WEIGHTS.clear()
+        cs.remap_conservative(da, _Rule(remap_method="cdo_weights", remap_target="r16x2", remap_weights_file=f))
+
+
+def test_cdo_weights_na_thres():
+    _needs_cdo()
+    da = _reduced(np.where(np.arange(24) % 2 == 0, np.nan, 1.0), ntime=1)  # valid fractions 0, .09, .5, .96, 1
+    n = {t: int(np.isfinite(cs.remap_conservative(da, _cdo_rule(remap_na_thres=t)).values).sum()) for t in (1.0, 0.3)}
+    assert n == {1.0: 24, 0.3: 12}
+
+
+def test_cdo_weights_bad_apply_rejected():
+    _needs_cdo()
+    with pytest.raises(ValueError, match="remap_apply"):
+        cs.remap_conservative(_reduced(ntime=1), _cdo_rule(remap_apply="nope"))
+
+
+def test_cdo_weights_xesmf_apply_equals_numpy():
+    _needs_cdo()
+    _needs_xesmf()
+    v = np.random.default_rng(8).normal(size=24) + 280.0
+    v[::3] = np.nan
+    da = _reduced(v)
+    for t in (1.0, 0.4):  # not exactly a valid fraction of this grid: xESMF compares at the boundary differently
+        a = cs.remap_conservative(da, _cdo_rule(remap_na_thres=t))
+        b = cs.remap_conservative(da, _cdo_rule(remap_na_thres=t, remap_apply="xesmf"))
+        np.testing.assert_array_equal(np.isnan(a.values), np.isnan(b.values))
+        np.testing.assert_allclose(b.values, a.values, rtol=1e-10)
