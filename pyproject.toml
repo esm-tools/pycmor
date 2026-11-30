@@ -419,7 +419,6 @@ python = ">=3.10,<3.13"
 xesmf = "*"
 esmf = { version = "*", build = "nompi_*" }  # as ecearth4 environment.yml (no MPI)
 esmpy = "*"
-shapely = "*"
 
 [tool.pixi.pypi-dependencies]
 pycmor = { path = ".", editable = true }

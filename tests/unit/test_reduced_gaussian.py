@@ -171,6 +171,36 @@ def test_remap_conserves_global_mean():
     np.testing.assert_allclose(out.values.mean(), expected, rtol=1e-10)
 
 
+def test_esmf_mesh_pole_cells_are_triangles(monkeypatch):
+    _needs_xesmf()
+    from xesmf.backend import Mesh
+
+    seen = {}
+    add = Mesh.add_elements
+    monkeypatch.setattr(
+        Mesh,
+        "add_elements",
+        lambda self, n, ids, types, conn, **kw: seen.update(types=types) or add(self, n, ids, types, conn, **kw),
+    )
+    da = _reduced()
+    lat_b, lon_b = cs._reduced_gaussian_bounds(da["lat"].values, da["lon"].values)
+    mesh = cs._esmf_mesh(lon_b, lat_b)
+    assert mesh.element_count == 24
+    np.testing.assert_array_equal(seen["types"], [3] * 4 + [4] * 16 + [3] * 4)  # first and last row touch a pole
+
+
+def test_remap_conserves_global_mean_with_pole_cells():
+    _needs_xesmf()
+    # 4 rows: pole cells are triangles. Parallels are not great circles, so ESMF areas differ a little
+    # from the analytic ones (sin differences of the row edges): loose tolerance
+    da = _reduced(np.random.default_rng(1).normal(size=24) + 280.0, ntime=1)
+    out = cs.remap_conservative(da, _Rule(remap_target="r16x2"))
+    sin = np.sin(np.radians([90, 40, 0, -40, -90]))
+    w = np.repeat(-np.diff(sin) / np.array(ROWS), ROWS)
+    expected = (da.values[0] * w).sum() / w.sum()
+    np.testing.assert_allclose(out.values.mean(), expected, rtol=2e-2)
+
+
 def test_remap_unsupported_target_rejected():
     _needs_xesmf()
     with pytest.raises(ValueError, match="remap_target"):

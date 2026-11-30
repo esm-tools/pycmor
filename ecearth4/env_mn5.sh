@@ -109,8 +109,8 @@ if vcs:
 print("cmip7-cmor-common", v, "ok" if ok else "OLDER THAN " + sys.argv[1] + ": rerun install", "from", src)
 ' "$COMMON_MIN" 2>/dev/null || echo "cmip7-cmor-common not installed: rerun install"
     "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -c \
-        'import sys, esmpy, shapely, xesmf; [print(m.__name__, m.__version__, "ok" if m.__file__.startswith(sys.prefix) else "OUTSIDE ENV " + m.__file__) for m in (xesmf, esmpy, shapely)]' \
-        || echo "xesmf/esmpy/shapely not importable: relock and rerun install"
+        'import sys, esmpy, xesmf; [print(m.__name__, m.__version__, "ok" if m.__file__.startswith(sys.prefix) else "OUTSIDE ENV " + m.__file__) for m in (xesmf, esmpy)]' \
+        || echo "xesmf/esmpy not importable: relock and rerun install"
     "$PIXI_HOME/bin/cdo" -V 2>&1 | sed -n 1p || echo "cdo (checks only) not installed: rerun install"
     python3 - "$METADATA" <<'EOF'
 import hashlib, json, sys

@@ -7860,6 +7860,34 @@ def _remap_target_grid(target):
     return lat, lon, lat_b, lon_b
 
 
+def _esmf_mesh(lon_b, lat_b):
+    """ESMF mesh from cell corners (cell, 4) as _reduced_gaussian_bounds returns them (numpy only).
+
+    Shared corners become one node; cells are made counter-clockwise (ESMF needs it); the corners of a
+    pole edge are one point, so a pole cell has 3 nodes (triangle). Returns an xesmf Mesh (an esmpy.Mesh
+    subclass): BaseRegridder needs it to treat the source as a sequence of cells.
+    """
+    import esmpy
+    from xesmf.backend import Mesh
+
+    lon_b, lat_b = np.asarray(lon_b, dtype="f8"), np.asarray(lat_b, dtype="f8")
+    nxt = np.roll(np.arange(4), -1)
+    area = (lon_b * lat_b[:, nxt] - lon_b[:, nxt] * lat_b).sum(axis=1)  # shoelace, before collapsing the poles
+    flip = area < 0
+    lon_b = np.where(flip[:, None], lon_b[:, ::-1], lon_b)
+    lat_b = np.where(flip[:, None], lat_b[:, ::-1], lat_b)
+    lon_b = np.where(np.abs(lat_b) >= 90.0, 0.0, lon_b)  # the pole is one point whatever the longitude
+    nodes, conn = np.unique(np.round(np.stack([lon_b, lat_b], -1).reshape(-1, 2), 9), axis=0, return_inverse=True)
+    conn = conn.reshape(-1, 4)
+    keep = conn != np.roll(conn, 1, axis=1)  # drop repeated consecutive nodes
+    mesh = Mesh(parametric_dim=2, spatial_dim=2, coord_sys=esmpy.CoordSys.SPH_DEG)
+    mesh.add_nodes(len(nodes), np.arange(len(nodes)) + 1, nodes.ravel(), np.zeros(len(nodes)))
+    mesh.add_elements(
+        len(conn), np.arange(len(conn)) + 1, keep.sum(axis=1).astype(np.uint32), conn[keep].astype(np.uint32)
+    )
+    return mesh
+
+
 # shortcut: in-process cache only, no weights file (remap_weights option); add one if the weights cost too much per run
 _REMAP_REGRIDDERS = {}
 
@@ -7868,7 +7896,6 @@ def _remap_regridder(full_lat, full_lon, target):
     """xESMF conservative regridder from the reduced Gaussian grid (ESMF mesh) to target, cached."""
     import hashlib
 
-    import shapely
     import xesmf as xe
     from xesmf.backend import Grid, add_corner
 
@@ -7876,7 +7903,7 @@ def _remap_regridder(full_lat, full_lon, target):
     if key not in _REMAP_REGRIDDERS:
         lat, lon, lat_b, lon_b = _remap_target_grid(target)  # validates target first
         src_lat_b, src_lon_b = _reduced_gaussian_bounds(full_lat, full_lon)
-        mesh = xe.backend.Mesh.from_polygons([shapely.Polygon(np.c_[x, y]) for x, y in zip(src_lon_b, src_lat_b)])
+        mesh = _esmf_mesh(src_lon_b, src_lat_b)
         glon, glat = np.meshgrid(lon, lat)
         grid = Grid.from_xarray(glon.T, glat.T, periodic=False, mask=None)  # corners need a non-periodic Grid
         add_corner(grid, np.meshgrid(lon_b, lat_b)[0].T, np.meshgrid(lon_b, lat_b)[1].T)
