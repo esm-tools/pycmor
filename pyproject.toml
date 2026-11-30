@@ -421,10 +421,11 @@ platforms = ["osx-arm64", "osx-64", "linux-64"]
 
 [tool.pixi.dependencies]
 python = ">=3.10,<3.13"
-# xesmf/esmf/esmpy: only for remap_method xesmf in examples/custom_steps.py (xcdat is conda-forge only, not listed)
+# xesmf/esmf/esmpy: only needed for remap_method xesmf (and for xcdat); xcdat: only for remap_method xcdat
 xesmf = "*"
 esmf = { version = "*", build = "nompi_*" }  # as ecearth4 environment.yml (no MPI)
 esmpy = "*"
+xcdat = "*"
 python-dateutil = ">=2.8,<3"  # pixi solved 4.0.0 with xesmf, which conflicts with prefect
 
 [tool.pixi.pypi-dependencies]
