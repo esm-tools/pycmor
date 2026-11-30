@@ -8,7 +8,7 @@ Cases: `nemo_core`, `oifs_core`, `nemo_repro`, `oifs_repro`, `lpjg_carbon`, `lpj
 ## 0. Prepare the pixi env (once)
 
 `env_mn5.sh` builds everything under `PYCMOR_WORK` (pixi, caches, DReq venv, `metadata.json`,
-`cdo`); the pycmor env itself goes in `<checkout>/.pixi/envs/default`, from `pixi.lock`.
+`cdo` for the checks only); the pycmor env itself goes in `<checkout>/.pixi/envs/default`, from `pixi.lock`.
 
 1. `cp ecearth4/settings.example ecearth4/ecearth4.env` (git-ignored) and
    set `PYCMOR_WORK` (a directory with room for the env and caches, not `$HOME`) and
@@ -19,11 +19,11 @@ Cases: `nemo_core`, `oifs_core`, `nemo_repro`, `oifs_repro`, `lpjg_carbon`, `lpj
 3. Install on a login node with internet access (it downloads pixi, conda-forge packages,
    the submodules and the DReq API):
    `ecearth4/env_mn5.sh install`
-   It installs the locked env (`pixi install --frozen`), cmip7-cmor-common, pycdo, cdo, and exports
+   It installs the locked env (`pixi install --frozen`), cmip7-cmor-common, cdo (checks only), and exports
    the DReq `metadata.json` for `DREQ_VERSION` (default v1.2.2.4). It ends by running `check`.
 4. Check any time, offline: `ecearth4/env_mn5.sh check`. Every module must say `ok`, and
    none `OUTSIDE ENV`. Rerun `install` if it reports an older cmip7-cmor-common or a missing
-   pycdo or cdo.
+   xesmf/esmpy or cdo.
 
 Compute nodes have no internet: install first, then run.
 
@@ -58,7 +58,9 @@ Sample data layout: `<ECE4_SAMPLES_ROOT>/samples/abxi/output/<leg>/{nemo,oifs}/a
    `ecearth4/run.sh run lpjg_yearly abxi` (same options). The input is
    `*/lpjg/<var>_{monthly,yearly}.out[.gz]` (`.out.gz` is read as is). The land points are put on the
    reduced Gaussian grid of the OIFS files (`*/oifs/*_1m_*.nc`, so the OIFS output must exist) and
-   remapped conservatively to the regular N128 grid with `cdo` (installed by `env_mn5.sh`).
+   remapped conservatively to the regular F128 grid with xESMF (in the pixi env). `cdo remapcon` is only
+   the baseline of `ecearth4/check_remapcon.py <baseline_dir> <new_dir>`: it compares per variable and period
+   (max and rms difference over the field sd, relative global mean; pass below 1e-3 sd and 1e-6).
    - `lpjg_carbon` (monthly): `cLand`, `netAtmosLandCO2Flux`, `nbp` (land means, missing over
      ocean), `fco2antt`, `fco2nat` (grid-cell means, 0 over ocean).
    - `lpjg_yearly`: `vegFrac`, `treeFrac` (fractions of the grid cell, 0 over ocean).

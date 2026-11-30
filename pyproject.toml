@@ -147,12 +147,6 @@ cmip7 = [
     "CMIP7-data-request-api",
 ]
 
-# remap_conservative in examples/custom_steps.py; needs the cdo binary on
-# PATH (e.g. conda-forge cdo, not pip-installable).
-cdo = [
-    "pycdo>=0.2.1",
-]
-
 [project.urls]
 Homepage = "https://github.com/esm-tools/pycmor"
 Repository = "https://github.com/esm-tools/pycmor"
@@ -421,6 +415,11 @@ platforms = ["osx-arm64", "osx-64", "linux-64"]
 
 [tool.pixi.dependencies]
 python = ">=3.10,<3.13"
+# remap_conservative (examples/custom_steps.py)
+xesmf = "*"
+esmf = { version = "*", build = "nompi_*" }  # as ecearth4 environment.yml (no MPI)
+esmpy = "*"
+shapely = "*"
 
 [tool.pixi.pypi-dependencies]
 pycmor = { path = ".", editable = true }

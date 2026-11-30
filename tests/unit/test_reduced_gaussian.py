@@ -107,16 +107,13 @@ def test_bounds_rows_and_poles():
     np.testing.assert_allclose(lon_b[4], [-22.5, 22.5, 22.5, -22.5])
 
 
-def _needs_cdo():
-    import shutil
-
-    pytest.importorskip("pycdo")
-    if shutil.which("cdo") is None:
-        pytest.skip("cdo not on PATH")
+def _needs_xesmf():
+    pytest.importorskip("xesmf")
+    pytest.importorskip("esmpy")
 
 
 def test_remap_constant_subset_with_fill(tmp_path):
-    _needs_cdo()
+    _needs_xesmf()
     full = _reduced(np.full(24, 7.0), ntime=1)
     full.to_dataset().to_netcdf(tmp_path / "ref.nc")
     land = full.isel(cell=[4, 5, 6, 7, 8, 9])
@@ -129,7 +126,7 @@ def test_remap_constant_subset_with_fill(tmp_path):
 
 
 def test_remap_not_a_subset_rejected(tmp_path):
-    _needs_cdo()
+    _needs_xesmf()
     full = _reduced(ntime=1)
     full.to_dataset().to_netcdf(tmp_path / "ref.nc")
     other = full.isel(cell=[4, 5]).assign_coords(lat=("cell", [10.0, 10.0]))
@@ -138,7 +135,7 @@ def test_remap_not_a_subset_rejected(tmp_path):
 
 
 def test_remap_dataset_keeps_time_encoding(tmp_path):
-    _needs_cdo()
+    _needs_xesmf()
     full = _reduced(np.full(24, 3.0), ntime=2)
     full.to_dataset().to_netcdf(tmp_path / "ref.nc")
     ds = full.isel(cell=[4, 5, 6]).assign_coords(time=[0.0, 31.0]).to_dataset()
@@ -152,9 +149,29 @@ def test_remap_dataset_keeps_time_encoding(tmp_path):
 
 
 def test_remap_default_target_same_latitudes(tmp_path):
-    _needs_cdo()
+    _needs_xesmf()
     full = _reduced(np.full(24, 2.0), ntime=1)
     full.to_dataset().to_netcdf(tmp_path / "ref.nc")
     out = cs.remap_conservative(full, _Rule(remap_source_grid=str(tmp_path / "ref.nc")))
     assert out.shape == (1, 4, 8)  # F2: 4 latitude rows, as the source
     np.testing.assert_allclose(out.values, 2.0, rtol=1e-6)
+
+
+def test_remap_conserves_global_mean():
+    _needs_xesmf()
+    # two rows (3 and 5 cells) with edges at the poles and the equator only: meridians, the equator
+    # and the poles are great circles, so ESMF cell areas equal the analytic ones (1 / n per cell)
+    counts = (3, 5)
+    lat = np.concatenate([[45.0] * 3, [-45.0] * 5])
+    lon = np.concatenate([np.arange(n) * 360.0 / n for n in counts])
+    vals = np.random.default_rng(0).normal(size=8) + 280.0
+    da = xr.DataArray(vals[None], dims=("time", "cell"), coords={"lat": ("cell", lat), "lon": ("cell", lon)})
+    out = cs.remap_conservative(da, _Rule(remap_target="r16x2"))  # 2 equal-area rows
+    expected = (vals[:3].mean() + vals[3:].mean()) / 2.0
+    np.testing.assert_allclose(out.values.mean(), expected, rtol=1e-10)
+
+
+def test_remap_unsupported_target_rejected():
+    _needs_xesmf()
+    with pytest.raises(ValueError, match="remap_target"):
+        cs.remap_conservative(_reduced(ntime=1), _Rule(remap_target="n64"))

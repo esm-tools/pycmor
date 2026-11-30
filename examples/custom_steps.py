@@ -7814,15 +7814,16 @@ def _reduced_gaussian_bounds(lat, lon):
 
 
 def remap_conservative(data, rule):
-    """Cell field on a reduced Gaussian grid (..., cell) to a regular grid with CDO remapcon.
+    """Cell field on a reduced Gaussian grid (..., cell) to a regular grid, conservative (xESMF).
 
     Takes a DataArray or a Dataset (each variable with the cell dimension).
     Cells may be a subset of the grid (LPJ-GUESS land points): they are put
     on the full grid of the file in rule option remap_source_grid, missing
-    elsewhere. Rule options: remap_target (CDO grid; default the regular
-    Gaussian grid with the same latitudes, F<N>: F128 for TL255), remap_fill (value for missing cells before remapping:
-    0 for grid-cell means; none keeps means over the valid area, missing
-    elsewhere). Needs pycdo and cdo.
+    elsewhere. Rule options: remap_target (F<n> regular Gaussian grid or
+    r<nx>x<ny> regular lon-lat grid; default the regular Gaussian grid with
+    the same latitudes, F<N>: F128 for TL255), remap_fill (value for missing
+    cells before remapping: 0 for grid-cell means; none keeps means over the
+    valid area, missing elsewhere). Needs xesmf and esmpy.
     """
     if isinstance(data, xr.Dataset):
         cell = data["lat"].dims[0]
@@ -7837,27 +7838,74 @@ def remap_conservative(data, rule):
     return _remap_conservative_da(data, rule)
 
 
+def _remap_target_grid(target):
+    """Centres and corners (north to south) of a regular target: F<n> or r<nx>x<ny>."""
+    m = _re.fullmatch(r"F(\d+)", target)
+    if m:
+        ny = 2 * int(m.group(1))
+        nx = 2 * ny
+        x, w = np.polynomial.legendre.leggauss(ny)
+        lat = np.degrees(np.arcsin(x))[::-1]
+        # edges where the cumulative Gaussian weight (area fraction) is reached
+        lat_b = np.degrees(np.arcsin(np.clip(1.0 - np.concatenate([[0.0], np.cumsum(w[::-1])]), -1.0, 1.0)))
+    else:
+        m = _re.fullmatch(r"r(\d+)x(\d+)", target)
+        if not m:
+            raise ValueError(f"remap_target {target!r} not supported: use F<n> or r<nx>x<ny>")
+        nx, ny = int(m.group(1)), int(m.group(2))
+        lat_b = np.linspace(90.0, -90.0, ny + 1)
+        lat = (lat_b[:-1] + lat_b[1:]) / 2.0
+    lon = np.arange(nx) * 360.0 / nx
+    lon_b = (np.arange(nx + 1) - 0.5) * 360.0 / nx
+    return lat, lon, lat_b, lon_b
+
+
+# shortcut: in-process cache only, no weights file (remap_weights option); add one if the weights cost too much per run
+_REMAP_REGRIDDERS = {}
+
+
+def _remap_regridder(full_lat, full_lon, target):
+    """xESMF conservative regridder from the reduced Gaussian grid (ESMF mesh) to target, cached."""
+    import hashlib
+
+    import shapely
+    import xesmf as xe
+    from xesmf.backend import Grid, add_corner
+
+    key = (hashlib.sha1(full_lat.tobytes() + full_lon.tobytes()).hexdigest(), target)
+    if key not in _REMAP_REGRIDDERS:
+        lat, lon, lat_b, lon_b = _remap_target_grid(target)  # validates target first
+        src_lat_b, src_lon_b = _reduced_gaussian_bounds(full_lat, full_lon)
+        mesh = xe.backend.Mesh.from_polygons([shapely.Polygon(np.c_[x, y]) for x, y in zip(src_lon_b, src_lat_b)])
+        glon, glat = np.meshgrid(lon, lat)
+        grid = Grid.from_xarray(glon.T, glat.T, periodic=False, mask=None)  # corners need a non-periodic Grid
+        add_corner(grid, np.meshgrid(lon_b, lat_b)[0].T, np.meshgrid(lon_b, lat_b)[1].T)
+        _REMAP_REGRIDDERS[key] = (
+            xe.frontend.BaseRegridder(
+                mesh, grid, "conservative", input_dims=("cell",), output_dims=("lat", "lon"), unmapped_to_nan=True
+            ),
+            lat,
+            lon,
+        )
+    return _REMAP_REGRIDDERS[key]
+
+
 def _remap_conservative_da(data, rule):
     """remap_conservative for one DataArray (..., cell).
 
-    CDO works on files and pycmor passes xarray objects between steps, so:
     1. Full source grid: the cells of the file in remap_source_grid (or of
        the data itself); the data cells (LPJ-GUESS: land only) are matched to
        it by lat/lon and the other cells are missing (or remap_fill).
-    2. Cell corners of the reduced Gaussian grid (_reduced_gaussian_bounds):
-       remapcon needs them, the model output has none.
+    2. Source mesh from the cell corners of the reduced Gaussian grid
+       (_reduced_gaussian_bounds): the model output has none.
     3. Target: remap_target, else the regular Gaussian grid with the same
-       latitudes. A reduced Gaussian grid N<n> has 2n latitude rows, and
-       CDO names the regular grid with those rows F<n> (TL255: N128, F128).
-    4. Write the source (leading dimensions folded into one time axis) to a
-       temporary file, cdo remapcon, read the result back.
+       latitudes. A reduced Gaussian grid N<n> has 2n latitude rows; the
+       regular grid with those rows is F<n> (TL255: N128, F128).
+    4. xESMF conservative weights, applied with skipna and na_thres=1: a
+       target cell is the mean over its valid source area (CDO fracarea).
     5. Rebuild the DataArray: leading dimensions and their coordinates back,
        (lat, lon) north to south, attributes and encodings of the input.
     """
-    import tempfile
-
-    from pycdo import cdo
-
     from pycmor.std_lib.files import _match_cells
 
     cell = data["lat"].dims[0]
@@ -7883,31 +7931,13 @@ def _remap_conservative_da(data, rule):
     fill = rule.get("remap_fill")
     if fill is not None:
         values = np.where(np.isnan(values), float(fill), values)
-    lat_b, lon_b = _reduced_gaussian_bounds(full_lat, full_lon)
     # 2n latitude rows on N<n> -> regular Gaussian F<n>
     n_rows = _reduced_gaussian_rows(full_lat, full_lon)[1].size
     target = rule.get("remap_target") or f"F{n_rows // 2}"
-
-    src = xr.Dataset(
-        {"v": (("time", "cell"), values, {"coordinates": "lat lon"})},
-        coords={
-            "time": ("time", np.arange(values.shape[0], dtype="f8"), {"units": "days since 2000-01-01"}),
-            "lat": ("cell", full_lat, {"units": "degrees_north", "bounds": "lat_bnds"}),
-            "lon": ("cell", full_lon, {"units": "degrees_east", "bounds": "lon_bnds"}),
-            "lat_bnds": (("cell", "nv"), lat_b),
-            "lon_bnds": (("cell", "nv"), lon_b),
-        },
-    )
-    with tempfile.TemporaryDirectory() as tmp:
-        src_path, out_path = f"{tmp}/src.nc", f"{tmp}/out.nc"
-        src.to_netcdf(src_path, encoding={"v": {"_FillValue": 1.0e20}})
-        cdo(src_path).remapcon(target).execute(output=out_path)
-        with xr.open_dataset(out_path, decode_times=False) as res:
-            res = res.load()
-    res = res.sortby("lat", ascending=False)
-    rlat, rlon = res["lat"].values, res["lon"].values
+    regridder, rlat, rlon = _remap_regridder(full_lat, full_lon, target)
+    res = regridder(values, skipna=True, na_thres=1.0)
     out = xr.DataArray(
-        res["v"].values.reshape(lead + (rlat.size, rlon.size)).astype(data.dtype),
+        np.asarray(res).reshape(lead + (rlat.size, rlon.size)).astype(data.dtype),
         dims=data.dims[:-1] + ("lat", "lon"),
         coords={k: v for k, v in data.coords.items() if cell not in v.dims},
         attrs=data.attrs,
