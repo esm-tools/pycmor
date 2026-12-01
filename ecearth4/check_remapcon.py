@@ -1,4 +1,4 @@
-"""Compare conservative remapping outputs (xESMF) with a baseline (cdo remapcon).
+"""Compare conservative remapping outputs with a baseline (cdo remapcon).
 
 Usage: python check_remapcon.py <baseline_dir> <new_dir>
 

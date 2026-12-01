@@ -112,9 +112,6 @@ if vcs:
 print("cmip7-cmor-common", v, "ok" if ok else "OLDER THAN " + sys.argv[1] + ": rerun install", "from", src)
 ' "$COMMON_MIN" 2>/dev/null || echo "cmip7-cmor-common not installed: rerun install"
     "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -c \
-        'import sys, esmpy, xesmf; [print(m.__name__, m.__version__, "ok" if m.__file__.startswith(sys.prefix) else "OUTSIDE ENV " + m.__file__) for m in (xesmf, esmpy)]' \
-        || echo "xesmf/esmpy not importable: only needed for remap_method xesmf"
-    "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -c \
         'from importlib.metadata import version; print("pycdo", version("pycdo"))' 2>/dev/null || echo "pycdo not installed: rerun install"
     "$PIXI_HOME/bin/cdo" -V 2>&1 | sed -n 1p || echo "cdo not installed: rerun install"
     python3 - "$METADATA" <<'EOF'

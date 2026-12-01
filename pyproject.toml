@@ -421,13 +421,6 @@ platforms = ["osx-arm64", "osx-64", "linux-64"]
 
 [tool.pixi.dependencies]
 python = ">=3.10,<3.13"
-# xesmf/esmf/esmpy: only needed for remap_method xesmf (and for xcdat); xcdat: only for remap_method xcdat
-xesmf = "*"
-esmf = { version = "*", build = "nompi_*" }  # as ecearth4 environment.yml (no MPI)
-esmpy = "*"
-xcdat = "*"
-cftime = ">=1.6.4,<1.6.6"  # the xcdat solve picked conda cftime 1.6.6 (py311 build) whose compiled module does not match its python code; 1.6.5 works
-python-dateutil = ">=2.8,<3"  # pixi solved 4.0.0 with xesmf, which conflicts with prefect
 
 [tool.pixi.pypi-dependencies]
 pycmor = { path = ".", editable = true }

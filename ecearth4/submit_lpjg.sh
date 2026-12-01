@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the LPJ-GUESS cases (lpjg_carbon, lpjg_yearly) into a separate output dir, e.g. to compare
-# the xESMF remap with an earlier run: hpc submit ecearth4/submit_lpjg.sh <exp> <out_dir> <log_dir>
+# the remap with an earlier run: hpc submit ecearth4/submit_lpjg.sh <exp> <out_dir> <log_dir>
 #SBATCH --job-name=pycmor_lpjg
 #SBATCH --time=01:00:00
 #SBATCH --ntasks=1

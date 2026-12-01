@@ -5,8 +5,8 @@
 # on the TL255 grid of the run's OIFS files, then conservative remap to the
 # regular N128 grid. Land means (-lnd) stay means over land, missing over
 # ocean; grid-cell means (-u) get 0 over ocean (remap_fill). remap_method
-# (REMAP_METHOD env var of run.sh): pycdo (default), xesmf, xcdat, numpy or cdo_weights; REMAP_APPLY only for
-# cdo_weights. Options (remap_target_edges, remap_weights_mask, ...): ecearth4/README.md, _remap_conservative_da.
+# (REMAP_METHOD env var of run.sh): pycdo (default), numpy or cdo_weights.
+# Options (remap_target_edges, ...): ecearth4/README.md, _remap_conservative_da.
 general:
   name: "ecearth4-@EXP@-lpjg-carbon"
   cmor_version: "CMIP7"
@@ -55,7 +55,6 @@ inherit:
   qc_enabled: false
   remap_source_grid: "@OUTPUT@/*/oifs/*_1m_*.nc"
   remap_method: "@REMAP_METHOD@"
-  remap_apply: "@REMAP_APPLY@"
   output_directory: "@OUT@"
 
 rules:

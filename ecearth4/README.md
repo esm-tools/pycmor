@@ -129,31 +129,29 @@ branch `nemo-daily-output` of the ecearth4 fork) and the preset `output_cfg/outp
 
 ## 5. Conservative remap methods (LPJ-GUESS cases)
 
-Select with the env var `REMAP_METHOD` (and `REMAP_APPLY`) of `run.sh`, rendered into the `inherit` section
-of the templates (`@REMAP_METHOD@`, `@REMAP_APPLY@`); a rule can override. Example:
+Select with the env var `REMAP_METHOD` of `run.sh`, rendered into the `inherit` section
+of the templates (`@REMAP_METHOD@`); a rule can override. Example:
 `REMAP_METHOD=numpy bash ecearth4/run.sh run lpjg_carbon abxi`.
 
 | `remap_method` | How | Needs |
 |---|---|---|
 | `pycdo` (default) | `cdo remapcon` through pycdo: the baseline | pycdo, cdo |
-| `cdo_weights` | weights from the `cdo gencon` command, applied here (no pycdo) | cdo, scipy (+ xesmf for `remap_apply: xesmf`) |
+| `cdo_weights` | weights from the `cdo gencon` command, applied here (no pycdo); the weights mask comes from the rule and the cell placement, never from the data values: the placed land cells (LPJ-GUESS land variables), or the full grid when `remap_fill` is set; 2 sets per run (land and unmasked), cached per process; a missing value inside the mask raises an error (use `remap_fill`, or `pycdo`/`numpy`, which handle missing values per time step) | cdo, scipy |
 | `numpy` | exact lat/lon-rectangle weights, no intermediate grid | scipy |
-| `xcdat` | xCDAT regrid2 through an exact rectilinear supergrid (256 x 28429) | xcdat |
-| `xesmf` | ESMF mesh weights | xesmf, esmf (nompi), esmpy |
+
+xesmf (ESMF great-circle edges, weight row sums 0.976-1.017) and xcdat (supergrid; lost 1102 coastal `cLand`
+cells) were tried and removed; `remap_apply: xesmf` was bit-identical to numpy.
 
 Options (rule level):
 
 | Option | Meaning |
 |---|---|
 | `remap_na_thres` | a target cell is masked when more than this fraction of its source area is missing (1.0 keeps any cell with some valid source area) |
-| `remap_target_edges` | `gauss` or `midpoint` (cdo convention) target cell edges; default `gauss` for xesmf, `midpoint` for xcdat and numpy; not used by pycdo and cdo_weights |
+| `remap_target_edges` | `gauss` or `midpoint` (cdo convention) target cell edges, numpy only (default `midpoint`) |
 | `remap_min_overlap` | numpy only: links with a latitude overlap below it (radians, default `1e-9`) are dropped, as cdo does; 0 keeps all |
-| `remap_apply` | cdo_weights only: `numpy` (default) or `xesmf` |
-| `remap_weights_mask` | cdo_weights only: `data` (default) builds the weights per variable mask, one set per distinct valid mask plus one unmasked set shared by all-valid variables, cached per process (max 8 masked sets); `none` uses one unmasked set |
-| `remap_weights_file` | cdo_weights, only with mask `none`: npz of the weights, reused when it exists |
-| `remap_fill` | value (float) for the cells of the full source grid that the data does not contain, and for any NaN already in the data; default: missing, so they do not count in the remap (0.0 gives grid-cell means with 0 over the ocean, as for fco2antt, fco2nat, vegFrac, treeFrac) |
+| `remap_fill` | value given to the missing source cells before the remap: the cells of the full grid outside the data (the ocean for LPJ-GUESS) and any NaN in the data. **Not set** (default): they are left out; a target cell gets the mean over its land part (per m² of land) and is missing over the ocean: land means (`-lnd`: cLand, nbp, netAtmosLandCO2Flux). **`0.0`**: they count as 0; a target cell gets the mean over its whole area (per m² of grid cell) and 0 over the ocean: grid-cell means (`-u`: fco2antt, fco2nat; vegFrac, treeFrac). Example: a target cell half land with land value 10 gets 10 without fill, 5 with `0.0`. A missing land value also becomes the fill value. With `cdo_weights`, a fill picks the unmasked weights, no fill the land weights |
 
-Debug: `PYCMOR_REMAP_DUMP=<dir>` writes the exact source field handed to the remap (`<rule>.npz`).
+Debug: `PYCMOR_REMAP_DUMP=<dir>` writes the exact source field handed to the remap (`<rule>.npz`), with the `valid` mask of `cdo_weights` (all True when there is none).
 
 ### Accuracy against the cdo benchmark
 
@@ -165,10 +163,8 @@ full-grid variables = `fco2antt`, `fco2nat`, `treeFrac`, `vegFrac`; land variabl
 | Method | Variables passing (of 7) | `cLand` valid cells only in method / only in baseline | Max diff / sd, full-grid \| land | Comment |
 |---|---|---|---|---|
 | `pycdo` | 7/7 | 0 / 0 | 0 \| 0 | exact (the benchmark itself; identical after the env relock) |
-| `cdo_weights` final (per-variable mask, numpy or xesmf apply) | 7/7 | 0 / 0 | 0 \| 0 | bit-identical |
+| `cdo_weights` final (per-variable mask) | 7/7 | 0 / 0 | 0 \| 0 | bit-identical |
 | `numpy` final (sliver rule `remap_min_overlap`) | 7/7 | 0 / 0 | 6e-11..5e-10 \| 8.4e-6 | max relative difference on common cells 3.6e-6 `cLand`, 1.5e-5 `nbp`/`netAtmosLandCO2Flux` |
-| `xcdat` | 3/7 (`fco2nat` fails) | 0 / 1102 | `fco2antt` 5.4e-4, `fco2nat` 2.7e-3, `treeFrac` 2.7e-4, `vegFrac` 1.5e-4 \| land variables | masks differ |
-| `xesmf` | 0/7 | 1234 / 262 | `fco2antt` 1.0e-2, `fco2nat` 1.5e-2, `treeFrac` 4.2e-3, `vegFrac` 8.8e-3 \| land variables | masks differ (mean rel up to 2.1e-5) |
 
 History: the first `cdo_weights` (weights from an all-valid field) left 4 `cLand` coastal cells valid only in the
 baseline, and the first `numpy` 40 and 4 cells: cdo drops sliver links (latitude overlap below about
@@ -181,8 +177,6 @@ Weights and fields against cdo's own weights (local, N128 -> F128, `compare_rema
 | Method | Result |
 |---|---|
 | `cdo_weights`, `numpy` | same link set as cdo (200192 links), max weight difference 5e-12, field differences 1e-11 or smaller, identical valid cells |
-| `xcdat` | field differences 1e-4..7e-4, valid-cell counts identical in the synthetic masks |
-| `xesmf` | 528952 links (gauss edges) / 536344 (midpoint edges) against 200192, row sums 0.976-1.017 against cdo's exact 1, max weight difference 1.9e-2..2.4e-2, field differences 1e-2..8e-1 |
 
 ### Performance
 
@@ -193,11 +187,8 @@ to last log timestamp):
 | Method | `lpjg_carbon` (5 variables, 12 months) | `lpjg_yearly` (2 variables) |
 |---|---|---|
 | `pycdo` | 21-28 (new env 21) | 15-16 (new env 15) |
-| `xesmf` | 26-33 | 19-20 |
-| `xcdat` | 116 | 16 |
 | `numpy` | 25 (first version 17) | 13 (first version 12) |
 | `cdo_weights` | 19 (first version 17) | 14 (first version 15) |
-| `cdo_weights` with `remap_apply: xesmf` | 36 | 13 |
 
 Local micro-benchmarks (N128 -> F128):
 
@@ -206,13 +197,9 @@ Local micro-benchmarks (N128 -> F128):
 | numpy weights build (one set) | 0.10 s |
 | cdo `gencon` | about 1.0 s first call, 1 ms cached |
 | numpy apply | under 10 ms per slice |
-| xesmf apply | 0.06 s per slice |
-| xesmf ESMF mesh build | 0.54 s (about 120 s with the earlier shapely code) |
 | pycdo | about 1.0 s per field |
-| xcdat | about 2 s per time step, about 1 GB peak memory (measured on 2 steps) |
 
-The xcdat figure matches its 116 s for 5 variables x 12 months, so the xcdat time is the method, not load. The
-remap step itself is not timed in the logs (only `save_dataset ... done in 0s`).
+The remap step itself is not timed in the logs (only `save_dataset ... done in 0s`).
 
 Weight sets: `lpjg_carbon` computes 2 sets with `cdo_weights` (1 masked land set shared by `cLand`, `nbp`,
 `netAtmosLandCO2Flux`; 1 unmasked set shared by `fco2antt`, `fco2nat`); `lpjg_yearly` 1 unmasked set (separate
@@ -224,19 +211,15 @@ edges, equal to cdo's within float32.
 
 ## 6. Environment for the remap methods (MN5)
 
-- pycdo and cdo (pixi global, `env_mn5.sh install`) for the default; scipy for numpy and cdo_weights;
-  xesmf, esmf (nompi) and esmpy for xesmf. `pyproject.toml` carries these.
-- xcdat 0.11.5 is conda-forge only and needs `cftime <1.6.6` (a conda cftime 1.6.6 py311 build broke the
-  imports); `python-dateutil <3` is pinned because the solve picked 4.0.0, which conflicts with prefect.
+- pycdo and cdo (pixi global, `env_mn5.sh install`) for the default; scipy for numpy and cdo_weights.
 - The MN5 `pixi.lock` was relocked on MN5 only; the committed/local `pixi.lock` is stale and unchanged.
-  Backups on MN5: `pixi.lock.before_xesmf`, `before_xcdat`, `before_cftimepin`.
 
 ## 7. Tools
 
 - `ecearth4/check_remapcon.py <baseline_dir> <new_dir>`: matches `*.nc` by variable_id and period; per
   variable prints max and rms difference over the field sd and the relative area-weighted global mean
   difference; exit 1 on failure or an unmatched baseline file.
-- `ecearth4/compare_remap_methods.py`: local script comparing the weights and fields of the five methods with
+- `ecearth4/compare_remap_methods.py`: local script comparing the weights and fields of the three methods with
   cdo's weights (needs the `cdo gencon` weights file and the N128 grid npz, see its header).
 - `bash ecearth4/submit_lpjg.sh <exp> <out_dir> <log_dir>`: runs `lpjg_carbon` and `lpjg_yearly` (with
   `REMAP_METHOD`) into a separate output dir, to compare with an earlier run. Plain bash command.

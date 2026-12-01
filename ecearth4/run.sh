@@ -5,10 +5,9 @@
 # log to <root>/logs/<exp>; OUT_DIR and LOG_DIR override. The log holds the
 # rendered config, pycmor's log and a summary of each output file.
 # run on a compute or interactive node; env from env_mn5.sh.
-# REMAP_METHOD (env var): conservative remap of the lpjg cases, pycdo (default, cdo remapcon via pycdo, the baseline),
-# xesmf (ESMF mesh weights, great-circle edges: differs from cdo near cell edges), xcdat (xCDAT regrid2 on an exact
-# rectilinear supergrid), numpy (exact lat/lon-rectangle weights in numpy), cdo_weights (weights of the cdo gencon
-# command applied here, no pycdo). REMAP_APPLY numpy|xesmf: only for cdo_weights (default numpy).
+# REMAP_METHOD (env var): conservative remap of the lpjg cases: pycdo (default, cdo remapcon via pycdo, the baseline),
+# numpy (exact lat/lon-rectangle weights in numpy) or cdo_weights (weights of the cdo gencon command applied here,
+# no pycdo).
 # Rule options and PYCMOR_REMAP_DUMP (debug dump of the remap input): ecearth4/README.md, _remap_conservative_da.
 set -euo pipefail
 
@@ -53,7 +52,7 @@ export PIXI_CACHE_DIR=$WORK/cache/pixi RATTLER_CACHE_DIR=$WORK/cache/rattler
 render() {
     sed -e "s|@SRC@|$SRC|g" -e "s|@METADATA@|$METADATA|g" \
         -e "s|@SAMPLES@|$SAMPLES|g" -e "s|@ROOT@|$ROOT|g" -e "s|@SOURCE@|$SOURCE|g" -e "s|@OUT@|$OUT|g" \
-        -e "s|@REMAP_METHOD@|${REMAP_METHOD:-pycdo}|g"  -e "s|@REMAP_APPLY@|${REMAP_APPLY:-numpy}|g" -e "s|@EXP@|$EXP|g" -e "s|@OUTPUT@|$OUTPUT|g" \
+        -e "s|@REMAP_METHOD@|${REMAP_METHOD:-pycdo}|g"  -e "s|@EXP@|$EXP|g" -e "s|@OUTPUT@|$OUTPUT|g" \
         -e "s|@NEMO_DOMAIN_DIR@|$(dirname "${NEMO_DOMAIN:-.}")|g" -e "s|@NEMO_DOMAIN_NAME@|$(basename "${NEMO_DOMAIN:-.}")|g" \
         -e "s|@NEMO_DOMAIN@|$NEMO_DOMAIN|g" "$TEMPLATE"
 }
