@@ -909,6 +909,24 @@ def _strip_variable_positive(ds):
     return ds
 
 
+# XIOS describes its own output stream with these: the operation, how often
+# the field was sampled and how often written. They say nothing about the CMOR
+# product, which pycmor may have averaged or resampled since, and they change
+# within a dataset whenever the XIOS setup does (HR 1pctCO2 tos and sos went
+# from "1 month" to "1 d" in 1873, which esgf-qa reported as inconsistent).
+_XIOS_STREAM_ATTRS = ("online_operation", "interval_operation", "interval_write")
+
+
+def _strip_xios_stream_attrs(ds):
+    """Drop XIOS's stream attributes from every variable."""
+    if not isinstance(ds, xr.Dataset):
+        return ds
+    for name in ds.variables:
+        for attr in _XIOS_STREAM_ATTRS:
+            ds[name].attrs.pop(attr, None)
+    return ds
+
+
 # CF §7.1: a bounds variable inherits its parent's meaning and must not carry
 # these itself. ``formula_terms`` and ``formula`` are the exception, CF 1.7
 # requires them on the bounds of a parametric vertical coordinate and CMOR
@@ -1027,6 +1045,7 @@ def _ensure_lat_lon_bounds_and_external_vars(ds, rule=None):
     ds = _ensure_coordinate_long_names(ds, rule)
     ds = _strip_bounds_attributes(ds)
     ds = _strip_variable_positive(ds)
+    ds = _strip_xios_stream_attrs(ds)
     ds = _drop_unrequested_aux_coords(ds, rule)
     ds = _ensure_data_dtype(ds, rule)
     ds = _ensure_coordinate_dtypes(ds)
@@ -3254,7 +3273,9 @@ def split_data_timespan(ds, rule):
     resampled_times = ds[time_label].values
     ref = pd.DataFrame(resampled_times, columns=["dateindex"])
     ref["mark"] = ncuts
-    retain_endpoint = bool(rule.get("retain_year_end_point", False))
+    from ..core.gather_inputs import retain_year_end_point
+
+    retain_endpoint = retain_year_end_point(rule)
     for ind, timecut in enumerate(reversed(time_cuts), start=1):
         # End-inclusive instantaneous source windows must keep their final
         # point in the corresponding chunk, not create a one-record spill.
@@ -3270,6 +3291,40 @@ def split_data_timespan(ds, rule):
     if not data_chunks:
         data_chunks.append(ds)
     return data_chunks
+
+
+def _fold_year_end_point(groups, time_label, rule):
+    """Put a trailing next-Jan-1-00:00 sample back into the year it ends.
+
+    ``save_dataset`` groups by ``file_timespan`` (calendar years), so the last
+    sample of an OpenIFS point stream, which covers (Jan 1 00:00, next Jan 1
+    00:00], came out as a one-record file ``..._195401010000-195401010000``
+    and the year's own file stopped at 21:00. Only for rules that retain the
+    year end point (``retain_year_end_point``), only a last group of exactly
+    one record at Jan 1 00:00, and only when the group before does not itself
+    start at Jan 1 00:00: LPJ-GUESS's point products are stamped at the start
+    of their periods and must stay as they are.
+    """
+    from ..core.gather_inputs import retain_year_end_point
+
+    groups = [g for g in groups if g.sizes.get(time_label, 0)]
+    if len(groups) < 2 or not retain_year_end_point(rule):
+        return groups
+
+    def at_new_year(value):
+        return (value.month, value.day, value.hour, value.minute, value.second) == (1, 1, 0, 0, 0)
+
+    def stamp(group, i):
+        value = group[time_label].values[i]
+        return pd.Timestamp(value) if isinstance(value, np.datetime64) else value
+
+    last, before = groups[-1], groups[-2]
+    if last.sizes[time_label] == 1 and at_new_year(stamp(last, 0)) and not at_new_year(stamp(before, 0)):
+        logger.info(f"  → year end point {stamp(last, 0)} kept with the year it ends")
+        groups[-2:] = [
+            xr.concat([before, last], dim=time_label, data_vars="minimal", coords="minimal", compat="override")
+        ]
+    return groups
 
 
 def _save_dataset_with_native_timespan(
@@ -4262,10 +4317,10 @@ def _save_dataset_impl(da: xr.DataArray, rule):
                 **extra_kwargs,
             )
         else:
-            groups = da.resample({time_label: file_timespan})
+            groups = _fold_year_end_point([g for _, g in da.resample({time_label: file_timespan})], time_label, rule)
             paths = []
             datasets = []
-            for group_name, group_ds in groups:
+            for group_ds in groups:
                 paths.append(create_filepath(group_ds, rule))
                 # The pipeline payload is a DataArray, and xarray refuses to
                 # let the bnds aux ride on a DataArray (its 'bnds' dim isn't
