@@ -263,6 +263,7 @@ rules:
     pipelines:
       - openifs_land_pipeline
     snow_mask_stream: atmos_day_land_sd  # missing on snow-free days
+    snow_mask_threshold: 1.0e-8  # m; below it OpenIFS sd is residue and tsns its 273.16 K placeholder
     inputs:
       - path: *dp
         pattern: atmos_day_snow_tsns_.*\.nc

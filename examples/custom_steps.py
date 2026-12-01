@@ -5807,7 +5807,13 @@ def mask_where_no_snow(data, rule):
     target = [d for d in sample.dims if d != "time" and sample.sizes[d] == snow.sizes[horizontal[0]]]
     if len(horizontal) != 1 or len(target) != 1:
         raise ValueError(f"A snow field of {dict(snow.sizes)} does not fit {dict(sample.sizes)}")
-    keep = xr.DataArray(np.nan_to_num(snow.values, nan=0.0) > 0, dims=("time", target[0]))
+    # OpenIFS keeps a numerical residue of snow on most land: on HR TCo319 in
+    # 1953, sd <= 1e-8 m on about 320000 of every 435000 land cell-days, and
+    # tsns holds its 273.16 K placeholder on 99.8-100 % of them. Above 1e-8 m
+    # the placeholder share drops (60-84 %, then 5 % beyond 1 mm, thin snow
+    # melting at 0 C). HR sets snow_mask_threshold: 1.0e-8 (m water equivalent).
+    threshold = float(rule.get("snow_mask_threshold", 0.0))
+    keep = xr.DataArray(np.nan_to_num(snow.values, nan=0.0) > threshold, dims=("time", target[0]))
     keep = keep.assign_coords(time=data["time"].values)
     if isinstance(data, xr.Dataset):
         return data.assign({k: v.where(keep) for k, v in data.data_vars.items() if set(keep.dims) <= set(v.dims)})

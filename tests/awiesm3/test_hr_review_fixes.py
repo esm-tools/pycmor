@@ -151,3 +151,18 @@ def test_every_openifs_land_rule_is_masked_and_sftgif_is_gone(repoint):
                 assert any(s.endswith(":mask_to_openifs_land") for s in used), (tier, rule["name"])
                 names = [s.rsplit(".", 1)[-1].rsplit(":", 1)[-1] for s in used]
                 assert names.index("mask_to_openifs_land") < names.index("set_global"), (tier, rule["name"])
+
+
+def test_snow_mask_threshold_drops_residue(tmp_path):
+    sd = np.full((3, 2000), 1e-9)
+    sd[0, :7] = 0.02
+    _stream(tmp_path, "atmos_day_land_sd", "sd", sd)
+    src = _stream(tmp_path, "atmos_day_snow_tsns", "tsns", np.full((3, 2000), 273.16))
+    rule = _Rule(
+        [src],
+        name="tsn_day",
+        compound_name="land.tsn.tavg-u-hxy-lnd.day.glb",
+        snow_mask_stream="atmos_day_land_sd",
+        snow_mask_threshold=1.0e-8,
+    )
+    assert int(np.isfinite(cs.mask_where_no_snow(_data(), rule).values).sum()) == 7
