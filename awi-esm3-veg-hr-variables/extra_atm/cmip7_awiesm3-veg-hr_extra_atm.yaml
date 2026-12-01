@@ -30,6 +30,29 @@ jobqueue:
     walltime: '00:30:00'
 
 pipelines:
+  # DefaultPipeline plus the two masks for OpenIFS land streams, which cover
+  # every cell: missing outside OpenIFS land for *-lnd products, and on
+  # snow-free days for rules with snow_mask_stream (LR review F64/F65).
+  - name: openifs_land_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - pycmor.std_lib.add_vertical_bounds
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_to_openifs_land
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_where_no_snow
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # Model-level (alevel) variables. DefaultPipeline plus the hybrid
   # sigma-pressure coordinate, which turns the bare OIFS model-level index
   # into the CMIP7 alternate_hybrid_sigma coordinate (lev, ap, b, ap_bnds,
@@ -133,7 +156,14 @@ inherit:
   # Essential-Model-Documentation/AWI-ESM3-veg-HR-grids.md
   grid_label: g122
   grid: "OpenIFS TCo319 reduced Gaussian (~25 km)"
-  nominal_resolution: "25 km"
+  # nominal_resolution follows the CMIP algorithm (area-weighted mean of the
+  # largest vertex distance per cell): TCo319 g122 50.3 km and its regular
+  # g129 40.0 km -> 50 km; DARS2 nodes g130 20.9 km and elements g132 18.2 km
+  # -> 25 km. Area means take the value of the grid they are computed on.
+  # grid_cell_measures names the measures published on the tier's grid, so
+  # cell_measures never points at another grid's file (2026-12-01).
+  nominal_resolution: "50 km"
+  grid_cell_measures: {area: areacella}
   time_dimname: time_counter
   output_directory: ./cmorized_output/awiesm3
   # QC: in-pipeline CF + WCRP-CMIP7 compliance check on every saved file.
@@ -290,6 +320,8 @@ rules:
 
   # evspsbl daily
   - name: evspsbl_day
+    pipelines:
+      - openifs_land_pipeline
     inputs:
       - path: *dp
         pattern: atmos_day_rad_evspsbl_.*\.nc
