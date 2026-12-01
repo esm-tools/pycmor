@@ -35,6 +35,29 @@ jobqueue:
     walltime: '00:30:00'
 
 pipelines:
+  # DefaultPipeline plus the two masks for OpenIFS land streams, which cover
+  # every cell: missing outside OpenIFS land for *-lnd products, and on
+  # snow-free days for rules with snow_mask_stream (LR review F64/F65).
+  - name: openifs_land_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - pycmor.std_lib.add_vertical_bounds
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_to_openifs_land
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_where_no_snow
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # Custom pipeline for temporal differencing (dgw, dsn, dsw)
   - name: temporal_diff_pipeline
     throttle_group: veg_land_serial
@@ -43,6 +66,8 @@ pipelines:
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_temporal_diff
       - pycmor.std_lib.units.handle_unit_conversion
       - pycmor.std_lib.set_time_bounds
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_to_openifs_land
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_where_no_snow
       - pycmor.std_lib.attributes.set_global
       - pycmor.std_lib.attributes.set_variable
       - pycmor.std_lib.attributes.set_coordinates
@@ -62,6 +87,8 @@ pipelines:
       - script://$PYCMOR_HOME/examples/custom_steps.py:clip_small_negatives
       - pycmor.std_lib.units.handle_unit_conversion
       - pycmor.std_lib.set_time_bounds
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_to_openifs_land
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_where_no_snow
       - pycmor.std_lib.attributes.set_global
       - pycmor.std_lib.attributes.set_variable
       - pycmor.std_lib.attributes.set_coordinates
@@ -80,6 +107,8 @@ pipelines:
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_snd
       - pycmor.std_lib.units.handle_unit_conversion
       - pycmor.std_lib.set_time_bounds
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_to_openifs_land
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_where_no_snow
       - pycmor.std_lib.attributes.set_global
       - pycmor.std_lib.attributes.set_variable
       - pycmor.std_lib.attributes.set_coordinates
@@ -213,7 +242,14 @@ inherit:
   branch_time_in_parent: 120522.0
   grid_label: g122
   grid: "OpenIFS TCo319 reduced Gaussian (~25 km) — LPJ-GUESS on OIFS grid"
-  nominal_resolution: "25 km"
+  # nominal_resolution follows the CMIP algorithm (area-weighted mean of the
+  # largest vertex distance per cell): TCo319 g122 50.3 km and its regular
+  # g129 40.0 km -> 50 km; DARS2 nodes g130 20.9 km and elements g132 18.2 km
+  # -> 25 km. Area means take the value of the grid they are computed on.
+  # grid_cell_measures names the measures published on the tier's grid, so
+  # cell_measures never points at another grid's file (2026-12-01).
+  nominal_resolution: "50 km"
+  grid_cell_measures: {area: areacella}
   time_dimname: time_counter
   output_directory: ./cmorized_output/awiesm3
   # QC: in-pipeline CF + WCRP-CMIP7 compliance check on every saved file.
@@ -234,6 +270,8 @@ rules:
   # --- 3hr averaged fields ---
 
   - name: mrro_3hr
+    pipelines:
+      - openifs_land_pipeline
     inputs:
       - path: *dp
         pattern: atmos_3h_land_mrro_.*\.nc
@@ -241,6 +279,8 @@ rules:
     model_variable: mrro
 
   - name: mrros_3hr
+    pipelines:
+      - openifs_land_pipeline
     inputs:
       - path: *dp
         pattern: atmos_3h_land_mrros_.*\.nc
@@ -248,6 +288,8 @@ rules:
     model_variable: mrros
 
   - name: esn_day
+    pipelines:
+      - openifs_land_pipeline
     inputs:
       - path: *dp
         pattern: atmos_3h_land_esn_.*\.nc
@@ -262,6 +304,8 @@ rules:
     model_variable: srfrad
 
   - name: hfdsl_3hr
+    pipelines:
+      - openifs_land_pipeline
     inputs:
       - path: *dp
         pattern: atmos_3h_land_hfdsl_.*\.nc
@@ -319,6 +363,8 @@ rules:
   # --- Daily averaged fields ---
 
   - name: mrrob_day
+    pipelines:
+      - openifs_land_pipeline
     inputs:
       - path: *dp
         pattern: atmos_day_land_mrrob_.*\.nc
@@ -333,6 +379,8 @@ rules:
     model_variable: sbl
 
   - name: snm_day
+    pipelines:
+      - openifs_land_pipeline
     inputs:
       - path: *dp
         pattern: atmos_day_land_snm_.*\.nc
@@ -340,6 +388,10 @@ rules:
     model_variable: snm
 
   - name: tsn_day
+    pipelines:
+      - openifs_land_pipeline
+    snow_mask_stream: atmos_day_land_sd  # missing on snow-free days
+    snow_mask_threshold: 1.0e-8  # m; below it OpenIFS sd is residue and tsns its 273.16 K placeholder
     inputs:
       - path: *dp
         pattern: atmos_day_snow_tsns_.*\.nc
@@ -401,6 +453,8 @@ rules:
   # --- Monthly fields ---
 
   - name: sbl_mon
+    pipelines:
+      - openifs_land_pipeline
     inputs:
       - path: *dp
         pattern: atmos_mon_land_sbl_.*\.nc

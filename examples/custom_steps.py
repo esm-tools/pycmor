@@ -6133,6 +6133,138 @@ def mask_where_no_seaice(data, rule):
     return result
 
 
+_YEAR_FILE = _re.compile(r"_(\d{4})-(\d{4})\.nc$")
+
+
+def _sibling_stream(rule, stream):
+    """``<dir>/<stream>_<Y>-<Y>.nc`` next to the rule's first OpenIFS input.
+
+    OpenIFS XIOS writes one file per stream and year into one directory, so a
+    mask stream of the same year sits next to the product's own input.
+    """
+    for collection in rule.inputs:
+        for f in collection.files:
+            f = pathlib.Path(f)
+            m = _YEAR_FILE.search(f.name)
+            if m:
+                path = f.with_name(f"{stream}_{m[1]}-{m[2]}.nc")
+                if not path.is_file():
+                    raise FileNotFoundError(f"{rule.get('name')}: mask stream {path} is missing")
+                return path
+    raise ValueError(f"{rule.get('name')}: no OpenIFS input named <stream>_<year>-<year>.nc to find {stream} next to")
+
+
+def _on_horizontal(data, mask):
+    """``data`` where ``mask``; the mask's shape picks the horizontal dimension(s)."""
+    mask = np.asarray(mask, dtype=bool)
+    sample = data if isinstance(data, xr.DataArray) else data[max(data.data_vars, key=lambda k: data[k].ndim)]
+    if mask.ndim == 1:
+        dims = [d for d in sample.dims if sample.sizes[d] == mask.size]
+    else:
+        dims = list(sample.dims[-mask.ndim :])
+        if tuple(sample.sizes[d] for d in dims) != mask.shape:
+            dims = []
+    if len(dims) != mask.ndim:
+        raise ValueError(f"A mask of shape {mask.shape} does not fit dimensions {dict(sample.sizes)}")
+    keep = xr.DataArray(mask, dims=dims)
+    if isinstance(data, xr.Dataset):
+        # time_bnds and the other variables without these dimensions stay as they are
+        return data.assign({k: v.where(keep) for k, v in data.data_vars.items() if set(dims) <= set(v.dims)})
+    result = data.where(keep)
+    result.name = data.name
+    return result
+
+
+def openifs_land(rule, shape):
+    """OpenIFS land as a boolean array of ``shape`` (the horizontal shape of the data).
+
+    Native TCo cells: soil type ``slt`` > 0, which is exactly ``lsm > 0.5`` (checked on
+    TCo319: all 421120 cells agree with ICMGGawi3INIT). Resolved lakes with
+    ``lsm <= 0.5`` (44 cells) are not land, as in the published sftlf. Regular grid:
+    the remapped ``lsm`` > 0.5, the field sftlf is made from.
+    """
+    if len(shape) == 2:
+        path, name, test = _sibling_stream(rule, "atm_remapped_1m_lsm"), "lsm", lambda a: a > 0.5
+    else:
+        path, name, test = _sibling_stream(rule, "atmos_mon_land_static_slt"), "slt", lambda a: a > 0
+    with xr.open_dataset(path, decode_times=False) as ds:
+        field = ds[name].values
+    field = field[0] if field.ndim > len(shape) else field
+    if field.shape != tuple(shape):
+        raise ValueError(f"{path.name}: {name} has shape {field.shape}, the data {tuple(shape)}")
+    return test(np.nan_to_num(field.astype(np.float64), nan=0.0))
+
+
+def mask_to_openifs_land(data, rule):
+    """Missing outside OpenIFS land for products requested ``where land`` (branding ``*-lnd``).
+
+    The OpenIFS land streams cover every cell, mostly with zeros over the sea, but
+    the request is ``area: mean where land`` (LR review F64, 2026-11-30). Values on
+    land are not changed. Other brandings pass through, so the step can sit in a
+    pipeline shared with them.
+    """
+    parts = str(rule.get("compound_name", "")).split(".")
+    if len(parts) < 3 or not parts[2].endswith("-lnd"):
+        return data
+    sample = data if isinstance(data, xr.DataArray) else data[max(data.data_vars, key=lambda k: data[k].ndim)]
+    if "lat" in sample.dims and "lon" in sample.dims:
+        shape = (sample.sizes["lat"], sample.sizes["lon"])
+    else:
+        horizontal = [d for d in sample.dims if d not in ("time", "time_counter") and sample.sizes[d] > 1000]
+        if len(horizontal) != 1:
+            raise ValueError(f"{rule.get('name')}: cannot tell the horizontal dimension of {dict(sample.sizes)}")
+        shape = (sample.sizes[horizontal[0]],)
+    return _on_horizontal(data, openifs_land(rule, shape))
+
+
+def mask_where_no_snow(data, rule):
+    """Missing on days without snow (``area: time: mean where snow``), for ``snow_mask_stream`` rules.
+
+    The daily OpenIFS snow water equivalent of the same year decides: a day counts
+    as snow-covered where its mean is positive (LR review F65). Without this, tsn
+    and ts on land held 273.16 K on snow-free land. Values on snow are not changed.
+    """
+    stream = rule.get("snow_mask_stream")
+    if not stream:
+        return data
+    path = _sibling_stream(rule, stream)
+    with xr.open_dataset(path, use_cftime=True) as ds:
+        name = rule.get("snow_mask_variable", "sd")
+        snow = ds[name].load()
+    time = next(d for d in snow.dims if d.startswith("time"))
+    if "time" not in data.dims or data.sizes["time"] != snow.sizes[time]:
+        raise ValueError(f"{path.name} has {snow.sizes[time]} days; the data {dict(data.sizes)}")
+
+    def ymd(values):
+        import pandas as pd
+
+        return [
+            (t.year, t.month, t.day) for t in (pd.Timestamp(v) if isinstance(v, np.datetime64) else v for v in values)
+        ]
+
+    days, have = ymd(snow[time].values), ymd(data["time"].values)
+    if days != have:
+        raise ValueError(f"{path.name}: days {days[0]}..{days[-1]} do not match the data {have[0]}..{have[-1]}")
+    horizontal = [d for d in snow.dims if d != time]
+    sample = data if isinstance(data, xr.DataArray) else data[max(data.data_vars, key=lambda k: data[k].ndim)]
+    target = [d for d in sample.dims if d != "time" and sample.sizes[d] == snow.sizes[horizontal[0]]]
+    if len(horizontal) != 1 or len(target) != 1:
+        raise ValueError(f"A snow field of {dict(snow.sizes)} does not fit {dict(sample.sizes)}")
+    # OpenIFS keeps a numerical residue of snow on most land: on HR TCo319 in
+    # 1953, sd <= 1e-8 m on about 320000 of every 435000 land cell-days, and
+    # tsns holds its 273.16 K placeholder on 99.8-100 % of them. Above 1e-8 m
+    # the placeholder share drops (60-84 %, then 5 % beyond 1 mm, thin snow
+    # melting at 0 C). HR sets snow_mask_threshold: 1.0e-8 (m water equivalent).
+    threshold = float(rule.get("snow_mask_threshold", 0.0))
+    keep = xr.DataArray(np.nan_to_num(snow.values, nan=0.0) > threshold, dims=("time", target[0]))
+    keep = keep.assign_coords(time=data["time"].values)
+    if isinstance(data, xr.Dataset):
+        return data.assign({k: v.where(keep) for k, v in data.data_vars.items() if set(keep.dims) <= set(v.dims)})
+    result = data.where(keep)
+    result.name = data.name
+    return result
+
+
 def _mean_on_time_axis_of(field, target, time_dim="time"):
     """Average ``field`` over each record period of ``target`` (daily a_ice onto monthly data).
 
