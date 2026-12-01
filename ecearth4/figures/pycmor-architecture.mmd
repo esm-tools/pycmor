@@ -10,7 +10,7 @@ flowchart LR
 
     subgraph pipe["Rule pipeline (one per CMOR variable)"]
         direction LR
-        load["gather_inputs<br/>get_variable"] --> transform["custom steps<br/>orca_grid, reduced_to_regular<br/>timeavg, time bounds"]
+        load["gather_inputs<br/>get_variable"] --> transform["custom steps<br/>orca_grid, reduced_to_regular<br/>remap_conservative: pycdo,<br/>numpy or cdo_weights<br/>timeavg, time bounds"]
         transform --> finish["unit conversion<br/>global + variable attributes<br/>map_dimensions"]
         finish --> save["save_dataset"]
     end
@@ -21,7 +21,7 @@ flowchart LR
         direction TB
         envMn5["env_mn5.sh<br/>pixi env, cdo, DReq metadata"]
         runSh["run.sh plan | run case exp<br/>renders case.yaml.in"]
-        checks["check_remap.py, check_interp.py,<br/>check_cdo.py, nc_summary.py"]
+        checks["check_remap.py, check_interp.py,<br/>check_cdo.py, nc_summary.py,<br/>check_remapcon.py,<br/>compare_remap_methods.py"]
     end
 
     yamlCfg --> cmorizer
