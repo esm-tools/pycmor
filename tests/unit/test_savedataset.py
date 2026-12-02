@@ -321,3 +321,25 @@ def test_save_dataset_with_custom_time_settings(tmp_path):
         assert (
             time_var.encoding["calendar"] == custom_calendar
         ), f"XArray encoding calendar does not match. Expected {custom_calendar}, got {time_var.encoding['calendar']}"
+
+
+def test_fx_character_scalar_gets_strlen_dimension(tmp_path):
+    # sftlaf (no time axis) carries type = "lake"; aicc AICC005 wants char type(strlen).
+    import netCDF4
+    import numpy as np
+
+    da = xr.DataArray([1.0, 2.0, 3.0], dims=["ncells"], name="sftlaf").assign_coords(type=np.array("lake", dtype="S"))
+    rule = Mock()
+    rule.compound_name = ""
+    rule.data_request_variable.dimensions = ()
+    rule.data_request_variable.table.table_id = "fx"
+    rule.data_request_variable.table_header.approx_interval = 0
+    rule.cmor_variable = "sftlaf"
+    rule.variant_label = "r1i1p1f1"
+    rule.source_id = "GFDL-ESM2M"
+    rule.experiment_id = "historical"
+    rule.output_directory = tmp_path
+    save_dataset(da, rule)
+    path, = tmp_path.rglob("*.nc")
+    with netCDF4.Dataset(path) as nc:
+        assert nc["type"].dimensions == ("strlen",)
