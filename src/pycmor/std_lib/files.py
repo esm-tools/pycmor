@@ -4117,6 +4117,8 @@ def _save_dataset_impl(da: xr.DataArray, rule):
             ds_temp = da
         ds_temp = _ensure_lat_lon_bounds_and_external_vars(ds_temp, rule)
         chunk_encoding = _calculate_netcdf_chunks(ds_temp, rule)
+        # fx files carry character scalars too (sftlaf: type = "lake").
+        chunk_encoding = _apply_label_axis_encoding(ds_temp, chunk_encoding or {})
         return _atomic_to_netcdf(
             ds_temp,
             filepath,
@@ -4146,6 +4148,7 @@ def _save_dataset_impl(da: xr.DataArray, rule):
         final_encoding = {time_label: dict(time_encoding)}
         if chunk_encoding:
             final_encoding.update(chunk_encoding)
+        _apply_label_axis_encoding(ds_temp, final_encoding)
         # Vector B (cli69): force canonical time encoding even for the scalar
         # time path (a one-point time coord still has calendar / units / dtype
         # that need to round-trip CMIP-clean).
