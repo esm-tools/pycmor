@@ -8324,7 +8324,30 @@ def _remap_conservative_da(data, rule):
             dtype=np.array(str(values.dtype)),
         )
         logger.info(f"remap input dumped to {out}")
+    import resource
+    import time
+    import tracemalloc
+
+    from loguru import logger as run_logger  # the pycmor run log (loguru); the module logger is stdlib logging
+
+    # cost of the remap step: wall time, peak of the memory allocated in it (python and numpy; not cdo, a separate
+    # process), and the peak resident size so far of this process and of its largest child (cdo)
+    traced = tracemalloc.is_tracing()
+    if not traced:
+        tracemalloc.start()
+    tracemalloc.reset_peak()
+    t0 = time.perf_counter()
     res, rlat, rlon = _REMAP_METHODS[method](values, full_lat, full_lon, target, na_thres, rule, valid)
+    seconds = time.perf_counter() - t0
+    peak = tracemalloc.get_traced_memory()[1]
+    if not traced:
+        tracemalloc.stop()
+    run_logger.info(
+        f"remap {rule.get('name', '?')} {method}: {values.shape[0]} slices, {seconds:.2f} s, "
+        f"peak allocated {peak / 2**20:.0f} MiB, max RSS process "
+        f"{resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**10:.0f} MiB, "
+        f"child {resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2**10:.0f} MiB"
+    )
     return _remap_to_dataarray(data, cell, res, rlat, rlon)
 
 

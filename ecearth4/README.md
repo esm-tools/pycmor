@@ -180,15 +180,45 @@ Weights and fields against cdo's own weights (local, N128 -> F128, `compare_rema
 
 ### Performance
 
-Measured on the MN5 login node, one worker with 4 threads; runs were sequential at different times of day, so
-differences of a few seconds are noise. No peak-memory measurement exists. Wall time per case in seconds (first
-to last log timestamp):
+Measured on abxi (N128 -> F128) on the MN5 login node, one worker with 4 threads, 3 rounds of the three
+methods run one after another; values are the mean of the 3 rounds. `remap_conservative` logs one line per
+variable: `remap <var> <method>: <n> slices, <s> s, peak allocated <MiB>, max RSS process <MiB>, child <MiB>`.
+
+Remap step per variable, seconds (min-max where it varied):
+
+| Variable | `pycdo` | `cdo_weights` | `numpy` |
+|---|---|---|---|
+| cLand | 2.43 (1.41-3.32) | 1.57 (1.45-1.72), builds the land weights | 0.13, builds the weights |
+| nbp | 1.39 | 0.02 (cached) | 0.03 |
+| netAtmosLandCO2Flux | 1.39 | 0.02 (cached) | 0.03 |
+| fco2antt | 1.43 | 1.61 (1.49-1.82), builds the unmasked weights | 0.03 |
+| fco2nat | 1.45 | 0.03 (cached) | 0.02 |
+| vegFrac (yearly) | 1.46 | 1.47, builds the unmasked weights | 0.13, builds the weights |
+| treeFrac (yearly) | 1.40 | 0.01 (cached) | 0.01 |
+| **total per round** | **10.9** | **4.7** | **0.38** |
+
+`pycdo` pays about 1.4 s for every variable (cdo started, weights rebuilt); `cdo_weights` about 1.5 s per weight
+set (3 per run), then 0.01-0.03 s per variable; `numpy` 0.13 s for its weights.
+
+Wall time per case, seconds (first to last log timestamp; the 3 rounds in brackets). It is dominated by pycmor
+itself and varies with the login-node load, so it does not separate the methods reliably:
 
 | Method | `lpjg_carbon` (5 variables, 12 months) | `lpjg_yearly` (2 variables) |
 |---|---|---|
-| `pycdo` | 21-28 (new env 21) | 15-16 (new env 15) |
-| `numpy` | 25 (first version 17) | 13 (first version 12) |
-| `cdo_weights` | 19 (first version 17) | 14 (first version 15) |
+| `pycdo` | 27.6 (36.6, 21.6, 24.6) | 15.3 (14.8, 16.2, 14.8) |
+| `cdo_weights` | 19.0 (16.9, 21.8, 18.5) | 12.6 (12.2, 12.1, 13.5) |
+| `numpy` | 19.4 (13.5, 13.8, 31.0) | 13.0 (10.7, 11.5, 16.7) |
+
+Memory:
+
+| | `pycdo` | `cdo_weights` | `numpy` |
+|---|---|---|---|
+| peak allocated in the remap step (mean / max, `tracemalloc`) | 29 / 37 MiB | 28 / 46 MiB | 26 / 45 MiB |
+| peak RSS of the pycmor process | 2.74 GB | 2.74 GB | 2.74 GB |
+| largest child process RSS | 514 MiB | 476 MiB | 352 MiB |
+
+The process RSS is pycmor, Dask and Prefect, the same for all methods. The child RSS is the largest child process
+so far, Prefect's server included (hence 352 MiB for `numpy`, which starts no cdo): an upper bound, not cdo alone.
 
 Local micro-benchmarks (N128 -> F128):
 
@@ -198,8 +228,6 @@ Local micro-benchmarks (N128 -> F128):
 | cdo `gencon` | about 1.0 s first call, 1 ms cached |
 | numpy apply | under 10 ms per slice |
 | pycdo | about 1.0 s per field |
-
-The remap step itself is not timed in the logs (only `save_dataset ... done in 0s`).
 
 Weight sets: `lpjg_carbon` computes 2 sets with `cdo_weights` (1 masked land set shared by `cLand`, `nbp`,
 `netAtmosLandCO2Flux`; 1 unmasked set shared by `fco2antt`, `fco2nat`); `lpjg_yearly` 1 unmasked set (separate
