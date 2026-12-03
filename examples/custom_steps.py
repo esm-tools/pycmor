@@ -7805,7 +7805,8 @@ def _reduced_gaussian_bounds(lat, lon):
     The OIFS XIOS files also carry bounds_lat/bounds_lon (float32, (cell, 4)); on the abxi file these agree with
     this function to float32 rounding (3.8e-6 deg in latitude, 1.5e-5 in longitude, cell areas to 3e-5), so the
     two can be used interchangeably. The corners are computed here because the remap works on the full grid of
-    the cell centres (remap_source_grid) and the LPJ-GUESS data cells have no corners.
+    the cell centres (remap_source_grid) and the LPJ-GUESS data cells have no corners. _remap_source snaps the
+    centres to the exact Gaussian latitudes before they get here, so the remap corners follow the exact grid.
     """
     starts, counts, rlat = _reduced_gaussian_rows(lat, lon)
     edges = np.concatenate([[90.0], (rlat[:-1] + rlat[1:]) / 2.0, [-90.0]])
@@ -7964,6 +7965,10 @@ def _remap_source(data, rule):
        latitudes. A reduced Gaussian grid N<n> has 2n latitude rows; the
        regular grid with those rows is F<n> (TL255: N128, F128).
     3. remap_na_thres in [0, 1] (default 1).
+    4. Snapping: if the full grid is a reduced Gaussian grid whose row latitudes are within 1e-3 deg of the exact
+       Gauss-Legendre latitudes (the OIFS XIOS files are off by up to 1.2e-4 deg), full_lat/full_lon are replaced
+       by the exact latitudes and longitudes j * 360 / count, so every method, the weight caches and the cell
+       corners see the same exact grid. Other grids (synthetic rows, odd row counts) are left unchanged.
 
     Returns (data with the cell dimension last, cell dimension name, values
     (prod(leading), full cells) float64 with NaN for missing, full_lat, full_lon, target, na_thres, valid).
@@ -7996,7 +8001,8 @@ def _remap_source(data, rule):
     fill = rule.get("remap_fill")
     if fill is not None:
         values = np.where(np.isnan(values), float(fill), values)
-    n_rows = _reduced_gaussian_rows(full_lat, full_lon)[1].size
+    starts, counts, rlat = _reduced_gaussian_rows(full_lat, full_lon)
+    n_rows = counts.size
     target = rule.get("remap_target") or f"F{n_rows // 2}"
     na_thres = float(rule.get("remap_na_thres", 1.0))
     if not 0.0 <= na_thres <= 1.0:
@@ -8005,6 +8011,19 @@ def _remap_source(data, rule):
     if fill is None and take.size < full_lat.size:  # the placed cells; missing values inside them are an error
         valid = np.zeros(full_lat.size, bool)
         valid[take] = True
+    if n_rows % 2 == 0:  # snap to the exact N<n> Gaussian grid (the matching above used the file coordinates)
+        exact = _remap_target_grid(f"F{n_rows // 2}")[0]
+        if np.max(np.abs(rlat - exact)) <= 1e-3:
+            row = np.repeat(np.arange(n_rows), counts)
+            new_lon = (np.arange(full_lat.size) - starts[row]) * 360.0 / counts[row]
+            dlat = np.max(np.abs(full_lat - exact[row]))
+            dlon = np.max(np.abs(np.mod(full_lon - new_lon + 180.0, 360.0) - 180.0))
+            full_lat, full_lon = exact[row], new_lon
+            from loguru import logger as run_logger  # the pycmor run log (loguru)
+
+            run_logger.info(
+                f"remap source grid snapped to exact N{n_rows // 2} Gaussian: max shift lat {dlat:.3g} deg, lon {dlon:.3g} deg"
+            )
     return data, cell, values, full_lat, full_lon, target, na_thres, valid
 
 

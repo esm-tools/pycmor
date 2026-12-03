@@ -475,3 +475,24 @@ def test_numpy_drops_sliver_links_like_cdo():
     assert np.isnan(out[1e-9][5]).all() and np.isfinite(out[1e-9][:4]).all()
     default = cs.remap_conservative(da, _Rule(remap_method="numpy", remap_target="r8x18")).values[0]
     np.testing.assert_array_equal(default, out[1e-9])
+
+
+def test_remap_snaps_noisy_gaussian_source_to_exact_grid():
+    rows = np.array([4, 8, 12, 16, 16, 12, 8, 4])  # N4, cells per row north to south
+    lat_row = np.degrees(np.arcsin(np.polynomial.legendre.leggauss(rows.size)[0]))[::-1]
+    lat = np.repeat(lat_row, rows)
+    lon = np.concatenate([np.arange(n) * 360.0 / n for n in rows])
+    vals = np.random.default_rng(7).normal(size=lat.size) + 280.0
+    rng = np.random.default_rng(8)
+
+    def run(la, lo):
+        da = xr.DataArray(
+            vals[None],
+            dims=("time", "cell"),
+            coords={"lat": ("cell", la), "lon": ("cell", lo)},
+            attrs={"units": "K", "coordinates": "lat lon"},
+        )
+        return cs.remap_conservative(da, _Rule(remap_method="numpy")).values
+
+    noisy = run(np.repeat(lat_row + rng.uniform(-5e-5, 5e-5, rows.size), rows), lon + rng.uniform(0, 5e-5, lon.size))
+    np.testing.assert_allclose(noisy, run(lat, lon), rtol=1e-12)

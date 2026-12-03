@@ -153,7 +153,25 @@ Options (rule level):
 
 Debug: `PYCMOR_REMAP_DUMP=<dir>` writes the exact source field handed to the remap (`<rule>.npz`), with the `valid` mask of `cdo_weights` (all True when there is none).
 
-### Accuracy against the cdo benchmark
+### Source coordinates snapped to the exact Gaussian grid
+
+The LPJ-GUESS land points are placed on the TL255 grid read from an OIFS XIOS output file (`remap_source_grid`),
+and the remap builds its cell edges from that file's `lat`/`lon`. Those latitudes are not exactly the N128
+Gaussian latitudes (max 1.2e-4 deg near the pole, 49482 of 88838 cells off by more than 1e-6 deg; constant per
+row, antisymmetric). Cell edges built from them gave sliver overlaps with
+the exact F128 target rows (valid fractions 1e-6..4.5e-5) and made some coastal target cells valid only through
+coordinate noise. `_remap_source` therefore snaps the source coordinates of every method to the exact grid
+(Gauss-Legendre latitudes, longitudes j * 360 / count; only if the rows are within 1e-3 deg of them; the data cells
+are matched with the file coordinates first). Each run logs the largest shift (abxi: 1.22e-4 deg in latitude,
+3.66e-5 deg in longitude).
+
+The baseline was regenerated with the snapped coordinates (`baseline/cdo-remapcon-abxi-snapped`, the `pycdo` run);
+the old one (`baseline/cdo-remapcon-abxi`, file coordinates) is kept. Against the new baseline on abxi (7 variables)
+`cdo_weights` and `numpy` are bit-identical (fco2nat 7e-15 for `numpy`); `cLand` month 1 has 31697 valid cells
+(33519 with the file coordinates: the 1822 cells lost were coastal slivers). Snapped against old baseline: max/sd
+2.7e-3 (fco2nat), 7.6e-4 (fco2antt), 2.7e-4 (treeFrac), 1.5e-4 (vegFrac), and the land variables' masks differ.
+
+### Accuracy against the cdo benchmark (file coordinates, before snapping)
 
 abxi, 1990, N128 -> F128; the baseline is the earlier cdo `remapcon` run (`pycdo`), compared with
 `check_remapcon.py` (pass = max difference 1e-3 of the field sd and mean 1e-6 relative). Max difference / sd:
