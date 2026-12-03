@@ -558,3 +558,23 @@ def test_remap_snaps_noisy_gaussian_source_to_exact_grid():
 
     noisy = run(np.repeat(lat_row + rng.uniform(-5e-5, 5e-5, rows.size), rows), lon + rng.uniform(0, 5e-5, lon.size))
     np.testing.assert_allclose(noisy, run(lat, lon), rtol=1e-12)
+
+
+def test_reduced_to_regular_snaps_noisy_gaussian_latitudes():
+    rows = np.array([4, 8, 12, 16, 16, 12, 8, 4])
+    exact = np.degrees(np.arcsin(np.polynomial.legendre.leggauss(rows.size)[0]))[::-1]
+    lon = np.concatenate([np.arange(n) * 360.0 / n for n in rows])
+    vals = np.random.default_rng(7).normal(size=lon.size)
+    noise = np.random.default_rng(8).uniform(-5e-5, 5e-5, rows.size)
+
+    def run(row_lat):
+        da = xr.DataArray(
+            vals[None],
+            dims=("time", "cell"),
+            coords={"lat": ("cell", np.repeat(row_lat, rows)), "lon": ("cell", lon)},
+        )
+        return cs.reduced_to_regular(da, _Rule())
+
+    noisy, ref = run(exact + noise), run(exact)
+    np.testing.assert_allclose(noisy["lat"], exact, rtol=0, atol=1e-12)
+    np.testing.assert_array_equal(noisy.values, ref.values)

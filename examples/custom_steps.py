@@ -7721,9 +7721,16 @@ def _reduced_gaussian_index(lat, lon):
     """Linear weights from a reduced Gaussian grid to the regular grid with the same rows.
 
     Returns (rlat, rlon, i0, i1, w): regular latitudes and longitudes, and per
-    regular point the two neighbouring cells along the row and the weight of i1.
+    regular point the two neighbouring cells along the row and the weight of i1. The latitudes are the exact
+    Gaussian ones when the rows are within 1e-3 deg of them (_snap_reduced_gaussian, logged), else the file's.
     """
     starts, counts, rlat = _reduced_gaussian_rows(lat, lon)
+    snapped = _snap_reduced_gaussian(lat, lon)
+    if snapped is not None:
+        from loguru import logger as run_logger
+
+        rlat = snapped[0][starts]
+        run_logger.info(f"OIFS latitudes snapped to exact N{counts.size // 2} Gaussian: max shift {snapped[2]:.3g} deg")
     nlon = int(counts.max())
     rlon = np.arange(nlon) * 360.0 / nlon
     i0, i1, w = [], [], []
@@ -7740,7 +7747,9 @@ def reduced_to_regular(data, rule):
     """OIFS reduced Gaussian (..., cell) to regular (..., lat, lon).
 
     Linear along rows; rule option regrid_nearest: true takes the nearest cell
-    instead (keeps land/sea edges). No-op without a cell dimension.
+    instead (keeps land/sea edges). No-op without a cell dimension. The output latitudes are the exact Gaussian
+    latitudes when the file rows are within 1e-3 deg of them (the values only move along rows, so they are
+    unchanged), else the file's.
     """
     if "cell" not in data.dims:
         return data
@@ -7935,6 +7944,29 @@ def _remap_target_grid(target, edges="gauss"):
     return lat, lon, lat_b, lon_b
 
 
+def _snap_reduced_gaussian(lat, lon):
+    """Cell centres of a reduced Gaussian grid snapped to the exact N<n> grid, or None.
+
+    Snaps only when the number of rows is even and every row latitude is within 1e-3 deg of the exact
+    Gauss-Legendre latitudes (the OIFS XIOS files are off by up to 1.2e-4 deg). Returns (lat, lon, dlat, dlon):
+    the exact latitudes, the longitudes j * 360 / count and the largest shifts in degrees. None for other grids
+    (synthetic rows, odd row counts, rows further off).
+    """
+    starts, counts, rlat = _reduced_gaussian_rows(lat, lon)
+    if counts.size % 2:
+        return None
+    exact = _remap_target_grid(f"F{counts.size // 2}")[0]
+    if np.max(np.abs(rlat - exact)) > 1e-3:
+        return None
+    lat = np.asarray(lat, dtype="f8")
+    lon = np.asarray(lon, dtype="f8")
+    row = np.repeat(np.arange(counts.size), counts)
+    new_lon = (np.arange(lat.size) - starts[row]) * 360.0 / counts[row]
+    dlat = np.max(np.abs(lat - exact[row]))
+    dlon = np.max(np.abs(np.mod(lon - new_lon + 180.0, 360.0) - 180.0))
+    return exact[row], new_lon, dlat, dlon
+
+
 def _remap_grid_key(full_lat, full_lon):
     """sha1 of the source cell centres, the grid part of the weight cache keys."""
     import hashlib
@@ -8018,19 +8050,14 @@ def _remap_source(data, rule):
     if fill is None and take.size < full_lat.size:  # the placed cells; missing values inside them are an error
         valid = np.zeros(full_lat.size, bool)
         valid[take] = True
-    if n_rows % 2 == 0:  # snap to the exact N<n> Gaussian grid (the matching above used the file coordinates)
-        exact = _remap_target_grid(f"F{n_rows // 2}")[0]
-        if np.max(np.abs(rlat - exact)) <= 1e-3:
-            row = np.repeat(np.arange(n_rows), counts)
-            new_lon = (np.arange(full_lat.size) - starts[row]) * 360.0 / counts[row]
-            dlat = np.max(np.abs(full_lat - exact[row]))
-            dlon = np.max(np.abs(np.mod(full_lon - new_lon + 180.0, 360.0) - 180.0))
-            full_lat, full_lon = exact[row], new_lon
-            from loguru import logger as run_logger  # the pycmor run log (loguru)
+    snapped = _snap_reduced_gaussian(full_lat, full_lon)  # the matching above used the file coordinates
+    if snapped is not None:
+        full_lat, full_lon, dlat, dlon = snapped
+        from loguru import logger as run_logger  # the pycmor run log (loguru)
 
-            run_logger.info(
-                f"remap source grid snapped to exact N{n_rows // 2} Gaussian: max shift lat {dlat:.3g} deg, lon {dlon:.3g} deg"
-            )
+        run_logger.info(
+            f"remap source grid snapped to exact N{n_rows // 2} Gaussian: max shift lat {dlat:.3g} deg, lon {dlon:.3g} deg"
+        )
     return data, cell, values, full_lat, full_lon, target, na_thres, valid
 
 

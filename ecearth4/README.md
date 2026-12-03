@@ -166,6 +166,12 @@ coordinate noise. `_remap_source` therefore snaps the source coordinates of ever
 are matched with the file coordinates first). Each run logs the largest shift (abxi: 1.22e-4 deg in latitude,
 3.66e-5 deg in longitude).
 
+The OIFS variables get the same correction: `reduced_to_regular` takes the output latitudes from the exact
+Gaussian grid under the same condition (and logs `OIFS latitudes snapped to exact N<n> Gaussian: max shift ...`).
+The interpolation runs along rows only, so the values do not change; only the `lat` coordinate (and the bounds
+and areas derived from it later) does. On abx4 the 15 OIFS repro variables are bit-identical, with `lat` moved by
+up to 1.22e-4 deg and `lat_bnds` by up to 1.9e-4 deg. Non-Gaussian rows keep the file latitudes.
+
 The baseline was regenerated with the snapped coordinates (`baseline/cdo-remapcon-abxi-snapped`, the `pycdo` run);
 the old one (`baseline/cdo-remapcon-abxi`, file coordinates) is kept. Against the new baseline on abxi (7 variables)
 `cdo_weights` and `numpy` are bit-identical (fco2nat 7e-15 for `numpy`); `cLand` month 1 has 31697 valid cells
