@@ -67,6 +67,7 @@ import os as _os
 import contextlib
 import pathlib
 import re as _re
+import tempfile
 from typing import Optional
 
 import numpy as np
@@ -7833,6 +7834,11 @@ def _reduced_gaussian_bounds(lat, lon):
 #     pycdo or numpy. Needs cdo and scipy.
 #   - numpy: exact lon/lat rectangle overlaps, no cdo; differs from cdo by up to about 1e-5 (relative) at partly
 #     valid (coastal) cells; missing values handled per time step. Needs scipy.
+#   - earthkit: MIR grid-box-average through earthkit-geo; the same result as numpy to round-off (about 1e-15),
+#     missing values handled per time step (two MIR calls per slice with missing values: MIR does not skip them).
+#     Only F<n> targets and ECMWF N<n> source grids (checked against MIR's points, else ValueError). Needs
+#     earthkit-geo. MIR caches its matrices on disk in MIR_CACHE_PATH (default: a per-user directory in the
+#     temporary directory, mir-cache-<uid>; set before the first call, the HPC runs use $WORK/cache/mir).
 #
 # Weight caches, in-process (each pycmor process builds its own; nothing is written to disk). Keys start with
 # _remap_grid_key (sha1 of the source cell centres); values are (W, target lat, target lon), W a scipy csr matrix
@@ -7848,6 +7854,7 @@ _REMAP_METHODS = {
     "pycdo": lambda *a: _remap_pycdo(*a),
     "numpy": lambda *a: _remap_numpy(*a),
     "cdo_weights": lambda *a: _remap_cdo_weights_method(*a),
+    "earthkit": lambda *a: _remap_earthkit(*a),
 }
 _REMAP_NUMPY_WEIGHTS = {}
 _REMAP_CDO_WEIGHTS = {}
@@ -7880,7 +7887,7 @@ def remap_conservative(data, rule):
     - remap_na_thres: float in [0, 1], default 1: a target cell is masked when
       the fraction of its source area that is missing exceeds it; 1 keeps any
       cell with some valid source area, lower values mask partly covered cells.
-    - remap_method: pycdo (default), numpy or cdo_weights: see _REMAP_METHODS.
+    - remap_method: pycdo (default), numpy, cdo_weights or earthkit: see _REMAP_METHODS.
     - remap_target_edges (numpy only): gauss or midpoint (default) latitude
       edges of an F<n> target.
     - remap_min_overlap (numpy only): radians, default 1e-9 (see _remap_numpy).
@@ -8182,6 +8189,61 @@ def _remap_numpy(values, full_lat, full_lon, target, na_thres, rule, valid=None)
     return res.reshape(values.shape[0], rlat.size, rlon.size), rlat, rlon
 
 
+def _remap_earthkit(values, full_lat, full_lon, target, na_thres, rule, valid=None):
+    """MIR grid-box-average through earthkit-geo. Returns (res (n, 2N, 4N) north to south, lat, lon).
+
+    Source: the ECMWF N<N> grid, target F<N> (MIR's regular lat-lon includes the poles, so r<nx>x<ny> is not
+    supported); the source points must equal MIR's (ValueError otherwise, no reordering). Same result as
+    _remap_numpy to round-off. MIR takes one 1-D field and does not skip NaN (it would spread to every target cell
+    it touches), so a slice with missing values takes two calls, W (v valid) and W valid, and is masked like
+    _remap_numpy (_remap_mask, remap_na_thres); the second is reused while the valid mask repeats. First call
+    ~0.6 s (matrix, cached on disk in MIR_CACHE_PATH), then ~8 ms per call. remap_target_edges does not apply.
+    Needs earthkit-geo.
+    """
+    import warnings
+
+    _os.environ.setdefault("MIR_CACHE_PATH", f"{tempfile.gettempdir()}/mir-cache-{_os.getuid()}")  # before mir loads
+    try:
+        from earthkit.geo.grids.array import regrid
+    except ImportError as e:
+        raise ImportError("remap_method earthkit needs earthkit-geo (pip install earthkit-geo)") from e
+    if rule.get("remap_target_edges") not in (None, "midpoint"):
+        warnings.warn("remap_target_edges does not apply to remap_method earthkit")
+    m = _re.fullmatch(r"F(\d+)", target)
+    if not m:
+        raise ValueError(f"remap_method earthkit needs an F<n> target, not {target!r}")
+    _, _, rows = _reduced_gaussian_rows(full_lat, full_lon)
+    n = rows.size // 2
+    if int(m.group(1)) != n:
+        raise ValueError(f"remap_method earthkit: target {target!r} is not F{n}, the grid of the N{n} source")
+    import eckit.geo
+
+    try:
+        mlat, mlon = (np.asarray(x) for x in eckit.geo.Grid({"grid": f"N{n}"}).to_latlons())
+    except RuntimeError as e:  # MIR knows no N<n> of this size
+        raise ValueError(f"remap_method earthkit: the source cells are not an ECMWF N{n} grid ({e})") from e
+    if mlat.size != np.size(full_lat) or not (
+        np.allclose(mlat, full_lat, rtol=0, atol=1e-9)
+        and np.allclose(np.mod(mlon - full_lon + 180.0, 360.0) - 180.0, 0, rtol=0, atol=1e-9)
+    ):
+        raise ValueError(f"remap_method earthkit: the source cells are not the points of the N{n} grid of MIR")
+    rlat, rlon = _remap_target_grid(target, "midpoint")[:2]
+    src, dst = {"grid": f"N{n}"}, {"grid": f"F{n}"}
+    res = np.empty((values.shape[0], rlat.size, rlon.size))
+    cov, cov_ok = None, None
+    for i, v in enumerate(values):
+        ok = ~np.isnan(v)
+        if ok.all():
+            res[i] = regrid(v, in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
+            continue
+        num = regrid(np.where(ok, v, 0.0), in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
+        if cov_ok is None or not np.array_equal(ok, cov_ok):
+            cov = regrid(ok.astype("f8"), in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
+            cov_ok = ok
+        res[i] = _remap_mask(num, cov, na_thres, 1e-12)
+    return res, rlat, rlon
+
+
 def _remap_cdo_gencon(full_lat, full_lon, target, valid=None):
     """Run `cdo gencon,<target>` on the source grid; returns (csr (ntarget, ncells) row-normalised, lat, lon).
 
@@ -8317,7 +8379,7 @@ def _remap_conservative_da(data, rule):
 
     Source placement and options: _remap_source. Rule option remap_method (default pycdo) picks the
     conservative remap from _REMAP_METHODS: pycdo (cdo remapcon), numpy (exact rectangle overlap
-    weights) or cdo_weights (cdo gencon weights). Then _remap_to_dataarray rebuilds the DataArray.
+    weights), cdo_weights (cdo gencon weights) or earthkit (MIR grid-box-average). Then _remap_to_dataarray rebuilds the DataArray.
     """
     method = rule.get("remap_method", "pycdo")
     if method not in _REMAP_METHODS:

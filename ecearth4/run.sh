@@ -7,7 +7,8 @@
 # run on a compute or interactive node; env from env_mn5.sh.
 # REMAP_METHOD (env var): conservative remap of the lpjg cases: pycdo (default, cdo remapcon via pycdo, the baseline),
 # numpy (exact lat/lon-rectangle weights in numpy) or cdo_weights (weights of the cdo gencon command applied here,
-# no pycdo).
+# no pycdo) or earthkit (MIR grid-box-average through earthkit-geo, F<n> targets only; MIR_CACHE_PATH, default
+# $WORK/cache/mir).
 # Rule options and PYCMOR_REMAP_DUMP (debug dump of the remap input): ecearth4/README.md, _remap_conservative_da.
 set -euo pipefail
 
@@ -39,6 +40,9 @@ DREQ_VERSION=${DREQ_VERSION:-v1.2.2.4}
 METADATA=$WORK/cmip7_metadata/$DREQ_VERSION/metadata.json
 # cdo for remap_conservative (remap_method pycdo; env_mn5.sh install).
 export PATH=$WORK/pixi-global/bin:$PATH
+# MIR matrix cache of remap_method earthkit (never the shared /tmp/cache).
+export MIR_CACHE_PATH=${MIR_CACHE_PATH:-$WORK/cache/mir}
+mkdir -p "$MIR_CACHE_PATH"
 TS=$(date +%Y%m%d_%H%M%S)
 OUT=${OUT_DIR:-$ROOT/pycmor-out/$EXP}
 LOGS=${LOG_DIR:-$ROOT/logs/$EXP}

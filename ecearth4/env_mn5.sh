@@ -11,6 +11,7 @@ DREQ_VERSION=${DREQ_VERSION:-v1.2.2.4}
 DREQ_API_VERSION=${DREQ_API_VERSION:-1.5.1}
 # remap_conservative (remap_method pycdo): pycdo in the env, cdo from conda-forge (pixi global).
 PYCDO_VERSION=${PYCDO_VERSION:-0.2.1}
+EARTHKIT_GEO_VERSION=${EARTHKIT_GEO_VERSION:-1.2.0}
 CDO_VERSION=${CDO_VERSION:-2.6.5}
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -53,6 +54,7 @@ dreq       CMIP7-data-request-api $DREQ_API_VERSION in $DREQ_VENV
 metadata   $METADATA
 common     $COMMON_SRC $([ -n "$COMMON" ] && git -C "$COMMON" log -1 --format="(%h %s)" 2>/dev/null)
 pycdo      $PYCDO_VERSION in the env
+earthkit-geo $EARTHKIT_GEO_VERSION in the env (optional, remap_method earthkit)
 cdo        $CDO_VERSION -> $PIXI_HOME/bin/cdo (pixi global, conda-forge)
 EOF
 }
@@ -84,6 +86,11 @@ install() {
     "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -m pip install -q --no-deps --force-reinstall "$COMMON_SRC"
     "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -m pip install -q --no-deps "pycdo==$PYCDO_VERSION"
     "$PIXI" global install "cdo==$CDO_VERSION"
+    # optional (remap_method earthkit): a failure must not break the env; the dry run shows what would change.
+    PYRUN=("$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python)
+    "${PYRUN[@]}" -m pip install --dry-run "earthkit-geo==$EARTHKIT_GEO_VERSION" || echo "earthkit-geo dry run failed (optional)"
+    "${PYRUN[@]}" -m pip install -q "earthkit-geo==$EARTHKIT_GEO_VERSION" || echo "earthkit-geo not installed (optional)"
+    "${PYRUN[@]}" -m pip check || echo "pip check reports conflicts (see above)"
     if [ ! -s "$METADATA" ]; then
         tmp=$(mktemp -d)
         "$DREQ_VENV/bin/export_dreq_lists_json" -a "$DREQ_VERSION" "$tmp/experiments.json" -m "$METADATA"
@@ -113,6 +120,8 @@ print("cmip7-cmor-common", v, "ok" if ok else "OLDER THAN " + sys.argv[1] + ": r
 ' "$COMMON_MIN" 2>/dev/null || echo "cmip7-cmor-common not installed: rerun install"
     "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -c \
         'from importlib.metadata import version; print("pycdo", version("pycdo"))' 2>/dev/null || echo "pycdo not installed: rerun install"
+    "$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python -c \
+        'from importlib.metadata import version; print("earthkit-geo", version("earthkit-geo"))' 2>/dev/null || echo "earthkit-geo not installed (optional, remap_method earthkit)"
     "$PIXI_HOME/bin/cdo" -V 2>&1 | sed -n 1p || echo "cdo not installed: rerun install"
     python3 - "$METADATA" <<'EOF'
 import hashlib, json, sys

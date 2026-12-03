@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Compare the conservative remap methods of pycmor (pycdo, numpy, cdo_weights) with CDO's own weights.
+"""Compare the conservative remap methods of pycmor (pycdo, numpy, cdo_weights, earthkit) with CDO's own weights.
 
 Real N128 -> F128 grid. Local script, not part of the pipeline. Needs the weights of
 
@@ -121,6 +121,7 @@ def main():
         ("pycdo", {}),
         ("numpy", {"remap_target_edges": "midpoint"}),
         ("cdo_weights", {}),
+        ("earthkit", {}),  # needs earthkit-geo; F<n> target
     ]
     for method, opt in runs:
         label = method + (f" ({', '.join(opt.values())})" if opt else "")

@@ -477,6 +477,68 @@ def test_numpy_drops_sliver_links_like_cdo():
     np.testing.assert_array_equal(default, out[1e-9])
 
 
+# ---- remap_method earthkit: MIR grid-box-average through earthkit-geo ----
+
+
+@pytest.fixture(scope="module")
+def _mir_cache(tmp_path_factory):
+    pytest.importorskip("earthkit.geo")
+    mp = pytest.MonkeyPatch()
+    mp.setenv("MIR_CACHE_PATH", str(tmp_path_factory.mktemp("mir")))  # read when mir is first used
+    yield
+    mp.undo()
+
+
+def _n16(values):
+    """N16 field (ntime, 1688) on MIR's own points, as a DataArray (..., cell)."""
+    import eckit.geo
+
+    lat, lon = (np.asarray(x) for x in eckit.geo.Grid({"grid": "N16"}).to_latlons())
+    return xr.DataArray(
+        np.broadcast_to(values(lat, lon), (2, lat.size)).copy(),
+        dims=("time", "cell"),
+        coords={"lat": ("cell", lat), "lon": ("cell", lon)},
+        name="tas",
+    )
+
+
+def _smooth(lat, lon):
+    return 280 + 20 * np.cos(np.radians(lat)) + 3 * np.sin(np.radians(lon)) * np.cos(np.radians(lat))
+
+
+def _both(da, **kw):
+    return [
+        cs.remap_conservative(da, _Rule(remap_method=m, remap_target="F16", **kw)).values for m in ("numpy", "earthkit")
+    ]
+
+
+def test_earthkit_equals_numpy(_mir_cache):
+    a, b = _both(_n16(_smooth))
+    assert a.shape == (2, 32, 64)
+    np.testing.assert_allclose(b, a, rtol=1e-12)
+
+
+@pytest.mark.parametrize("t", [1.0, 0.5])
+def test_earthkit_missing_values_equal_numpy(_mir_cache, t):
+    land = lambda lat, lon: np.where((lat > 10) & (lon > 60) & (lon < 200), _smooth(lat, lon), np.nan)  # noqa: E731
+    a, b = _both(_n16(land), remap_na_thres=t)
+    assert np.isnan(a).any() and (~np.isnan(a)).any()
+    np.testing.assert_array_equal(np.isnan(b), np.isnan(a))
+    np.testing.assert_allclose(b, a, rtol=1e-12, equal_nan=True)
+
+
+def test_earthkit_constant_field_exact(_mir_cache):
+    b = _both(_n16(lambda lat, lon: np.full(lat.shape, 7.0)))[1]
+    np.testing.assert_allclose(b, 7.0, rtol=1e-14)
+
+
+def test_earthkit_unsupported_grid_rejected(_mir_cache):
+    with pytest.raises(ValueError, match="earthkit"):
+        cs.remap_conservative(_reduced(ntime=1), _Rule(remap_method="earthkit", remap_target="F2"))  # not an N grid
+    with pytest.raises(ValueError, match="F<n>"):
+        cs.remap_conservative(_n16(_smooth), _Rule(remap_method="earthkit", remap_target="r8x4"))
+
+
 def test_remap_snaps_noisy_gaussian_source_to_exact_grid():
     rows = np.array([4, 8, 12, 16, 16, 12, 8, 4])  # N4, cells per row north to south
     lat_row = np.degrees(np.arcsin(np.polynomial.legendre.leggauss(rows.size)[0]))[::-1]

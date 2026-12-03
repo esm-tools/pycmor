@@ -138,6 +138,7 @@ of the templates (`@REMAP_METHOD@`); a rule can override. Example:
 | `pycdo` (default) | `cdo remapcon` through pycdo: the baseline | pycdo, cdo |
 | `cdo_weights` | weights from the `cdo gencon` command, applied here (no pycdo); the weights mask comes from the rule and the cell placement, never from the data values: the placed land cells (LPJ-GUESS land variables), or the full grid when `remap_fill` is set; 2 sets per run (land and unmasked), cached per process; a missing value inside the mask raises an error (use `remap_fill`, or `pycdo`/`numpy`, which handle missing values per time step) | cdo, scipy |
 | `numpy` | exact lat/lon-rectangle weights, no intermediate grid | scipy |
+| `earthkit` | MIR `grid-box-average` through earthkit-geo; `F<n>` target and ECMWF `N<n>` source only (the source points are checked against MIR's, else ValueError); `remap_target_edges` does not apply | earthkit-geo |
 
 xesmf (ESMF great-circle edges, weight row sums 0.976-1.017) and xcdat (supergrid; lost 1102 coastal `cLand`
 cells) were tried and removed; `remap_apply: xesmf` was bit-identical to numpy.
@@ -218,6 +219,13 @@ Remap step per variable, seconds (min-max where it varied):
 `pycdo` pays about 1.4 s for every variable (cdo started, weights rebuilt); `cdo_weights` about 1.5 s per weight
 set (3 per run), then 0.01-0.03 s per variable; `numpy` 0.13 s for its weights.
 
+`earthkit` (not part of the tables above): same result as `numpy` to round-off. On abxi with the snapped source
+coordinates it equals the snapped baseline like `numpy` (bit-identical, fco2nat 7e-15; same missing cells), with a
+remap time of 4.0 s per run (lpjg_carbon and lpjg_yearly). MIR does not skip missing values (a NaN spreads to every target cell it
+touches, which would lose 1032 coastal cells on abxi), so a slice with NaN takes two MIR calls, `W (v valid)` and
+`W valid`, masked like `numpy`. Cost: the first call about 0.6 s (matrix, cached on disk in `MIR_CACHE_PATH`),
+then about 8 ms per call.
+
 Wall time per case, seconds (first to last log timestamp; the 3 rounds in brackets). It is dominated by pycmor
 itself and varies with the login-node load, so it does not separate the methods reliably:
 
@@ -258,6 +266,9 @@ edges, equal to cdo's within float32.
 ## 6. Environment for the remap methods (MN5)
 
 - pycdo and cdo (pixi global, `env_mn5.sh install`) for the default; scipy for numpy and cdo_weights.
+- earthkit-geo (`earthkit-geo==1.2.0`, MIR backend) for `earthkit`: `env_mn5.sh install` pip-installs it into the pixi
+  env (optional step: dry run, install, `pip check`; a failure does not break the env). MIR caches its matrices in
+  `MIR_CACHE_PATH`; `run.sh` sets `$WORK/cache/mir` (the MIR default `/tmp/cache` is shared between users).
 - The MN5 `pixi.lock` was relocked on MN5 only; the committed/local `pixi.lock` is stale and unchanged.
 
 ## 7. Tools
