@@ -4,16 +4,28 @@ Unit tests for coordinate attributes module.
 Tests the setting of CF-compliant metadata on coordinate variables.
 """
 
+import json
 from unittest.mock import Mock
 
 import numpy as np
+import pytest
 import xarray as xr
 
 from pycmor.std_lib.coordinate_attributes import (
     _get_coordinate_metadata,
+    _load_axis_entries,
     _should_skip_coordinate,
     set_coordinate_attributes,
 )
+
+
+def test_configured_coordinate_table(tmp_path, monkeypatch):
+    entries = {"osurf": {"axis": "", "out_name": "seasurface"}}
+    monkeypatch.setenv("CMIP7_TABLES_PATH", str(tmp_path))
+    with pytest.raises(ValueError, match="CMIP7_coordinate.json"):
+        _load_axis_entries()
+    (tmp_path / "CMIP7_coordinate.json").write_text(json.dumps({"axis_entry": entries}))
+    assert _load_axis_entries() == entries
 
 
 class TestGetCoordinateMetadata:

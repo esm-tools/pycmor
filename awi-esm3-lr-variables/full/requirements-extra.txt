@@ -3,7 +3,8 @@
 # pycmor's base dependencies are supplied by the editable repository install.
 cf-units==3.3.0
 compliance-checker==6.1.0
-cc-plugin-wcrp==2.3.5
+cc-plugin-wcrp==2.3.5; python_version < "3.11"
+cc-plugin-wcrp==2.4.0; python_version >= "3.11"
 # esgvoc >= 7.1.0 reads cmip7@2.5.8, the first CV release with AWI-ESM3-5-2-cc-LR and g271;
 # activate with `esgvoc use cmip7@2.5.8` and `esgvoc use universe@latest`. fsspec is needed by FILE004.
 esgvoc==7.3.0

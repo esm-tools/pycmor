@@ -59,8 +59,10 @@ The installer refuses to overwrite an existing environment or put one inside
 the checkout. It installs this repository in editable mode plus the pinned
 dependencies in ``full/requirements-extra.txt`` and runs ``pip check``. It does
 not run ``git pull``, initialize external metadata caches, alter model output,
-or submit jobs. Python 3.10 is the recorded baseline; the pinned extras require
-at least Python 3.10. Native NetCDF/HDF5, UDUNITS and other scientific-library
+or submit jobs. Use Python 3.11 or later for WCRP checker 2.4.0, which
+supports the current decadal climatology timestamps. Python 3.10 installs
+the earlier checker for reproducing historical environments.
+Native NetCDF/HDF5, UDUNITS and other scientific-library
 requirements must be available for the chosen platform.
 
 The extras include CF units, the CF/WCRP compliance checkers, ESGVOC,

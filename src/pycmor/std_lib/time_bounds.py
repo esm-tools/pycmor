@@ -9,37 +9,30 @@ based on the time method (mean, instantaneous, or climatology) and the
 data's temporal frequency.
 """
 
-import json as _json
-from importlib.resources import files as _pkg_files
-
 import numpy as np
 import xarray as xr
 
 from ..core.logging import logger
 from ..core.rule import Rule
+from .coordinate_attributes import AXIS_ENTRIES
 from .dataset_helpers import get_time_label
 
 
 def _load_temporal_shape_to_must_have_bounds():
     """Build a mapping from CMIP7 ``temporal_shape`` (as reported by the
     data request variable) to the ``must_have_bounds`` field of the
-    corresponding time axis in the vendored ``CMIP7_coordinate.json``.
+    corresponding time axis in the selected ``CMIP7_coordinate.json``.
 
     The DReq's ``temporal_shape`` values (``time-intv``, ``time-point``,
     ``time-fxc``, ``climatology``, ``diurnal-cycle``, ``None``) correspond
     to axis entries (``time`` / ``time1`` / ``timefxc`` / etc.) in the
     coordinate JSON. Only ``time-point`` maps to an axis with
     ``must_have_bounds="no"`` (namely ``time1``); everything else wants
-    bounds. Vendored from WCRP-CMIP/cmip7-cmor-tables (main branch,
-    cmor_version 3.15).
+    bounds. Use the same coordinate table as the spatial axes.
     """
-    try:
-        _path = _pkg_files("pycmor.data.cmip7").joinpath("CMIP7_coordinate.json")
-        _tbl = _json.loads(_path.read_text())
-    except Exception as exc:  # pragma: no cover - vendored file always present
-        logger.warning(f"could not load CMIP7_coordinate.json: {exc}; defaulting to must_have_bounds=yes")
+    if not AXIS_ENTRIES:
         return {}
-    axis_entry = _tbl.get("axis_entry", {})
+    axis_entry = AXIS_ENTRIES
     # Direct axis lookup by out_name for temporal_shape mapping. We consult
     # the JSON so downstream table updates propagate without code changes.
     _map = {
