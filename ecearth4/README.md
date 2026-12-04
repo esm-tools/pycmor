@@ -230,10 +230,29 @@ set (3 per run), then 0.01-0.03 s per variable; `numpy` 0.13 s for its weights.
 
 `earthkit` (not part of the tables above): same result as `numpy` to round-off. On abxi with the snapped source
 coordinates it equals the snapped baseline like `numpy` (bit-identical, fco2nat 7e-15; same missing cells), with a
-remap time of 4.0 s per run (lpjg_carbon and lpjg_yearly). MIR does not skip missing values (a NaN spreads to every target cell it
-touches, which would lose 1032 coastal cells on abxi), so a slice with NaN takes two MIR calls, `W (v valid)` and
-`W valid`, masked like `numpy`. Cost: the first call about 0.6 s (matrix, cached on disk in `MIR_CACHE_PATH`),
-then about 8 ms per call.
+remap time of 4.0 s per run (lpjg_carbon and lpjg_yearly).
+
+Why `earthkit` makes several MIR calls: MIR `grid-box-average` computes, for every target cell, the area-weighted
+sum of the source values it overlaps divided by the total overlap area. It has no notion of missing values: one NaN
+in a source cell makes every target cell it touches NaN (that would lose 1032 coastal cells on abxi), and a gap filled with 0 would
+pull the mean down. The wanted result is the mean over the valid source cells only (what `cdo remapcon` does). It
+comes from two linear regrids with the same weights w:
+
+- `num = regrid(v with gaps set to 0) = sum(w*v over valid cells) / sum(w over all cells)`
+- `cov = regrid(valid as 0/1) = sum(w over valid cells) / sum(w over all cells)`
+- `mean = num / cov` (the common denominator cancels)
+
+Example: 3 source cells with weights 0.5, 0.3, 0.2 and values 10, 20, NaN: `num = (0.5*10 + 0.3*20 + 0) / 1 = 11`,
+`cov = 0.8`, `mean = 11 / 0.8 = 13.75` (= (5 + 6) / 0.8, the mean over the two valid cells).
+
+`cov` is also the fraction of the target cell covered by valid source cells; the mask step uses it with
+`remap_na_thres` to set target cells with too little valid coverage (slivers) to missing, like `numpy`.
+
+`cov` depends only on which source cells are valid, not on the values, so it is computed once and reused for all
+slices with the same valid mask (e.g. the land mask of LPJ-GUESS over all months); only `num` is computed per slice.
+Calls: 1 per slice without gaps; for slices with gaps 1 per slice plus 1 per run of identical masks (12 monthly
+slices with one land mask = 13 calls, not 24). Cost: the first call about 0.6 s (matrix, cached on disk in
+`MIR_CACHE_PATH`), then about 8 ms per call.
 
 Wall time per case, seconds (first to last log timestamp; the 3 rounds in brackets). It is dominated by pycmor
 itself and varies with the login-node load, so it does not separate the methods reliably:

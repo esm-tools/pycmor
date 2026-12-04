@@ -8235,10 +8235,17 @@ def _remap_earthkit(values, full_lat, full_lon, target, na_thres, rule, valid=No
 
     Source: the ECMWF N<N> grid, target F<N> (MIR's regular lat-lon includes the poles, so r<nx>x<ny> is not
     supported); the source points must equal MIR's (ValueError otherwise, no reordering). Same result as
-    _remap_numpy to round-off. MIR takes one 1-D field and does not skip NaN (it would spread to every target cell
-    it touches), so a slice with missing values takes two calls, W (v valid) and W valid, and is masked like
-    _remap_numpy (_remap_mask, remap_na_thres); the second is reused while the valid mask repeats. First call
-    ~0.6 s (matrix, cached on disk in MIR_CACHE_PATH), then ~8 ms per call. remap_target_edges does not apply.
+    _remap_numpy to round-off. MIR grid-box-average gives, per target cell, the area-weighted sum of the source
+    values it overlaps divided by the total overlap area. It does not know missing values: one NaN spreads to every
+    target cell it touches, and a gap filled with 0 would pull the mean down. The wanted result is the mean over
+    the valid source cells only (like cdo remapcon), from two linear regrids with the same weights w:
+    num = regrid(v, gaps as 0) = sum(w v, valid) / sum(w), cov = regrid(valid as 0/1) = sum(w, valid) / sum(w),
+    mean = num / cov (sum(w) cancels). cov is also the fraction of the target cell covered by valid source cells:
+    _remap_mask sets cells with cov below remap_na_thres to missing. cov depends only on the valid mask, so it is
+    computed once and reused while the mask repeats (e.g. a land mask over all months); only num is computed per
+    slice. Calls: 1 per slice without gaps; with gaps 1 per slice + 1 per run of identical masks (12 months with
+    one land mask = 13 calls, not 24). First call ~0.6 s (matrix, cached on disk in MIR_CACHE_PATH), then ~8 ms
+    per call. remap_target_edges does not apply.
     Needs earthkit-geo.
     """
     import warnings
@@ -8274,11 +8281,13 @@ def _remap_earthkit(values, full_lat, full_lon, target, na_thres, rule, valid=No
     cov, cov_ok = None, None
     for i, v in enumerate(values):
         ok = ~np.isnan(v)
-        if ok.all():
+        if ok.all():  # no gaps: the plain MIR mean is the answer, one call
             res[i] = regrid(v, in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
             continue
+        # num: sum(w v over valid cells) / sum(w), gaps as 0
         num = regrid(np.where(ok, v, 0.0), in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
         if cov_ok is None or not np.array_equal(ok, cov_ok):
+            # cov: sum(w over valid cells) / sum(w); depends on the mask only, so reused while the mask repeats
             cov = regrid(ok.astype("f8"), in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
             cov_ok = ok
         res[i] = _remap_mask(num, cov, na_thres, 1e-12)
