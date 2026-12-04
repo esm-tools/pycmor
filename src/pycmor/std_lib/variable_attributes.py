@@ -50,9 +50,9 @@ def set_variable_attrs(ds: Union[xr.Dataset, xr.DataArray], rule: Rule) -> Union
 
     # Flag variables (CF flag-type) are integer-valued, so the float
     # default (1e20) does not round-trip through int32. wcrp ATTR001 still
-    # demands both missing_value and _FillValue on every variable, so pick
-    # the netCDF integer default (NC_FILL_INT = -2147483647) instead of
-    # skipping. Basin/siline flag values sit well inside that range.
+    # demands both missing_value and _FillValue on every variable. Use the
+    # table header's int_missing_value (-999 in CMIP7), which wcrp 2.4.0
+    # requires; the netCDF default -2147483647 used before fails ATTR004.
     is_flag = (
         ("flag_values" in attrs)
         or ("flag_meanings" in attrs)
@@ -60,7 +60,11 @@ def set_variable_attrs(ds: Union[xr.Dataset, xr.DataArray], rule: Rule) -> Union
         or ("flag_meanings" in da.attrs)
     )
 
-    _fill = -2147483647 if is_flag else missing_value
+    try:
+        int_missing = int(rule.data_request_variable.table_header.int_missing_value)
+    except (AttributeError, TypeError, ValueError):
+        int_missing = -999
+    _fill = int_missing if is_flag else missing_value
     for attr in ["missing_value", "_FillValue"]:
         if attrs.get(attr) is None:
             attrs[attr] = _fill
