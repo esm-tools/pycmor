@@ -38,7 +38,7 @@ no profile covers; it may not repeat a key the profile already sets.
 
 Optional: ``workroot`` (default ``<campaign>/work``; put it in the same
 project as ``output_root`` so publishing is a rename, not a copy),
-``account`` (ab0246), ``driver_attempts`` (3), ``first_year_attempts`` (2, for
+``account`` (bb1469), ``driver_attempts`` (3), ``first_year_attempts`` (2, for
 the first year of every launch), ``max_consecutive_fails`` (2),
 ``conda_init``, ``conda_env``, ``code_repo`` (default: this checkout),
 ``with_gr`` (false; true also writes the regridded FESOM output, g131),
@@ -100,7 +100,7 @@ REQUIRED = (
 # setup would make one campaign's years disagree with each other.
 PINNED_FIELDS = ("run_root", "output_root", "drs_version", "experiment", "inherit")
 DEFAULTS = {
-    "account": "ab0246",
+    "account": "bb1469",
     "driver_attempts": 3,
     "first_year_attempts": 2,
     "max_consecutive_fails": 2,

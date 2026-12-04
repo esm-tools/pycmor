@@ -66,7 +66,7 @@ export PYCMOR_HOME="${PYCMOR_HOME:-$(cd "$HERE/.." && pwd)}"
 # SLURM account. #SBATCH directives in run_hr_shard.sh are parsed before any
 # shell runs and so cannot expand variables; the --account flag below overrides
 # the directive, which stays as the fallback for a direct sbatch.
-ACCOUNT="${ACCOUNT:-ab0246}"
+ACCOUNT="${ACCOUNT:-bb1469}"
 
 # Resolve the run argument to a full path (matches repoint_hr_year.py's
 # resolve_run_dir logic). Relative names resolve under RUNTIME_ROOT, which

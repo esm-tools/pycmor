@@ -122,7 +122,7 @@ where `<N>` is the shard index within that tier (from the submit log), and the t
 
 ## Gotchas
 
-- SLURM account is `ab0246` (project-specific; ask your PI if you need a different one).
+- SLURM account is `bb1469` (project-specific; ask your PI if you need a different one).
 - Never single-node for TCo319 grid data. The driver needs multi-node memory on `compute` partition (default `--mem=0` for full-node memory).
 - Each shard runs under an inactivity watchdog. If its log stops growing for 90 minutes (`WEDGE_TIMEOUT_SEC`, default 5400s) the job cancels itself, on the assumption it has wedged — the failure mode it exists for is a shard going silent mid-save with no error. A job killed this way shows `CANCELLED` in `sacct` and `[WATCHDOG]` in its log. Set `WEDGE_TIMEOUT_SEC=0` for a shard you know is legitimately slow.
 - The watchdog finds its log via `SLURM_SUBMIT_DIR`, so it works wherever you submit from. Submitting from the repo root is still the habit worth keeping, since that is where the logs then collect.

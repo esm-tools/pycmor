@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=pycmor-hr-shard
 #SBATCH --partition=compute
-#SBATCH --account=ab0246
+#SBATCH --account=bb1469
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=128
