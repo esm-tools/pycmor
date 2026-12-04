@@ -10,9 +10,10 @@ import dask.array as da
 import numpy as np
 import pandas as pd
 import xarray as xr
+import cftime
 import netCDF4
 
-from climatology_support import configure
+from climatology_support import configure, validate
 
 
 class Rule(SimpleNamespace):
@@ -82,3 +83,25 @@ class ClimatologyWindowTests(TestCase):
             with self.assertRaisesRegex(ValueError,'INCOMPLETE|MISSING'):
                 configure(dict(inherit={},rules=[dict(inputs=[dict(path=str(root),pattern=r'pfull_2001-2001\.nc')],
                               ps_path=str(root),ps_pattern=r'sp_2001-2001\.nc')]),2000,2001)
+
+
+class ClimatologyValidateTests(TestCase):
+    def write(self, path, mid_year):
+        with netCDF4.Dataset(path,'w') as ds:
+            ds.createDimension('time',12);ds.createDimension('bnds',2)
+            t=ds.createVariable('time','f8',('time',));t.units='days since 1850-01-01';t.calendar='proleptic_gregorian'
+            t.climatology='climatology_bnds'
+            b=ds.createVariable('climatology_bnds','f8',('time','bnds'))
+            lo=[netCDF4.date2num(cftime.datetime(3150,m,1),t.units,t.calendar) for m in range(1,13)]
+            hi=[netCDF4.date2num(cftime.datetime(3159+(m==12),m%12+1,1),t.units,t.calendar) for m in range(1,13)]
+            b[:]=np.column_stack([lo,hi])
+            starts=[netCDF4.date2num(cftime.datetime(mid_year,m,1),t.units,t.calendar) for m in range(1,13)]
+            ends=[netCDF4.date2num(cftime.datetime(mid_year+(m==12),m%12+1,1),t.units,t.calendar) for m in range(1,13)]
+            t[:]=(np.array(starts)+np.array(ends))/2
+
+    def test_month_stamps_in_the_middle_year_pass_and_others_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good=Path(tmp)/'good.nc';self.write(good,3154);validate([good],3150,3159)
+            bad=Path(tmp)/'bad.nc';self.write(bad,3150)
+            with self.assertRaisesRegex(ValueError,'mid-month'):
+                validate([bad],3150,3159)

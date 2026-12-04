@@ -53,14 +53,22 @@ def test_bounds_span_all_years_and_time_sits_in_the_middle():
     assert date(bnds[11, 1]) == pd.Timestamp("1856-01-01")
 
 
-def test_time_is_exactly_the_interval_midpoint_on_disk(tmp_path):
+def test_each_time_is_mid_month_of_the_middle_year_on_disk(tmp_path):
+    # wcrp 2.4.0 TIME001: a climatological month must be stamped inside that
+    # month. The bounds midpoint of 1850-1855 put January in July 1852.
     ds = _ensure_climatology_bounds(_snapshot(), _rule())
     path = tmp_path / "c.nc"
     ds.to_netcdf(path)
     with xr.open_dataset(path, decode_times=False) as back:
         assert back["time"].dtype == np.float64
         assert "units" not in back["climatology_bnds"].attrs
-        np.testing.assert_array_equal(back["time"].values, back["climatology_bnds"].values.mean(axis=1))
+        lo, hi = back["climatology_bnds"].values.T
+        assert np.all((lo < back["time"].values) & (back["time"].values < hi))
+    with xr.open_dataset(path) as back:
+        months = pd.DatetimeIndex(back["time"].values)
+    starts = pd.DatetimeIndex([f"1852-{m:02d}-01" for m in range(1, 13)])
+    ends = starts + pd.offsets.MonthBegin(1)
+    assert list(months) == list(starts + (ends - starts) / 2)
 
 
 def test_a_second_pass_changes_nothing():

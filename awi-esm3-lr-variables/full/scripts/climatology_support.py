@@ -78,5 +78,10 @@ def validate(paths, first, last):
             want_hi=(last+(month==12),month%12+1,1)
             if (lo.year,lo.month,lo.day)!=want_lo or (hi.year,hi.month,hi.day)!=want_hi:
                 raise ValueError('Climatology bounds do not span every selected year')
-        if not np.allclose(np.asarray(t[:]),np.asarray(b).mean(axis=1),rtol=0,atol=1e-7):
-            raise ValueError('Climatology time is not at bounds midpoint')
+        # Each month stands at its own middle in the window's middle year.
+        mid=first+(last-first)//2
+        times=netCDF4.num2date(np.asarray(t[:]),t.units,t.calendar)
+        for month,value in enumerate(times,1):
+            start=type(value)(mid,month,1);end=type(value)(mid+(month==12),month%12+1,1)
+            if abs((value-(start+(end-start)/2)).total_seconds())>1:
+                raise ValueError('Climatology time is not mid-month of the middle window year')

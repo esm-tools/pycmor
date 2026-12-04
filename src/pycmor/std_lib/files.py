@@ -1119,8 +1119,9 @@ def _ensure_climatology_bounds(ds, rule=None):
     ``climatology_years``, because the bounds move with every year folded into
     the running accumulator and so cannot be a fixed table. Everything else is
     derived here, and the file name in ``_filename_time_range``. wcrp_cmip7
-    reads all three against each other: TIME001 wants time at the middle of each
-    climatology interval, TIME003 wants the name to span the intervals. They used
+    reads all three against each other: TIME001 wants each time inside the month
+    it stands for (wcrp 2.4.0; 2.3.5 wanted the middle of the whole climatology
+    interval), TIME003 wants the name to span the intervals. They used
     to travel on the time coordinate, where they did not survive the pipeline, so
     1pctCO2 labelled a multi-year mean as the twelve months of its first year.
 
@@ -1151,8 +1152,16 @@ def _ensure_climatology_bounds(ds, rule=None):
     ends = np.array(
         [f"{last + 1:04d}-01-01" if m == 12 else f"{last:04d}-{m + 1:02d}-01" for m in months], dtype="datetime64[s]"
     )
+    # Stamp each month in the middle of that month of the window's middle year.
+    # The midpoint of the climatology bounds put January 3150-3159 in July 3154,
+    # which wcrp 2.4.0 TIME001 rejects: the value must fall in its own month.
+    mid = first + (last - first) // 2
+    month_starts = np.array([f"{mid:04d}-{m:02d}-01" for m in months], dtype="datetime64[s]")
+    month_ends = np.array(
+        [f"{mid + 1:04d}-01-01" if m == 12 else f"{mid:04d}-{m + 1:02d}-01" for m in months], dtype="datetime64[s]"
+    )
     attrs, encoding = dict(ds[time_label].attrs), dict(ds[time_label].encoding)
-    ds = ds.assign_coords({time_label: (time_label, starts + (ends - starts) // 2, attrs)})
+    ds = ds.assign_coords({time_label: (time_label, month_starts + (month_ends - month_starts) // 2, attrs)})
     ds[time_label].encoding.update(encoding)
     ds["climatology_bnds"] = xr.DataArray(np.stack([starts, ends], axis=-1), dims=(time_label, "bnds"), attrs={})
     ds[time_label].attrs["climatology"] = "climatology_bnds"
