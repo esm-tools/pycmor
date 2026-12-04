@@ -1,0 +1,194 @@
+# OIFS variables requested in ec-earth4 issue #332 (XIOS, reduced Gaussian), for the
+# reproducibility test: run.sh run oifs_repro <exp>; input <exp output>/<leg>/oifs/
+# <exp>_atm_cmip6_1m_*.nc (surface) and <exp>_atm_cmip6_pl_1m_*.nc (pressure levels), all legs
+# found. Rendered by run.sh; @...@ from its environment.
+# mon tas, psl, pr, tauu, tauv, hfss, hfls, rlds, rsds, rlus, rsus; ua, va, ta at
+# 200 and 850 hPa; hus at 300 and 850 hPa (CMIP7 compound names *-p19-*).
+# Model variable names are the CMIP names, as in the abxi and abx4 files. The monthly
+# rlds, rsds, rlus, rsus need the XIOS _1m file with the four radiation fields.
+# Not checked: the pressure-level fields are assumed to have a dimension with "plev" in its
+# name, in Pa; extract_plevels (examples/custom_steps.py) keeps the nearest listed levels.
+# map_dimensions may expect all 19 plev19 levels: check the output axis.
+# Issue wants pr (prlr) in m/s; CMIP pr is kg m-2 s-1, so the rule is pr and
+# handle_unit_conversion converts. Fluxes: sign (CMIP upward positive for hfss,
+# hfls, rlus, rsus) and accumulation (IFS J m-2 per output step) are NOT converted
+# here; check the units of the files first.
+general:
+  name: "ecearth4-@EXP@-oifs-repro"
+  cmor_version: "CMIP7"
+  mip: "CMIP"
+  CMIP7_DReq_metadata: "@METADATA@"
+  CV_Dir: "@SRC@/CMIP7-CVs"
+  CMIP_Tables_Dir: "@SRC@/src/pycmor/data/cmip7"
+
+pycmor:
+  enable_output_subdirs: true
+  warn_on_no_rule: false
+  parallel: false
+  dask_cluster: "local"
+  # Small local cluster; the default takes the whole node (cores and memory).
+  dask_n_workers: 1
+  dask_threads_per_worker: 4
+  dask_memory_limit: "16GB"
+
+pipelines:
+  - name: oifs_reduced
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://@SRC@/examples/custom_steps.py:reduced_to_regular
+      - pycmor.std_lib.add_vertical_bounds
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.files.save_dataset
+  - name: oifs_reduced_plev
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://@SRC@/examples/custom_steps.py:reduced_to_regular
+      - script://@SRC@/examples/custom_steps.py:extract_plevels
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.files.save_dataset
+
+inherit:
+  remap_snap_source: true
+  source_id: EC-Earth4
+  institution_id: EC-Earth-Consortium
+  activity_id: CMIP
+  experiment_id: historical
+  variant_label: r1i1p1f1
+  parent_experiment_id: piControl
+  parent_activity_id: CMIP
+  parent_time_units: "days since 1850-01-01"
+  branch_time_in_parent: 0.0
+  grid_label: g114
+  grid: "regular Gaussian N128 from OIFS TL255 reduced Gaussian"
+  nominal_resolution: "100 km"
+  time_dimname: time_counter
+  calendar: gregorian
+  qc_enabled: false
+  output_directory: "@OUT@"
+
+rules:
+  - name: tas_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.tas.tavg-h2m-hxy-u.mon.glb
+    model_variable: tas
+    pipelines: [oifs_reduced]
+  - name: psl_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.psl.tavg-u-hxy-u.mon.glb
+    model_variable: psl
+    pipelines: [oifs_reduced]
+  - name: pr_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.pr.tavg-u-hxy-u.mon.glb
+    model_variable: pr
+    pipelines: [oifs_reduced]
+  - name: tauu_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.tauu.tavg-u-hxy-u.mon.glb
+    model_variable: tauu
+    pipelines: [oifs_reduced]
+  - name: tauv_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.tauv.tavg-u-hxy-u.mon.glb
+    model_variable: tauv
+    pipelines: [oifs_reduced]
+  - name: hfss_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.hfss.tavg-u-hxy-u.mon.glb
+    model_variable: hfss
+    pipelines: [oifs_reduced]
+  - name: hfls_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.hfls.tavg-u-hxy-u.mon.glb
+    model_variable: hfls
+    pipelines: [oifs_reduced]
+  - name: rlds_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.rlds.tavg-u-hxy-u.mon.glb
+    model_variable: rlds
+    pipelines: [oifs_reduced]
+  - name: rsds_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.rsds.tavg-u-hxy-u.mon.glb
+    model_variable: rsds
+    pipelines: [oifs_reduced]
+  - name: rlus_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.rlus.tavg-u-hxy-u.mon.glb
+    model_variable: rlus
+    pipelines: [oifs_reduced]
+  - name: rsus_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+    compound_name: atmos.rsus.tavg-u-hxy-u.mon.glb
+    model_variable: rsus
+    pipelines: [oifs_reduced]
+  - name: ua_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_pl_1m_*.nc"
+    compound_name: atmos.ua.tavg-p19-hxy-air.mon.glb
+    model_variable: ua
+    target_plevels: [20000, 85000]
+    pipelines: [oifs_reduced_plev]
+  - name: va_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_pl_1m_*.nc"
+    compound_name: atmos.va.tavg-p19-hxy-air.mon.glb
+    model_variable: va
+    target_plevels: [20000, 85000]
+    pipelines: [oifs_reduced_plev]
+  - name: ta_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_pl_1m_*.nc"
+    compound_name: atmos.ta.tavg-p19-hxy-air.mon.glb
+    model_variable: ta
+    target_plevels: [20000, 85000]
+    pipelines: [oifs_reduced_plev]
+  - name: hus_mon
+    inputs:
+      - path: "@OUTPUT@"
+        pattern: "*/oifs/@EXP@_atm_cmip6_pl_1m_*.nc"
+    compound_name: atmos.hus.tavg-p19-hxy-u.mon.glb
+    model_variable: hus
+    target_plevels: [30000, 85000]
+    pipelines: [oifs_reduced_plev]
