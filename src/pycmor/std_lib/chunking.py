@@ -484,7 +484,7 @@ def get_encoding_with_chunks(
         # CF forbids _FillValue on bounds variables. Respect an explicit None
         # already set upstream, and skip any *_bnds / *_bounds variable.
         # Flag variables (with flag_values/flag_meanings) are integer, so 1e20
-        # cannot round-trip; use NC_FILL_INT instead. wcrp ATTR001 requires
+        # cannot round-trip; use the CMIP7 int_missing_value -999 instead. wcrp ATTR001 requires
         # the attribute on every variable including flag variables.
         _sentinel = object()
         _pre = ds[var].encoding.get("_FillValue", _sentinel)
@@ -493,7 +493,8 @@ def get_encoding_with_chunks(
         if _pre is None or _is_bounds:
             var_encoding["_FillValue"] = None
         elif _is_flag:
-            var_encoding["_FillValue"] = np.int32(-2147483647)
+            # set_variable_attrs puts the table's int_missing_value (-999) here.
+            var_encoding["_FillValue"] = np.int32(-999 if _pre is _sentinel else _pre)
         else:
             var_encoding["_FillValue"] = 1.0e20
 
