@@ -7717,15 +7717,15 @@ def _reduced_gaussian_rows(lat, lon):
     return starts, counts, rlat
 
 
-def _reduced_gaussian_index(lat, lon):
+def _reduced_gaussian_index(lat, lon, snap=False):
     """Linear weights from a reduced Gaussian grid to the regular grid with the same rows.
 
     Returns (rlat, rlon, i0, i1, w): regular latitudes and longitudes, and per
-    regular point the two neighbouring cells along the row and the weight of i1. The latitudes are the exact
-    Gaussian ones when the rows are within 1e-3 deg of them (_snap_reduced_gaussian, logged), else the file's.
+    regular point the two neighbouring cells along the row and the weight of i1. The latitudes are the file's,
+    or with snap the exact Gaussian ones when the rows are within 1e-3 deg of them (_snap_reduced_gaussian, logged).
     """
     starts, counts, rlat = _reduced_gaussian_rows(lat, lon)
-    snapped = _snap_reduced_gaussian(lat, lon)
+    snapped = _snap_reduced_gaussian(lat, lon) if snap else None
     if snapped is not None:
         from loguru import logger as run_logger
 
@@ -7747,13 +7747,15 @@ def reduced_to_regular(data, rule):
     """OIFS reduced Gaussian (..., cell) to regular (..., lat, lon).
 
     Linear along rows; rule option regrid_nearest: true takes the nearest cell
-    instead (keeps land/sea edges). No-op without a cell dimension. The output latitudes are the exact Gaussian
-    latitudes when the file rows are within 1e-3 deg of them (the values only move along rows, so they are
-    unchanged), else the file's.
+    instead (keeps land/sea edges). No-op without a cell dimension. The output latitudes are the file's, or with
+    rule option remap_snap_source: true the exact Gaussian ones when the rows are within 1e-3 deg of them (the
+    values only move along rows, so they are unchanged).
     """
     if "cell" not in data.dims:
         return data
-    rlat, rlon, i0, i1, w = _reduced_gaussian_index(data["lat"].values, data["lon"].values)
+    rlat, rlon, i0, i1, w = _reduced_gaussian_index(
+        data["lat"].values, data["lon"].values, _snap_enabled(rule)
+    )
     shape = (rlat.size, rlon.size)
     if rule.get("regrid_nearest", False):
         near = np.where(w < 0.5, i0, i1)
@@ -7896,6 +7898,8 @@ def remap_conservative(data, rule):
     - remap_na_thres: float in [0, 1], default 1: a target cell is masked when
       the fraction of its source area that is missing exceeds it; 1 keeps any
       cell with some valid source area, lower values mask partly covered cells.
+    - remap_snap_source: default false (file coordinates); true snaps the source grid to the exact Gaussian grid
+      when it is within 1e-3 deg of it (see _remap_source), for old float32 files.
     - remap_method: pycdo (default), numpy, cdo_weights or earthkit: see _REMAP_METHODS.
     - remap_target_edges (numpy only): gauss or midpoint (default) latitude
       edges of an F<n> target.
@@ -7942,6 +7946,14 @@ def _remap_target_grid(target, edges="gauss"):
     lon = np.arange(nx) * 360.0 / nx
     lon_b = (np.arange(nx + 1) - 0.5) * 360.0 / nx
     return lat, lon, lat_b, lon_b
+
+
+def _snap_enabled(rule):
+    """Rule option remap_snap_source (default false; the string 'false' is off)."""
+    snap = rule.get("remap_snap_source", False)
+    if isinstance(snap, str):
+        snap = snap.strip().lower() not in ("false", "0", "no", "off")
+    return bool(snap)
 
 
 def _snap_reduced_gaussian(lat, lon):
@@ -8004,7 +8016,8 @@ def _remap_source(data, rule):
        latitudes. A reduced Gaussian grid N<n> has 2n latitude rows; the
        regular grid with those rows is F<n> (TL255: N128, F128).
     3. remap_na_thres in [0, 1] (default 1).
-    4. Snapping: if the full grid is a reduced Gaussian grid whose row latitudes are within 1e-3 deg of the exact
+    4. Snapping (rule option remap_snap_source, default false; true enables it, for old float32 files): if the
+       full grid is a reduced Gaussian grid whose row latitudes are within 1e-3 deg of the exact
        Gauss-Legendre latitudes (the OIFS XIOS files are off by up to 1.2e-4 deg), full_lat/full_lon are replaced
        by the exact latitudes and longitudes j * 360 / count, so every method, the weight caches and the cell
        corners see the same exact grid. Other grids (synthetic rows, odd row counts) are left unchanged.
@@ -8050,7 +8063,8 @@ def _remap_source(data, rule):
     if fill is None and take.size < full_lat.size:  # the placed cells; missing values inside them are an error
         valid = np.zeros(full_lat.size, bool)
         valid[take] = True
-    snapped = _snap_reduced_gaussian(full_lat, full_lon)  # the matching above used the file coordinates
+    # the matching above used the file coordinates
+    snapped = _snap_reduced_gaussian(full_lat, full_lon) if _snap_enabled(rule) else None
     if snapped is not None:
         full_lat, full_lon, dlat, dlon = snapped
         from loguru import logger as run_logger  # the pycmor run log (loguru)

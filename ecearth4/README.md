@@ -161,16 +161,19 @@ and the remap builds its cell edges from that file's `lat`/`lon`. Those latitude
 Gaussian latitudes (max 1.2e-4 deg near the pole, 49482 of 88838 cells off by more than 1e-6 deg; constant per
 row, antisymmetric). Cell edges built from them gave sliver overlaps with
 the exact F128 target rows (valid fractions 1e-6..4.5e-5) and made some coastal target cells valid only through
-coordinate noise. `_remap_source` therefore snaps the source coordinates of every method to the exact grid
+coordinate noise. With rule option `remap_snap_source: true` (default `false`; set in the LPJ-GUESS yamls for
+the old float32 files) `_remap_source` snaps the source coordinates of every method to the exact grid
 (Gauss-Legendre latitudes, longitudes j * 360 / count; only if the rows are within 1e-3 deg of them; the data cells
 are matched with the file coordinates first). Each run logs the largest shift (abxi: 1.22e-4 deg in latitude,
 3.66e-5 deg in longitude).
 
-The OIFS variables get the same correction: `reduced_to_regular` takes the output latitudes from the exact
-Gaussian grid under the same condition (and logs `OIFS latitudes snapped to exact N<n> Gaussian: max shift ...`).
-The interpolation runs along rows only, so the values do not change; only the `lat` coordinate (and the bounds
-and areas derived from it later) does. On abx4 the 15 OIFS repro variables are bit-identical, with `lat` moved by
-up to 1.22e-4 deg and `lat_bnds` by up to 1.9e-4 deg. Non-Gaussian rows keep the file latitudes.
+`reduced_to_regular` uses the same option: it then takes the output latitudes from the exact Gaussian grid under the
+same condition (and logs `OIFS latitudes snapped to exact N<n> Gaussian: max shift ...`); it is set in
+`oifs_core.yaml.in` and `oifs_repro.yaml.in`. The interpolation runs along rows only, so the values do not change;
+only `lat` (and the bounds and areas derived from it later) does. On abx4 the 15 OIFS repro variables are
+bit-identical, with `lat` moved by up to 1.22e-4 deg and `lat_bnds` by up to 1.9e-4 deg. Non-Gaussian rows keep the
+file latitudes.
+Files from the XIOS fix (prec=8) are already exact, so the option then shifts ~0.
 
 The baseline was regenerated with the snapped coordinates (`baseline/cdo-remapcon-abxi-snapped`, the `pycdo` run);
 the old one (`baseline/cdo-remapcon-abxi`, file coordinates) is kept. Against the new baseline on abxi (7 variables)

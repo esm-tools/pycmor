@@ -55,6 +55,7 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
 
 inherit:
+  remap_snap_source: true
   source_id: EC-Earth4
   institution_id: EC-Earth-Consortium
   activity_id: CMIP

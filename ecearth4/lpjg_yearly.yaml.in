@@ -53,6 +53,7 @@ inherit:
   nominal_resolution: "100 km"
   qc_enabled: false
   remap_source_grid: "@OUTPUT@/*/oifs/*_1m_*.nc"
+  remap_snap_source: true
   remap_method: "@REMAP_METHOD@"
   remap_fill: 0.0
   output_directory: "@OUT@"

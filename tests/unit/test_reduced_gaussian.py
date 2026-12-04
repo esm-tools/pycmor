@@ -547,34 +547,41 @@ def test_remap_snaps_noisy_gaussian_source_to_exact_grid():
     vals = np.random.default_rng(7).normal(size=lat.size) + 280.0
     rng = np.random.default_rng(8)
 
-    def run(la, lo):
+    def run(la, lo, **opts):
         da = xr.DataArray(
             vals[None],
             dims=("time", "cell"),
             coords={"lat": ("cell", la), "lon": ("cell", lo)},
             attrs={"units": "K", "coordinates": "lat lon"},
         )
-        return cs.remap_conservative(da, _Rule(remap_method="numpy")).values
+        return cs.remap_conservative(da, _Rule(remap_method="numpy", **opts)).values
 
-    noisy = run(np.repeat(lat_row + rng.uniform(-5e-5, 5e-5, rows.size), rows), lon + rng.uniform(0, 5e-5, lon.size))
-    np.testing.assert_allclose(noisy, run(lat, lon), rtol=1e-12)
+    nlat, nlon = np.repeat(lat_row + rng.uniform(-5e-5, 5e-5, rows.size), rows), lon + rng.uniform(0, 5e-5, lon.size)
+    np.testing.assert_allclose(run(nlat, nlon, remap_snap_source=True), run(lat, lon), rtol=1e-12)
+    for off in ({}, {"remap_snap_source": False}, {"remap_snap_source": "false"}):  # default off: file coordinates
+        assert not np.allclose(run(nlat, nlon, **off), run(lat, lon), rtol=1e-12, atol=0)
 
 
-def test_reduced_to_regular_snaps_noisy_gaussian_latitudes():
+def _n4(row_lat, lon=None, vals=None):
     rows = np.array([4, 8, 12, 16, 16, 12, 8, 4])
-    exact = np.degrees(np.arcsin(np.polynomial.legendre.leggauss(rows.size)[0]))[::-1]
-    lon = np.concatenate([np.arange(n) * 360.0 / n for n in rows])
-    vals = np.random.default_rng(7).normal(size=lon.size)
-    noise = np.random.default_rng(8).uniform(-5e-5, 5e-5, rows.size)
+    lon = np.concatenate([np.arange(n) * 360.0 / n for n in rows]) if lon is None else lon
+    vals = np.random.default_rng(7).normal(size=lon.size) if vals is None else vals
+    return xr.DataArray(
+        vals[None],
+        dims=("time", "cell"),
+        coords={"lat": ("cell", np.repeat(row_lat, rows), {"units": "degrees_north"}), "lon": ("cell", lon)},
+    )
 
-    def run(row_lat):
-        da = xr.DataArray(
-            vals[None],
-            dims=("time", "cell"),
-            coords={"lat": ("cell", np.repeat(row_lat, rows)), "lon": ("cell", lon)},
-        )
-        return cs.reduced_to_regular(da, _Rule())
 
-    noisy, ref = run(exact + noise), run(exact)
-    np.testing.assert_allclose(noisy["lat"], exact, rtol=0, atol=1e-12)
-    np.testing.assert_array_equal(noisy.values, ref.values)
+_N4_EXACT = np.degrees(np.arcsin(np.polynomial.legendre.leggauss(8)[0]))[::-1]
+
+
+def test_reduced_to_regular_snaps_noisy_gaussian_latitudes_only_with_option():
+    noise = np.random.default_rng(8).uniform(-5e-5, 5e-5, 8)
+    noisy, ref = _n4(_N4_EXACT + noise), _n4(_N4_EXACT)
+    out = cs.reduced_to_regular(noisy, _Rule(remap_snap_source=True))
+    np.testing.assert_allclose(out["lat"], _N4_EXACT, rtol=0, atol=1e-12)
+    np.testing.assert_array_equal(out.values, cs.reduced_to_regular(ref, _Rule()).values)
+    for off in ({}, {"remap_snap_source": False}, {"remap_snap_source": "false"}):  # default off: file latitudes
+        out = cs.reduced_to_regular(noisy, _Rule(**off))
+        np.testing.assert_allclose(out["lat"], _N4_EXACT + noise, rtol=0, atol=1e-12)
