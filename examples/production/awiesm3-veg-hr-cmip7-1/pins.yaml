@@ -14,6 +14,18 @@ esgvoc:
   universe: 3.2.7
   cmip7: 2.4.1
 
+# The QC step's own checker env and CV databases (qc-requirements.lock). The
+# checker needs newer CVs than pycmor is pinned to above: with universe 3.2.7 /
+# cmip7 2.4.1 cc-plugin-wcrp 2.4.0 skips the climatology check and asks for the
+# wrong ps standard_name. pycmor keeps reading the esgvoc pins above.
+qc:
+  esgvoc:
+    universe: 3.4.9
+    cmip7: 2.5.8
+  # pip check findings the QC env is allowed to have
+  known_conflicts:
+    - "cc-plugin-wcrp 2.4.0 has requirement compliance-checker==6.1.0"
+
 # Data Request metadata (CMIP7_DReq_metadata in the tier yamls), exported with
 # export_dreq_lists_json at setup. The export is deterministic.
 dreq:

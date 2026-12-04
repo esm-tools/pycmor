@@ -113,6 +113,9 @@ DEFAULT_PRODUCTION = {"hr": "awiesm3-veg-hr-cmip7-1"}
 PRODUCTION_FILES = ("conda-explicit.txt", "requirements.lock", "activate.sh", "pins.yaml")
 # Written into a production env as the last step of a build that checked out.
 ENV_MARKER = "pycmor-production.json"
+# Same for the QC env next to it (a profile with a ``qc`` section in pins.yaml).
+QC_ENV_MARKER = "pycmor-qc.json"
+QC_LOCK = "qc-requirements.lock"
 
 
 class CampaignError(Exception):
@@ -201,6 +204,8 @@ def load(path):
         cfg["_env"] = str(Path(cfg["campaign_root"]) / "envs" / cfg["production"])
         cfg["_tables"] = str(cdir / "cmip7-cmor-tables")
         cfg["_esgvoc"] = str(cdir / "esgvoc")
+        cfg["_qc_env"] = cfg["_env"] + "-qc"
+        cfg["_qc_esgvoc"] = str(cdir / "esgvoc-qc")
         cfg["_dreq"] = str(cdir / "dreq")
     return cfg
 
@@ -431,22 +436,80 @@ def _check_tables(cfg, pins):
         raise CampaignError(f"{tables} has local changes")
 
 
-def _esgvoc_env(cfg):
-    return {**os.environ, "ESGVOC_HOME": cfg["_esgvoc"]}
+def _esgvoc_env(cfg, home=None):
+    return {**os.environ, "ESGVOC_HOME": home or cfg["_esgvoc"]}
 
 
-def _ensure_esgvoc(cfg, pins):
-    """Install the pinned CV versions into the campaign's own ESGVOC_HOME."""
-    marker = Path(cfg["_esgvoc"]) / "pycmor-pinned.json"
-    want = pins["esgvoc"]
+def _ensure_esgvoc(cfg, pins, home=None, want=None, env_prefix=None):
+    """Install the pinned CV versions into the campaign's own ESGVOC_HOME
+    (or, for the QC checker, ``home`` with ``want`` through that env's esgvoc)."""
+    home = home or cfg["_esgvoc"]
+    want = want or pins["esgvoc"]
+    marker = Path(home) / "pycmor-pinned.json"
     if marker.exists():
         if json.loads(marker.read_text()) != want:
-            raise CampaignError(f"{cfg['_esgvoc']} holds other CV versions than the production pins")
+            raise CampaignError(f"{home} holds other CV versions than the production pins")
         return
-    Path(cfg["_esgvoc"]).mkdir(parents=True, exist_ok=True)
-    esgvoc = str(Path(cfg["_env"]) / "bin" / "esgvoc")
-    _run([esgvoc, "use", *(f"{p}@{v}" for p, v in want.items())], env=_esgvoc_env(cfg), what="esgvoc use")
+    Path(home).mkdir(parents=True, exist_ok=True)
+    esgvoc = str(Path(env_prefix or cfg["_env"]) / "bin" / "esgvoc")
+    _run([esgvoc, "use", *(f"{p}@{v}" for p, v in want.items())], env=_esgvoc_env(cfg, home), what="esgvoc use")
     marker.write_text(json.dumps(want, indent=1) + "\n")
+
+
+def _qc_want(cfg, pdir, pins):
+    return {
+        "production": cfg["production"],
+        "base": _env_want(cfg, pdir, pins),
+        QC_LOCK: _sha256(pdir / QC_LOCK),
+        "known_conflicts": pins["qc"].get("known_conflicts", []),
+    }
+
+
+def _ensure_qc_env(cfg, pdir, pins):
+    """Build the QC checker env once per campaign_root, or check the one there.
+
+    A venv over the production env, so it sees exactly the production packages
+    and adds only qc-requirements.lock. Its cchecker.py is the production one
+    with this venv's python, so the QC step runs the newer checker while pycmor
+    and everything it imports stay on the production env."""
+    prefix = Path(cfg["_qc_env"])
+    want = _qc_want(cfg, pdir, pins)
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    with open(prefix.parent / f".{prefix.name}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        marker = prefix / QC_ENV_MARKER
+        if marker.exists():
+            if json.loads(marker.read_text()) != want:
+                raise CampaignError(
+                    f"{prefix} was built from other lock files than {pdir}. A profile's lock files must not "
+                    "change once envs exist; make a new profile instead."
+                )
+            return prefix
+        if prefix.exists():
+            raise CampaignError(
+                f"{prefix} has no {QC_ENV_MARKER}: an earlier build did not finish. Remove it and rerun."
+            )
+        base = Path(cfg["_env"])
+        _run([str(base / "bin" / "python"), "-m", "venv", "--system-site-packages", str(prefix)], what="venv")
+        py = str(prefix / "bin" / "python")
+        _run([py, "-m", "pip", "install", "-q", "--no-deps", "-r", str(pdir / QC_LOCK)], what="pip install (qc)")
+        lines = (base / "bin" / "cchecker.py").read_text().splitlines(keepends=True)
+        script = prefix / "bin" / "cchecker.py"
+        script.write_text(f"#!{py}\n" + "".join(lines[1:] if lines[:1] and lines[0].startswith("#!") else lines))
+        script.chmod(0o755)
+        check = subprocess.run([py, "-m", "pip", "check"], capture_output=True, text=True)
+        allowed = tuple(want["known_conflicts"])
+        bad = [ln for ln in check.stdout.splitlines() if ln.strip() and not ln.startswith(allowed)]
+        if check.returncode != 0 and bad:
+            raise CampaignError(f"{prefix} pip check: {bad[:5]}")
+        got = _normalized_requirements(_run([py, "-m", "pip", "freeze", "--local"]).splitlines())
+        locked = _normalized_requirements((pdir / QC_LOCK).read_text().splitlines())
+        if got != locked:
+            extra, short = sorted(got - locked), sorted(locked - got)
+            raise CampaignError(f"{prefix} does not match {QC_LOCK}: extra {extra[:10]}, missing {short[:10]}")
+        marker.write_text(json.dumps(want, indent=1) + "\n")
+        subprocess.run(["chmod", "-R", "a-w", str(prefix)], check=True)
+    return prefix
 
 
 def _dreq_file(cfg, pins):
@@ -504,9 +567,13 @@ def setup_production(cfg):
     """Everything outside the pinned code that a production campaign reads."""
     pdir, pins = _production(cfg)
     _ensure_env(cfg, pdir, pins)
+    if pins.get("qc"):
+        _ensure_qc_env(cfg, pdir, pins)
     _ensure_tables(cfg, pins)
     _check_tables(cfg, pins)
     _ensure_esgvoc(cfg, pins)
+    if pins.get("qc"):
+        _ensure_esgvoc(cfg, pins, home=cfg["_qc_esgvoc"], want=pins["qc"]["esgvoc"], env_prefix=cfg["_qc_env"])
     _ensure_dreq(cfg, pins)
     _ensure_inputs(cfg, pins)
 
@@ -519,6 +586,13 @@ def verify_production(cfg):
     _check_tables(cfg, pins)
     if json.loads((Path(cfg["_esgvoc"]) / "pycmor-pinned.json").read_text()) != pins["esgvoc"]:
         raise CampaignError(f"{cfg['_esgvoc']} holds other CV versions than the production pins")
+    if pins.get("qc"):
+        qc_marker = Path(cfg["_qc_env"]) / QC_ENV_MARKER
+        if not qc_marker.exists() or json.loads(qc_marker.read_text()) != _qc_want(cfg, pdir, pins):
+            raise CampaignError(f"{cfg['_qc_env']} is missing or not built from the pinned lock files; run setup")
+        qc_cvs = Path(cfg["_qc_esgvoc"]) / "pycmor-pinned.json"
+        if not qc_cvs.exists() or json.loads(qc_cvs.read_text()) != pins["qc"]["esgvoc"]:
+            raise CampaignError(f"{cfg['_qc_esgvoc']} holds other CV versions than the production pins; run setup")
     _check_dreq(cfg, pins)
     _check_inputs(cfg, pins)
 
@@ -600,7 +674,7 @@ def _env_values(cfg):
             ),
         }
     _, pins = _production(cfg)
-    return {
+    values = {
         "PYCMOR_PRODUCTION": cfg["production"],
         "PYCMOR_CONDA_ENV": cfg["_env"],
         "CMIP7_TABLES_PATH": str(Path(cfg["_tables"]) / "tables"),
@@ -609,6 +683,11 @@ def _env_values(cfg):
         "PYCMOR_ESGVOC_PINNED": 1,
         "PYCMOR_DREQ_METADATA": str(_dreq_file(cfg, pins)),
     }
+    if pins.get("qc"):
+        # repoint_hr_year.py hands these to every rule as qc_binary / qc_esgvoc_home.
+        values["PYCMOR_QC_BINARY"] = str(Path(cfg["_qc_env"]) / "bin" / "cchecker.py")
+        values["PYCMOR_QC_ESGVOC_HOME"] = cfg["_qc_esgvoc"]
+    return values
 
 
 def env(cfg):

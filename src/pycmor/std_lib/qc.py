@@ -30,6 +30,8 @@ Rule attributes consumed (all optional):
   crashes, omits its report, or reports an internal exception. Execution
   stdout/stderr and return codes are always retained separately from findings.
 - ``qc_binary`` (str, default ``"cchecker.py"``) — override path.
+- ``qc_esgvoc_home`` (str, optional) — ``ESGVOC_HOME`` for the checker only,
+  so it can read newer CV databases than pycmor itself is pinned to.
 - ``qc_checker_options`` (list[str], default ``[]``) — passed to cchecker as
   ``-O``, one per entry, e.g. ``aicc:grid_config:/path/grid_config.json``.
 - ``qc_attempts`` (int, default 3) — how often to re-run the
@@ -200,8 +202,10 @@ def _run_cchecker(
     files: list[Path],
     attempts: int = 3,
     options: Iterable[str] = (),
+    esgvoc_home: str | None = None,
 ) -> tuple[int, str]:
     tests = list(tests)
+    env = {**os.environ, "ESGVOC_HOME": str(esgvoc_home)} if esgvoc_home else None
     cmd = [binary, "-f", "json_new", "-o", str(out_json), "-c", criteria]
     for t in tests:
         cmd += ["-t", t]
@@ -215,7 +219,7 @@ def _run_cchecker(
     for attempt in range(1, attempts + 1):
         started = datetime.now(timezone.utc).isoformat()
         previous = (out_json.stat().st_size, out_json.stat().st_mtime_ns) if out_json.exists() else None
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
         rc, err = proc.returncode, (proc.stderr or proc.stdout or "")
         present = out_json.exists()
         current = (out_json.stat().st_size, out_json.stat().st_mtime_ns) if present else None
@@ -490,7 +494,8 @@ def run_compliance_checker(data, rule):
 
     attempts = int(getattr(rule, "qc_attempts", 3) or 3)
     options = list(getattr(rule, "qc_checker_options", None) or [])
-    rc, err = _run_cchecker(binary, tests, criteria, out_json, files, attempts, options)
+    esgvoc_home = getattr(rule, "qc_esgvoc_home", None)
+    rc, err = _run_cchecker(binary, tests, criteria, out_json, files, attempts, options, esgvoc_home)
     if not out_json.exists():
         logger.error(
             f"qc: cchecker.py rc={rc} after {attempts} attempt(s); no JSON "

@@ -31,6 +31,7 @@ Examples:
 """
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import re
@@ -395,13 +396,14 @@ def repoint_yaml(
     #   1hr/3hr/6hr tpt dataset had a gap at each New Year.
     #
     # Both found by esgf-qa on HR 1pctCO2 (2026-11-26).
-    text = re.sub(
-        r"(^inherit:\s*\n)",
-        rf"\1  year: {year}\n  time_units: {TIME_UNITS}\n  retain_year_end_point: tpt\n",
-        text,
-        count=1,
-        flags=re.M,
-    )
+    #
+    # A production campaign with a QC env (campaign.py, PYCMOR_QC_*) also
+    # points the QC step at that env's checker and its own CV databases.
+    extra = f"  year: {year}\n  time_units: {TIME_UNITS}\n  retain_year_end_point: tpt\n"
+    for key, var in (("qc_binary", "PYCMOR_QC_BINARY"), ("qc_esgvoc_home", "PYCMOR_QC_ESGVOC_HOME")):
+        if os.environ.get(var):
+            extra += f"  {key}: {json.dumps(os.environ[var])}\n"
+    text = re.sub(r"(^inherit:\s*\n)", lambda m: m.group(1) + extra, text, count=1, flags=re.M)
 
     text = apply_placeholders(text, model, src.name)
     text = apply_experiment(text, experiment, src.name, model)
