@@ -58,6 +58,8 @@ class NativeDailyLandTests(unittest.TestCase):
         self.assertEqual((data.time.values[-1].month,data.time.values[-1].day),(12,31))
         np.testing.assert_allclose(data.depth,[.05,.15,.25])
         np.testing.assert_allclose(data.depth_bnds,[[0,.1],[.1,.2],[.2,.3]])
+        # Adjacent layers share their edge bit for bit (wcrp COORD008 overlap).
+        np.testing.assert_array_equal(data.depth_bnds.values[1:,0],data.depth_bnds.values[:-1,1])
         self.assertEqual(float(data.mrsol[59,0,1]),61.)
         self.assertEqual(float(data.mrsol[-1,-1,0]),369.)
 

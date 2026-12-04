@@ -91,8 +91,11 @@ def load_native_daily(data, rule, _paths=None, _liquid=False):
     coords={'time':dates,'lon':('ncells',lon),'lat':('ncells',lat)}
     if layered:
         coords['depth']=bottoms-width/2
+        # Each layer's top is the bottom above, bit for bit: bottoms-width put
+        # 0.19999999999999998 under 0.2, which overlaps (wcrp COORD008).
+        tops=np.concatenate([[bottoms[0]-width],bottoms[:-1]])
         result = xr.Dataset({variable:(('time','depth','ncells'),values),
-            'depth_bnds':(('depth','bnds'),np.column_stack([bottoms-width,bottoms]))},coords=coords)
+            'depth_bnds':(('depth','bnds'),np.column_stack([tops,bottoms]))},coords=coords)
         result.depth.attrs.update(standard_name='depth',long_name='Depth below land surface',
             units='m',positive='down',axis='Z',bounds='depth_bnds')
     else:
