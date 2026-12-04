@@ -527,6 +527,13 @@ def test_earthkit_missing_values_equal_numpy(_mir_cache, t):
     np.testing.assert_allclose(b, a, rtol=1e-12, equal_nan=True)
 
 
+def test_earthkit_changing_mask_rejected(_mir_cache):
+    da = _n16(_smooth)
+    da[0, 0] = np.nan  # slice 0 has a gap, slice 1 none
+    with pytest.raises(ValueError, match="same missing-value cells"):
+        cs.remap_conservative(da, _Rule(remap_method="earthkit", remap_target="F16"))
+
+
 def test_earthkit_constant_field_exact(_mir_cache):
     b = _both(_n16(lambda lat, lon: np.full(lat.shape, 7.0)))[1]
     np.testing.assert_allclose(b, 7.0, rtol=1e-14)

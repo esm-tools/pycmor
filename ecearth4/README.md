@@ -248,11 +248,12 @@ Example: 3 source cells with weights 0.5, 0.3, 0.2 and values 10, 20, NaN: `num 
 `cov` is also the fraction of the target cell covered by valid source cells; the mask step uses it with
 `remap_na_thres` to set target cells with too little valid coverage (slivers) to missing, like `numpy`.
 
-`cov` depends only on which source cells are valid, not on the values, so it is computed once and reused for all
-slices with the same valid mask (e.g. the land mask of LPJ-GUESS over all months); only `num` is computed per slice.
-Calls: 1 per slice without gaps; for slices with gaps 1 per slice plus 1 per run of identical masks (12 monthly
-slices with one land mask = 13 calls, not 24). Cost: the first call about 0.6 s (matrix, cached on disk in
-`MIR_CACHE_PATH`), then about 8 ms per call.
+`cov` depends only on the valid mask, not on the values. The mask and `cov` are therefore taken from the first slice
+and used for all slices, which must share that mask (e.g. the land mask of LPJ-GUESS over all months); a slice with
+other missing-value cells raises a `ValueError` (like `cdo_weights`; use `pycdo`, `numpy` or `remap_fill` for data
+whose mask changes). Calls: 1 per slice without gaps; with gaps 1 per slice (`num`) plus 1 for `cov` in total (12
+monthly slices = 13 calls). Cost: the first call about 0.6 s (matrix, cached on disk in `MIR_CACHE_PATH`), then about
+8 ms per call.
 
 Wall time per case, seconds (first to last log timestamp; the 3 rounds in brackets). It is dominated by pycmor
 itself and varies with the login-node load, so it does not separate the methods reliably:

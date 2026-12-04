@@ -8241,10 +8241,10 @@ def _remap_earthkit(values, full_lat, full_lon, target, na_thres, rule, valid=No
     the valid source cells only (like cdo remapcon), from two linear regrids with the same weights w:
     num = regrid(v, gaps as 0) = sum(w v, valid) / sum(w), cov = regrid(valid as 0/1) = sum(w, valid) / sum(w),
     mean = num / cov (sum(w) cancels). cov is also the fraction of the target cell covered by valid source cells:
-    _remap_mask sets cells with cov below remap_na_thres to missing. cov depends only on the valid mask, so it is
-    computed once and reused while the mask repeats (e.g. a land mask over all months); only num is computed per
-    slice. Calls: 1 per slice without gaps; with gaps 1 per slice + 1 per run of identical masks (12 months with
-    one land mask = 13 calls, not 24). First call ~0.6 s (matrix, cached on disk in MIR_CACHE_PATH), then ~8 ms
+    _remap_mask sets cells with cov below remap_na_thres to missing. cov depends only on the valid mask, so the
+    mask and cov come from the first slice and every slice must have the same missing-value cells (ValueError
+    otherwise, like cdo_weights). Calls: 1 per slice without gaps; with gaps 1 per slice plus 1 for cov in total
+    (12 monthly slices = 13 calls). First call ~0.6 s (matrix, cached on disk in MIR_CACHE_PATH), then ~8 ms
     per call. remap_target_edges does not apply.
     Needs earthkit-geo.
     """
@@ -8278,19 +8278,23 @@ def _remap_earthkit(values, full_lat, full_lon, target, na_thres, rule, valid=No
     rlat, rlon = _remap_target_grid(target, "midpoint")[:2]
     src, dst = {"grid": f"N{n}"}, {"grid": f"F{n}"}
     res = np.empty((values.shape[0], rlat.size, rlon.size))
-    cov, cov_ok = None, None
+    ok = ~np.isnan(values[0]) if values.shape[0] else None  # the mask of the first slice is the mask of all
+    cov = None
+    if ok is not None and not ok.all():
+        # cov: sum(w over valid cells) / sum(w); depends only on the mask, so one call for all slices
+        cov = regrid(ok.astype("f8"), in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
     for i, v in enumerate(values):
-        ok = ~np.isnan(v)
-        if ok.all():  # no gaps: the plain MIR mean is the answer, one call
+        if not np.array_equal(~np.isnan(v), ok):
+            raise ValueError(
+                f"remap_method earthkit needs the same missing-value cells in every slice (slice {i} differs from "
+                "slice 0); use pycdo, numpy or remap_fill for data whose mask changes"
+            )
+        if cov is None:  # no gaps: the plain MIR mean is the answer, one call
             res[i] = regrid(v, in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
-            continue
-        # num: sum(w v over valid cells) / sum(w), gaps as 0
-        num = regrid(np.where(ok, v, 0.0), in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
-        if cov_ok is None or not np.array_equal(ok, cov_ok):
-            # cov: sum(w over valid cells) / sum(w); depends on the mask only, so reused while the mask repeats
-            cov = regrid(ok.astype("f8"), in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
-            cov_ok = ok
-        res[i] = _remap_mask(num, cov, na_thres, 1e-12)
+        else:
+            # num: sum(w v over valid cells) / sum(w), gaps as 0
+            num = regrid(np.where(ok, v, 0.0), in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
+            res[i] = _remap_mask(num, cov, na_thres, 1e-12)
     return res, rlat, rlon
 
 
