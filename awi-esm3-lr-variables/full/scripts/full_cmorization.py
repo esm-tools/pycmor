@@ -99,7 +99,7 @@ def load_config(path):
     for key in ('repo', 'python', *sorted(required - {'drs_version', 'grib_get_data'}), 'experiment',
                 'model_level_table', 'basin_mask_file', 'hr_reference_manifest',
                 'cmip7_tables_path', 'aicc_grid_config', 'aicc_vertical_config', 'source_audit_report',
-                'data_request_file', 'field_capacity_context', 'data_root'):
+                'data_request_file', 'field_capacity_context', 'data_root', 'qc_esgvoc_home'):
         if config.get(key):
             value = Path(os.path.expandvars(config[key])).expanduser()
             # Resolving a venv's python symlink would bypass that environment.
@@ -107,6 +107,10 @@ def load_config(path):
                            else str((path.parent / value).resolve()))
     if Path(config['repo']) != REPO:
         raise ValueError('repo must identify the checkout containing this launcher')
+    # The checkers may read newer CV databases than the conversion: pycmor takes
+    # global attributes from esgvoc_home, so that one stays pinned.
+    if config.get('qc_esgvoc_home') and not (Path(config['qc_esgvoc_home'])/'dbs').is_dir():
+        raise ValueError(f"qc_esgvoc_home has no esgvoc dbs/ folder: {config['qc_esgvoc_home']}")
     config['archived_contexts'] = {leg: str((path.parent / Path(os.path.expandvars(value)).expanduser()).resolve())
                                    for leg, value in config.get('archived_contexts', {}).items()}
     if config.get('geothermal_context'):
@@ -653,6 +657,9 @@ def new_doc(doc, config, year, compound):
                    netcdf_write_scheduler='synchronous',
                    comment='Spinup CMORization; actual simulation years retained. Not publication approved.')
     inherit['qc_binary'] = str(Path(support_module('checker_compat').__file__).with_name('cchecker_lr.py'))
+    if config.get('qc_esgvoc_home'):
+        # Only the checker sees it (pycmor.std_lib.qc); the conversion keeps esgvoc_home.
+        inherit['qc_esgvoc_home'] = config['qc_esgvoc_home']
     inherit.update(config.get('metadata_overrides', {}))
     inherit['qc_tests'] = config.get('qc_tests', ['cf', 'wcrp_cmip7'])
     if 'aicc' in inherit['qc_tests']:
@@ -1220,9 +1227,10 @@ def plan(args, config):
         for key in ('aicc_grid_config', 'aicc_vertical_config'):
             if config.get(key):
                 metadata_paths.append(Path(config[key]))
-        if config.get('esgvoc_home'):
-            metadata_paths.extend(sorted(Path(config['esgvoc_home']).rglob('*.db')))
-            metadata_paths.extend(sorted(Path(config['esgvoc_home']).rglob('*.active.json')))
+        for key in ('esgvoc_home', 'qc_esgvoc_home'):
+            if config.get(key):
+                metadata_paths.extend(sorted(Path(config[key]).rglob('*.db')))
+                metadata_paths.extend(sorted(Path(config[key]).rglob('*.active.json')))
         for path in config.get('native_io', {}).get('libraries', []):
             metadata_paths.append(Path(path))
         signature = dict(config=config, experiment=str(experiment), period=period,

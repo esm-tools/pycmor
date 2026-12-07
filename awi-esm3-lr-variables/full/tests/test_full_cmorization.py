@@ -302,6 +302,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(result['pipelines'][0]['workflow_backend'],'native')
         self.assertIn('parent_time_units',d['inherit'])
 
+    def test_checker_gets_its_own_esgvoc_home_only_when_configured(self):
+        d={'general':{},'inherit':{},'rules':[{}],'pipelines':[{'name':'x'}]}
+        plain=f.new_doc(d,{'metadata':'/a','cv_dir':'/b'},2595,'x')
+        self.assertNotIn('qc_esgvoc_home',plain['inherit'])
+        split=f.new_doc(d,{'metadata':'/a','cv_dir':'/b','qc_esgvoc_home':'/qc/esgvoc'},2595,'x')
+        self.assertEqual(split['inherit']['qc_esgvoc_home'],'/qc/esgvoc')
+
     def test_missing_secondary_not_ready(self):
         rep=f.module(REPO/'examples/repoint_hr_year.py','test_repointer')
         with tempfile.TemporaryDirectory() as directory:
@@ -488,6 +495,14 @@ class PortableConfigTests(unittest.TestCase):
         self.assertEqual(loaded['drs_version'], 'v20261201')
         self.assertIsNone(loaded['commit'])
         self.assertFalse(loaded['allow_dirty'])
+
+    def test_config_resolves_and_checks_the_checker_esgvoc_home(self):
+        (self.base/'qc-esgvoc').mkdir()
+        f.write(self.config_file, dict(self.config, qc_esgvoc_home='qc-esgvoc'))
+        with self.assertRaisesRegex(ValueError, 'qc_esgvoc_home has no esgvoc dbs'):
+            f.load_config(self.config_file)
+        (self.base/'qc-esgvoc'/'dbs').mkdir()
+        self.assertEqual(f.load_config(self.config_file)['qc_esgvoc_home'], str(self.base/'qc-esgvoc'))
 
     def test_config_requires_one_drs_version_for_all_legs(self):
         f.write(self.config_file, self.paths)
