@@ -129,6 +129,11 @@ class TestCMIP7VariableFromDict:
 
         assert var.variable_id == compound_name
         assert var._cmip7_compound_name == compound_name
+        for field in ("branding_label", "branding_suffix"):
+            exported = CMIP7DataRequestVariable.from_dict(
+                {**data, field: "tavg-u-hxy-sea"}, compound_name=compound_name
+            )
+            assert exported.branding_label == "tavg-u-hxy-sea"
 
     def test_from_dict_compound_name_from_data_dict(self):
         """Test that compound_name can come from data dict."""

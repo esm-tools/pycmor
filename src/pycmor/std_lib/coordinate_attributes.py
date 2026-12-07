@@ -9,6 +9,7 @@ The time coordinate is handled separately in files.py during the save operation.
 """
 
 import json
+import os
 from pathlib import Path
 from typing import Dict, Optional, Union
 
@@ -98,12 +99,19 @@ def _get_coordinate_metadata(coord_name: str) -> Optional[Dict[str, str]]:
 
 
 def _load_axis_entries() -> Dict[str, Dict[str, str]]:
-    """Load ``axis_entry`` from the vendored CMIP7 coordinate table."""
-    path = Path(__file__).parent.parent / "data" / "cmip7" / "CMIP7_coordinate.json"
+    """Use the configured CMIP7 tables for writing as well as for QC."""
+    override = os.environ.get("CMIP7_TABLES_PATH")
+    directory = Path(override) if override else Path(__file__).parent.parent / "data" / "cmip7"
+    path = directory / "CMIP7_coordinate.json"
     try:
-        with open(path, "r") as f:
-            return json.load(f).get("axis_entry", {}) or {}
-    except Exception as exc:
+        with path.open() as f:
+            entries = json.load(f)["axis_entry"]
+        if not isinstance(entries, dict) or not entries:
+            raise ValueError("axis_entry must be a nonempty object")
+        return entries
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        if override:
+            raise ValueError(f"Cannot load the configured CMIP7 coordinate table {path}: {exc}") from exc
         logger.warning(f"could not load CMIP7_coordinate.json: {exc}; no scalar coordinates will be added")
         return {}
 
@@ -134,7 +142,7 @@ def add_scalar_coordinates(ds: xr.Dataset, rule: Rule) -> xr.Dataset:
     no coordinate checks beyond time/lat/lon/lev), but it is required by
     the spec and was raised in the DKRZ review of the cli108 output.
 
-    Values come from the vendored ``CMIP7_coordinate.json``: an entry with
+    Values come from the selected ``CMIP7_coordinate.json``: an entry with
     a non-empty ``value`` is scalar. Entries without one (``sdepth`` and
     other real vertical axes) are left alone, they are dimensions rather
     than scalars and are handled elsewhere.

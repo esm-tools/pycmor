@@ -484,7 +484,7 @@ class CMIP7DataRequestVariable(DataRequestVariable):
             _temporal_shape=data["temporal_shape"],
             # CMIP7-specific fields
             _cmip7_compound_name=compound_name or data.get("cmip7_compound_name"),
-            _branding_label=data.get("branding_label"),
+            _branding_label=data.get("branding_suffix") or data.get("branding_label"),
             _region=data.get("region"),
             _flag_values=data.get("flag_values") or None,
             _flag_meanings=data.get("flag_meanings") or None,
