@@ -352,6 +352,13 @@ def notify(email, subject, body):
 
 def finish(args, workdir, how):
     note = f"{how} at {time.strftime('%Y-%m-%dT%H:%M:%S')}"
+    # run_hr_shard.sh checks the rules of a shard together after pycmor. A
+    # shard that wrote its manifest and was then killed in that check leaves
+    # its notes behind, and those rules have no QC report.
+    unchecked = sorted((workdir / "cmorized" / "_qc_pending").glob("*/*.json"))
+    if unchecked:
+        log(f"WARNING: {len(unchecked)} rule(s) never got their batched QC: {', '.join(p.stem for p in unchecked)}")
+        note += f"; {len(unchecked)} rule(s) without QC"
     if args.publish_to:
         # In year order: fx fields come out of every year under the same name,
         # and two years copying one across quotas would share a staging file.

@@ -50,15 +50,32 @@ Rule attributes consumed (all optional):
   ``name`` field, or against the parenthesised section number for cf
   findings. Example: ``["VAR004"]`` to mute FESOM ``(N, 4)`` lat/lon
   bounds shape; ``["§7.1"]`` for cf bounds-attr findings.
+
+Batched checking. With ``PYCMOR_QC_DEFER_DIR`` set in the environment the step
+still repacks and strips the rule's files, but instead of calling the checker
+it leaves a note in that directory. ``python -m pycmor.std_lib.qc flush <dir>``
+then checks every noted file in a few checker processes and writes the same
+``qc_<rule>.json`` and ``checker_execution_<rule>.json`` each rule would have
+written. One checker call per file is expensive on Lustre: every call starts
+Python from the env (about 13,000 open/stat) and reads the esgvoc SQLite
+databases (about 3,000 open/stat and 9,000 small reads). Batching pays the
+start once per process, and the flush reads esgvoc from a node-local copy.
+A batched call that raises inside the checker or leaves a file without a
+report falls back to the single call per rule, so the evidence of a failing
+rule is the same as before.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
 import subprocess
+import sys
+import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -68,6 +85,15 @@ from ..core.logging import logger
 
 class QCFailure(RuntimeError):
     """Raised for findings or checker execution failures when configured."""
+
+
+DEFER_ENV = "PYCMOR_QC_DEFER_DIR"
+
+
+def _write_atomic(target: Path, text: str) -> None:
+    temporary = target.with_name(target.name + f".{os.getpid()}.tmp")
+    temporary.write_text(text)
+    temporary.replace(target)
 
 
 def _execution_path(report: Path) -> Path:
@@ -492,32 +518,63 @@ def run_compliance_checker(data, rule):
     # Reflect the actual rule_id in the log header for grep-ability.
     table_id = rule_id
 
-    attempts = int(getattr(rule, "qc_attempts", 3) or 3)
-    options = list(getattr(rule, "qc_checker_options", None) or [])
-    esgvoc_home = getattr(rule, "qc_esgvoc_home", None)
-    rc, err = _run_cchecker(binary, tests, criteria, out_json, files, attempts, options, esgvoc_home)
+    job = dict(
+        report=str(out_json),
+        files=[str(p) for p in files],
+        binary=binary,
+        tests=tests,
+        criteria=criteria,
+        options=list(getattr(rule, "qc_checker_options", None) or []),
+        esgvoc_home=getattr(rule, "qc_esgvoc_home", None),
+        attempts=int(getattr(rule, "qc_attempts", 3) or 3),
+        ignore=sorted(ignore),
+        cmor_var=cmor_var,
+        table_id=table_id,
+        fail_on_mandatory=bool(getattr(rule, "qc_fail_on_mandatory", False)),
+        fail_on_checker_error=bool(getattr(rule, "qc_fail_on_checker_error", False)),
+    )
+    defer_dir = os.environ.get(DEFER_ENV)
+    if defer_dir:
+        Path(defer_dir).mkdir(parents=True, exist_ok=True)
+        # One note per rule. A rule that runs again replaces its note.
+        _write_atomic(Path(defer_dir) / f"{out_json.stem}.json", json.dumps(job, indent=2) + "\n")
+        logger.info(f"qc[{cmor_var}/{table_id}]: {len(files)} file(s) left for the batched check in {defer_dir}")
+        return data
+
+    rc, err = _run_cchecker(
+        binary, tests, criteria, out_json, files, job["attempts"], job["options"], job["esgvoc_home"]
+    )
+    _evaluate(job, rc, err)
+    return data
+
+
+def _evaluate(job: dict, rc: int, err: str) -> None:
+    """Log the totals of one rule's report and raise what the rule's flags ask for."""
+    out_json = Path(job["report"])
+    cmor_var, attempts = job["cmor_var"], job["attempts"]
     if not out_json.exists():
         logger.error(
             f"qc: cchecker.py rc={rc} after {attempts} attempt(s); no JSON "
             f"produced, so this rule has NO qc report. stderr:\n{err}"
         )
-        if getattr(rule, "qc_fail_on_mandatory", False) or getattr(rule, "qc_fail_on_checker_error", False):
+        if job["fail_on_mandatory"] or job["fail_on_checker_error"]:
             raise QCFailure(f"qc: cchecker.py produced no report for {cmor_var}")
-        return data
+        return
 
     try:
         report = json.loads(out_json.read_text())
     except json.JSONDecodeError as exc:
         logger.error(f"qc: failed to parse {out_json}: {exc}")
-        if getattr(rule, "qc_fail_on_checker_error", False):
+        if job["fail_on_checker_error"]:
             raise QCFailure(f"qc: invalid checker JSON: {out_json}") from exc
-        return data
+        return
 
+    ignore = set(job["ignore"])
     summary = _summarize(report, ignore)
     totals = summary["totals"]
     ignored_note = f" (ignored: {sorted(ignore)})" if ignore else ""
     logger.info(
-        f"qc[{cmor_var}/{table_id}]: {len(files)} file(s); "
+        f"qc[{cmor_var}/{job['table_id']}]: {len(job['files'])} file(s); "
         f"high={totals['high']} medium={totals['medium']} low={totals['low']}{ignored_note}; "
         f"report={out_json}"
     )
@@ -532,9 +589,200 @@ def run_compliance_checker(data, rule):
     execution = json.loads(_execution_path(out_json).read_text())
     if _checker_execution_failed(rc, err) or execution["status"] not in ("COMPLETED", "COMPLETED_WITH_FINDINGS"):
         logger.error(f"qc: checker execution failed (rc={rc}); see {_execution_path(out_json)}")
-        if getattr(rule, "qc_fail_on_checker_error", False):
+        if job["fail_on_checker_error"]:
             raise QCFailure(f"qc: checker execution failed (rc={rc}); see {_execution_path(out_json)}")
-    if totals["high"] and getattr(rule, "qc_fail_on_mandatory", False):
+    if totals["high"] and job["fail_on_mandatory"]:
         raise QCFailure(f"qc[{cmor_var}]: {totals['high']} Mandatory finding(s) — see {out_json}")
 
-    return data
+
+def _local_esgvoc(source: str | None, root: Path, copies: dict) -> str | None:
+    """A node-local copy of an esgvoc home, made once per flush."""
+    if not source or not Path(source).is_dir():
+        return source
+    if source not in copies:
+        target = root / f"esgvoc_{len(copies)}"
+        shutil.copytree(source, target)
+        copies[source] = str(target)
+    return copies[source]
+
+
+def _chunks(jobs: list[dict], n: int) -> list[list[dict]]:
+    """Split jobs into at most ``n`` chunks of similar expected checker time.
+
+    A rule's files stay in one chunk, so each rule has one checker command.
+    Measured on HR 1pctCO2 with cc-plugin-wcrp 2.4.0, a file costs about 3 s
+    plus 2.5 s per GB inside one checker process.
+    """
+
+    def size(job):
+        return sum(3.0 + (os.path.getsize(f) if os.path.exists(f) else 0) / 4e8 for f in job["files"])
+
+    bins: list[list] = [[0, []] for _ in range(max(1, min(n, len(jobs))))]
+    for job in sorted(jobs, key=size, reverse=True):
+        smallest = min(bins, key=lambda b: b[0])
+        smallest[0] += size(job)
+        smallest[1].append(job)
+    return [b[1] for b in bins if b[1]]
+
+
+def _check_chunk(chunk: list[dict], workdir: Path, esgvoc_home: str | None) -> dict:
+    """One checker process over every file of ``chunk``, one report per file."""
+    common = chunk[0]
+    files = list(dict.fromkeys(f for job in chunk for f in job["files"]))
+    outputs = {f: workdir / f"{i:05d}.json" for i, f in enumerate(files)}
+    cmd = [common["binary"], "-f", "json_new", "-c", common["criteria"]]
+    for t in common["tests"]:
+        cmd += ["-t", t]
+    for o in common["options"]:
+        cmd += ["-O", o]
+    for f in files:
+        cmd += ["-o", str(outputs[f])]
+    cmd += files
+    env = {**os.environ, "ESGVOC_HOME": esgvoc_home} if esgvoc_home else None
+    logger.info(f"qc: batched check of {len(files)} file(s) for {len(chunk)} rule(s)")
+    started = datetime.now(timezone.utc).isoformat()
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return dict(
+        command=cmd,
+        outputs=outputs,
+        returncode=proc.returncode,
+        stdout=proc.stdout or "",
+        stderr=proc.stderr or "",
+        started=started,
+        finished=datetime.now(timezone.utc).isoformat(),
+    )
+
+
+def _write_batched(job: dict, run: dict) -> bool:
+    """Write one rule's report and execution evidence from a batched call.
+
+    Returns False when the batched call cannot stand for this rule: the
+    checker raised somewhere in the call, or one of the rule's files has no
+    report. The caller then checks the rule on its own.
+    """
+    if _checker_execution_failed(run["returncode"], run["stderr"]):
+        return False
+    report: dict = {}
+    for f in job["files"]:
+        out = run["outputs"][f]
+        if not out.exists():
+            return False
+        try:
+            report.update(json.loads(out.read_text()))
+        except json.JSONDecodeError:
+            return False
+    out_json = Path(job["report"])
+    _write_atomic(out_json, json.dumps(report, indent=2) + "\n")
+    rc = run["returncode"]
+    evidence = dict(
+        status="COMPLETED_WITH_FINDINGS" if rc == 1 else "COMPLETED",
+        command=run["command"],
+        files=job["files"],
+        requested_suites=list(job["tests"]),
+        criteria=job["criteria"],
+        returncode=rc,
+        checker_exception=False,
+        report=str(out_json),
+        batched=True,
+        attempts=[
+            dict(
+                attempt=1,
+                started=run["started"],
+                finished=run["finished"],
+                returncode=rc,
+                stdout=run["stdout"],
+                stderr=run["stderr"],
+                report_present=True,
+                report_refreshed=True,
+            )
+        ],
+    )
+    _write_atomic(_execution_path(out_json), json.dumps(evidence, indent=2) + "\n")
+    return True
+
+
+def flush(defer_dir, parallel: int = 4, local_root: str | None = None) -> int:
+    """Check every rule noted in ``defer_dir`` and write its sidecars.
+
+    Rules that share checker, suites, criteria, options and esgvoc home are
+    checked together, split over ``parallel`` checker processes. esgvoc is
+    read from a copy under ``local_root`` (default ``/tmp``, which is
+    node-local tmpfs on Levante compute nodes; ``TMPDIR`` is not used because
+    the shard runners point it at Lustre). Returns the number of rules whose
+    ``qc_fail_on_*`` flags tripped.
+    """
+    defer_dir = Path(defer_dir)
+    notes = sorted(p for p in defer_dir.glob("*.json")) if defer_dir.is_dir() else []
+    if not notes:
+        logger.info(f"qc: nothing to check in {defer_dir}")
+        return 0
+    jobs = [dict(json.loads(p.read_text()), note=str(p)) for p in notes]
+    groups: dict[tuple, list[dict]] = {}
+    for job in jobs:
+        key = (job["binary"], tuple(job["tests"]), job["criteria"], tuple(job["options"]), job["esgvoc_home"])
+        groups.setdefault(key, []).append(job)
+
+    failures = 0
+    with tempfile.TemporaryDirectory(prefix="pycmor_qc_", dir=local_root or "/tmp") as tmp:
+        copies: dict = {}
+        for g, (key, members) in enumerate(groups.items()):
+            esgvoc = _local_esgvoc(key[4] or os.environ.get("ESGVOC_HOME"), Path(tmp), copies)
+            chunks = _chunks(members, parallel)
+            workdirs = []
+            for c in range(len(chunks)):
+                workdirs.append(Path(tmp) / f"g{g}_c{c}")
+                workdirs[-1].mkdir()
+            with ThreadPoolExecutor(len(chunks)) as pool:
+                runs = list(pool.map(_check_chunk, chunks, workdirs, [esgvoc] * len(chunks)))
+            for chunk, run in zip(chunks, runs):
+                for job in chunk:
+                    try:
+                        _finish_job(job, run, esgvoc)
+                    except QCFailure as exc:
+                        failures += 1
+                        logger.error(str(exc))
+                    except Exception as exc:
+                        # Keep the note: the next flush, or the year driver's
+                        # warning, shows that this rule has no QC.
+                        failures += 1
+                        logger.error(f"qc[{job['cmor_var']}/{job['table_id']}]: not checked: {exc!r}")
+                        continue
+                    Path(job["note"]).unlink(missing_ok=True)
+    return failures
+
+
+def _finish_job(job: dict, run: dict, esgvoc: str | None) -> None:
+    if _write_batched(job, run):
+        rc, err = run["returncode"], run["stderr"]
+    else:
+        logger.warning(
+            f"qc[{job['cmor_var']}/{job['table_id']}]: batched call rc={run['returncode']} "
+            f"cannot stand for this rule; checking it on its own"
+        )
+        rc, err = _run_cchecker(
+            job["binary"],
+            job["tests"],
+            job["criteria"],
+            Path(job["report"]),
+            [Path(f) for f in job["files"]],
+            job["attempts"],
+            job["options"],
+            esgvoc,
+        )
+    _evaluate(job, rc, err)
+
+
+def _main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m pycmor.std_lib.qc")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("flush", help="check the rules left in a PYCMOR_QC_DEFER_DIR")
+    p.add_argument("defer_dir")
+    p.add_argument("--parallel", type=int, default=4, help="checker processes at once (default 4)")
+    p.add_argument("--local-root", default=None, help="where the esgvoc copy goes (default /tmp)")
+    args = parser.parse_args(argv)
+    failures = flush(args.defer_dir, args.parallel, args.local_root)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main())
