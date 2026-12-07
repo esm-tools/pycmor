@@ -319,6 +319,24 @@ def identify(experiment, period, config):
                 ocean_temperature=temperature, **support_module('oifs_namelist').identity(work))
 
 
+# libyaml writes the 7672 recipes of a decade about ten times faster than the
+# pure-Python emitter; both produce YAML that loads to the same document.
+YAML_DUMPER = getattr(yaml, 'CSafeDumper', yaml.SafeDumper)
+
+
+def strings(value):
+    """Every string in a nested recipe, keys included."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from strings(k)
+            yield from strings(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from strings(v)
+
+
 def remap_strings(value, replacements):
     if isinstance(value, dict):
         return {k: remap_strings(v, replacements) for k, v in value.items()}
@@ -335,6 +353,22 @@ def directory_files(base):
     return tuple(Path(base).iterdir())
 
 
+_DIRECTORY_NAMES = {}
+
+
+def directory_names(base):
+    """(name, path) of directory_files(base), computed once per listing.
+
+    Path.name is slow, and the model output directories hold tens of
+    thousands of files. Follows directory_files: a new listing gets new names.
+    """
+    files = directory_files(base)
+    cached = _DIRECTORY_NAMES.get(base)
+    if cached is None or cached[0] is not files:
+        cached = _DIRECTORY_NAMES[base] = (files, tuple((p.name, p) for p in files))
+    return cached[1]
+
+
 @lru_cache(maxsize=8192)
 def matching(base, pattern):
     base = Path(base)
@@ -343,7 +377,7 @@ def matching(base, pattern):
     if '.out' in pattern:
         return tuple(sorted(base.glob(pattern)))
     regex = re.compile(pattern)
-    return tuple(sorted(p for p in directory_files(str(base)) if regex.fullmatch(p.name) and p.is_file()))
+    return tuple(sorted(p for name, p in directory_names(str(base)) if regex.fullmatch(name) and p.is_file()))
 
 
 @lru_cache(maxsize=4096)
@@ -765,9 +799,16 @@ def build_catalog(config, experiment, period, identity, campaign):
     source_index={c:sorted((experiment/'outdata'/c).glob('*.nc')) for c in ('oifs','fesom')}
     source_index['lpj_guess']=sorted((experiment/'outdata/lpj_guess'/period).glob('*.out'))
     prefetch_input_headers(source_index, years, period, config)
+    named_index = {c: [(p.name, p) for p in paths] for c, paths in source_index.items()}
+    @lru_cache(maxsize=64)
+    def year_files(component, years_key):
+        # The year test of raw_inputs, done once per component and year instead
+        # of after a regex over every file of every year of the experiment.
+        return tuple((n, p) for n, p in named_index[component]
+                     if component == 'lpj_guess' or any(str(y) in n for y in years_key))
     def raw_inputs(component, pattern):
-        return [p for p in source_index[component] if re.fullmatch(pattern,p.name)
-                and (component=='lpj_guess' or any(str(y) in p.name for y in raw.YEARS))]
+        regex = re.compile(pattern)
+        return [p for n, p in year_files(component, tuple(raw.YEARS)) if regex.fullmatch(n)]
     def raw_months(paths,variable,expected_units=None):
         if not paths:
             raise ValueError(f'MISSING_INPUT: {variable}')
@@ -966,8 +1007,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                     one = new_doc(one,config,year,compound)
                     support_module('grid_auxiliary').configure_grid_auxiliaries(one, config)
                     # No template's Levante experiment/grid path may survive.
-                    text = yaml.safe_dump(one)
-                    if '/work/ab' in text or '/home/a/a270' in text:
+                    if any('/work/ab' in text or '/home/a/a270' in text for text in strings(one)):
                         raise ValueError('UNRESOLVED_PATH: remaining Levante path in recipe')
                     if compound.split('.')[2].startswith('tclm-'):
                         prune_unused_inherited_basin_mask(one)
@@ -1099,7 +1139,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                         (str(campaign/'reproduce/full_workflow'), str(ROOT)),
                         (f'script://{campaign}/reproduce/', f'script://{RULES}/')])
                 good['doc'], good['inputs'] = leg_inputs.bind_task(good['doc'], good['inputs'])
-                target.write_text(yaml.safe_dump(good['doc'],sort_keys=False))
+                target.write_text(yaml.dump(good['doc'], Dumper=YAML_DUMPER, sort_keys=False))
                 task = {k:v for k,v in good.items() if k not in ('doc','status')}
                 task.update(key=key,recipe=str(target),recipe_sha256=digest(target),
                             input_state=file_state(good['inputs']))
