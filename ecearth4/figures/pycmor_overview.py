@@ -77,7 +77,7 @@ BOXES = [
         "#eeeeee",
         "EC-Earth4 layer (ecearth4/)",
         [
-            "env_mn5.sh: pixi env, cmip7-cmor-common, cdo, DReq metadata"
+            "env_mn5.sh: pixi env, cdo, DReq metadata"
             + GAP
             + "run.sh plan|run <case> <exp>: renders <case>.yaml.in, runs pycmor process",
             "cases: nemo_core, oifs_core, nemo_repro, oifs_repro, lpjg_carbon, lpjg_yearly"

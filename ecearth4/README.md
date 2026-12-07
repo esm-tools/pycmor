@@ -14,16 +14,15 @@ Cases: `nemo_core`, `oifs_core` (core variables), `nemo_repro`, `oifs_repro` (is
 1. `cp ecearth4/settings.example ecearth4/ecearth4.env` (git-ignored) and
    set `PYCMOR_WORK` (a directory with room for the env and caches, not `$HOME`) and
    `ECE4_SAMPLES_ROOT` (the samples root, see section 1). The other entries are commented out;
-   uncomment one only to override its default: `CMIP7_CMOR_COMMON` (local cmip7-cmor-common
-   checkout, 0.3.0 or later), `RUN_DIR`, `EXP_OUTPUT`, `NEMO_DOMAIN`.
+   uncomment one only to override its default: `RUN_DIR`, `EXP_OUTPUT`, `NEMO_DOMAIN`.
 2. Check what it will do: `ecearth4/env_mn5.sh plan`
 3. Install on a login node with internet access (it downloads pixi, conda-forge packages,
    the submodules and the DReq API):
    `ecearth4/env_mn5.sh install`
-   It installs the locked env (`pixi install --frozen`), cmip7-cmor-common, pycdo, cdo, and exports
+   It installs the locked env (`pixi install --frozen`), pycdo, cdo, and exports
    the DReq `metadata.json` for `DREQ_VERSION` (default v1.2.2.4). It ends by running `check`.
 4. Check any time, offline: `ecearth4/env_mn5.sh check`. Every module must say `ok`, and
-   none `OUTSIDE ENV`. Rerun `install` if it reports an older cmip7-cmor-common or a missing
+   none `OUTSIDE ENV`. Rerun `install` if it reports a missing
    pycdo or cdo.
 
 Compute nodes have no internet: install first, then run.
