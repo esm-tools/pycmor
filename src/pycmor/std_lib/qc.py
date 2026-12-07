@@ -75,7 +75,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -607,21 +607,19 @@ def _local_esgvoc(source: str | None, root: Path, copies: dict) -> str | None:
 
 
 def _chunks(jobs: list[dict], n: int) -> list[list[dict]]:
-    """Split jobs into at most ``n`` chunks of similar expected checker time.
+    """Split jobs into ``n`` chunks with similar numbers of files.
 
     A rule's files stay in one chunk, so each rule has one checker command.
-    Measured on HR 1pctCO2 with cc-plugin-wcrp 2.4.0, a file costs about 3 s
-    plus 2.5 s per GB inside one checker process.
+    Balanced by file count, not size: a recheck of a whole experiment holds
+    tens of thousands of files, and a stat on each took 3.5 hours on
+    /work/ik1017 (HR 1pctCO2, 2026-12-07).
     """
-
-    def size(job):
-        return sum(3.0 + (os.path.getsize(f) if os.path.exists(f) else 0) / 4e8 for f in job["files"])
-
     bins: list[list] = [[0, []] for _ in range(max(1, min(n, len(jobs))))]
-    for job in sorted(jobs, key=size, reverse=True):
+    order = sorted(range(len(jobs)), key=lambda i: (-len(jobs[i]["files"]), i))
+    for i in order:
         smallest = min(bins, key=lambda b: b[0])
-        smallest[0] += size(job)
-        smallest[1].append(job)
+        smallest[0] += len(jobs[i]["files"])
+        smallest[1].append(jobs[i])
     return [b[1] for b in bins if b[1]]
 
 
@@ -701,11 +699,15 @@ def _write_batched(job: dict, run: dict) -> bool:
     return True
 
 
-def flush(defer_dir, parallel: int = 4, local_root: str | None = None) -> int:
+def flush(defer_dir, parallel: int = 4, local_root: str | None = None, max_files: int = 200) -> int:
     """Check every rule noted in ``defer_dir`` and write its sidecars.
 
     Rules that share checker, suites, criteria, options and esgvoc home are
-    checked together, split over ``parallel`` checker processes. esgvoc is
+    checked together, ``parallel`` checker processes at a time, each with at
+    most about ``max_files`` files (a rule's files stay in one call). Each
+    call's rules get their reports, and lose their notes, as soon as it ends,
+    so a flush killed half way keeps what it checked and a second one goes on
+    with the rest. esgvoc is
     read from a copy under ``local_root`` (default ``/tmp``, which is
     node-local tmpfs on Levante compute nodes; ``TMPDIR`` is not used because
     the shard runners point it at Lustre). Returns the number of rules whose
@@ -727,27 +729,32 @@ def flush(defer_dir, parallel: int = 4, local_root: str | None = None) -> int:
         copies: dict = {}
         for g, (key, members) in enumerate(groups.items()):
             esgvoc = _local_esgvoc(key[4] or os.environ.get("ESGVOC_HOME"), Path(tmp), copies)
-            chunks = _chunks(members, parallel)
+            total = sum(len(job["files"]) for job in members)
+            chunks = _chunks(members, max(parallel, -(-total // max(1, max_files))))
             workdirs = []
             for c in range(len(chunks)):
                 workdirs.append(Path(tmp) / f"g{g}_c{c}")
                 workdirs[-1].mkdir()
-            with ThreadPoolExecutor(len(chunks)) as pool:
-                runs = list(pool.map(_check_chunk, chunks, workdirs, [esgvoc] * len(chunks)))
-            for chunk, run in zip(chunks, runs):
-                for job in chunk:
-                    try:
-                        _finish_job(job, run, esgvoc)
-                    except QCFailure as exc:
-                        failures += 1
-                        logger.error(str(exc))
-                    except Exception as exc:
-                        # Keep the note: the next flush, or the year driver's
-                        # warning, shows that this rule has no QC.
-                        failures += 1
-                        logger.error(f"qc[{job['cmor_var']}/{job['table_id']}]: not checked: {exc!r}")
-                        continue
-                    Path(job["note"]).unlink(missing_ok=True)
+            with ThreadPoolExecutor(max(1, min(parallel, len(chunks)))) as pool:
+                pending = {pool.submit(_check_chunk, ch, wd, esgvoc): (ch, wd) for ch, wd in zip(chunks, workdirs)}
+                for done in as_completed(pending):
+                    run = done.result()
+                    chunk, workdir = pending[done]
+                    for job in chunk:
+                        try:
+                            _finish_job(job, run, esgvoc)
+                        except QCFailure as exc:
+                            failures += 1
+                            logger.error(str(exc))
+                        except Exception as exc:
+                            # Keep the note: the next flush, or the year driver's
+                            # warning, shows that this rule has no QC.
+                            failures += 1
+                            logger.error(f"qc[{job['cmor_var']}/{job['table_id']}]: not checked: {exc!r}")
+                            continue
+                        Path(job["note"]).unlink(missing_ok=True)
+                    # /tmp is RAM on the compute nodes; a whole experiment has ~10^5 reports.
+                    shutil.rmtree(workdir, ignore_errors=True)
     return failures
 
 
@@ -779,8 +786,9 @@ def _main(argv=None) -> int:
     p.add_argument("defer_dir")
     p.add_argument("--parallel", type=int, default=4, help="checker processes at once (default 4)")
     p.add_argument("--local-root", default=None, help="where the esgvoc copy goes (default /tmp)")
+    p.add_argument("--max-files", type=int, default=200, help="files per checker call, about (default 200)")
     args = parser.parse_args(argv)
-    failures = flush(args.defer_dir, args.parallel, args.local_root)
+    failures = flush(args.defer_dir, args.parallel, args.local_root, args.max_files)
     return 1 if failures else 0
 
 
