@@ -176,6 +176,24 @@ def check_months(paths, variable, expected_units=None):
         raise ValueError(f'Incomplete/duplicate monthly coverage: {len(records)} records')
 
 
+def _facts(path, variable):
+    """The planner's cached read of ``path`` (input_streams.file_facts) and ``variable`` in it.
+
+    Raises what reading the file directly raised, so the checks fail the same way.
+    """
+    from input_streams import file_facts
+    facts = file_facts(path)
+    if variable not in facts['variables']:
+        raise IndexError(f'{variable} not found in /')
+    return facts, facts['variables'][variable]
+
+
+def _time_attribute(time, name):
+    if time[name] is None:
+        raise AttributeError(f'NetCDF: Attribute not found: {name}')
+    return time[name]
+
+
 def check_points(paths, variable, expected_units=None, hours=3, window=False):
     """Header/time-only check of end-labelled XIOS sub-daily samples.
 
@@ -186,20 +204,24 @@ def check_points(paths, variable, expected_units=None, hours=3, window=False):
     ends, shape, calendar = [], None, None
     step = timedelta(hours=hours)
     for path in paths:
-        with netCDF4.Dataset(path) as ds:
-            v = ds[variable]
-            if expected_units and getattr(v, 'units', None) != expected_units:
-                raise ValueError(f'{path.name}: {variable} units {getattr(v,"units",None)!r}, expected {expected_units!r}')
-            t = ds['time']
-            calendar = getattr(t, 'calendar', 'standard')
-            bounds = netCDF4.num2date(ds[t.bounds][:], t.units, calendar)
-            point = 'time: point' in getattr(v, 'cell_methods', '')
-            if point == window or any(hi - lo != (step if window else timedelta(0)) for lo, hi in bounds):
-                raise ValueError(f'{path.name}: {variable} is not a {hours}h {"window" if window else "instant"}')
-            ends.extend(hi for _, hi in bounds)
-            if shape is not None and v.shape[1:] != shape:
-                raise ValueError('Spatial shape changed between files')
-            shape = v.shape[1:]
+        facts, v = _facts(path, variable)
+        if expected_units and v['units'] != expected_units:
+            raise ValueError(f'{path.name}: {variable} units {v["units"]!r}, expected {expected_units!r}')
+        if 'time' not in facts['times']:
+            raise IndexError('time not found in /')
+        t = facts['times']['time']
+        calendar = 'standard' if t['calendar'] is None else t['calendar']
+        name = _time_attribute(t, 'bounds_name')
+        if t['bounds'] is None:
+            raise IndexError(f'{name} not found in /')
+        bounds = netCDF4.num2date(t['bounds'], _time_attribute(t, 'units'), calendar)
+        point = 'time: point' in (v['cell_methods'] or '')
+        if point == window or any(hi - lo != (step if window else timedelta(0)) for lo, hi in bounds):
+            raise ValueError(f'{path.name}: {variable} is not a {hours}h {"window" if window else "instant"}')
+        ends.extend(hi for _, hi in bounds)
+        if shape is not None and v['shape'][1:] != shape:
+            raise ValueError('Spatial shape changed between files')
+        shape = v['shape'][1:]
     import cftime
     first = cftime.datetime(YEARS[0], 1, 1, calendar=calendar)
     stop = cftime.datetime(YEARS[-1] + 1, 1, 1, calendar=calendar)
@@ -214,26 +236,26 @@ def check_days(paths, variable, expected_units=None):
     """Header/time-only eligibility check for actual daily-mean native streams."""
     records, shape, calendar = [], None, None
     for path in paths:
-        with netCDF4.Dataset(path) as ds:
-            v = ds[variable]
-            if expected_units and getattr(v, 'units', None) != expected_units:
-                raise ValueError(f'{path.name}: {variable} units {getattr(v,"units",None)!r}, expected {expected_units!r}')
-            if 'time: mean' not in getattr(v, 'cell_methods', ''):
-                raise ValueError(f'{path.name}: expected an explicitly labelled daily mean')
-            t = next(ds[n] for n in ('time', 'time_counter') if n in ds.variables)
-            dates = netCDF4.num2date(t[:], t.units, getattr(t, 'calendar', 'standard'))
-            this_calendar = dates[0].calendar if len(dates) else getattr(t, 'calendar', 'standard')
-            if calendar is not None and this_calendar != calendar:
-                raise ValueError('Calendar changed between daily files')
-            calendar = this_calendar
-            for d in dates:
-                if d.year in YEARS:
-                    if (d.hour, d.minute, d.second, d.microsecond) != (12, 0, 0, 0):
-                        raise ValueError('Native daily means must have day-centred timestamps')
-                    records.append((d.year, d.month, d.day))
-            if shape is not None and v.shape[1:] != shape:
-                raise ValueError('Spatial shape changed between daily files')
-            shape = v.shape[1:]
+        facts, v = _facts(path, variable)
+        if expected_units and v['units'] != expected_units:
+            raise ValueError(f'{path.name}: {variable} units {v["units"]!r}, expected {expected_units!r}')
+        if 'time: mean' not in (v['cell_methods'] or ''):
+            raise ValueError(f'{path.name}: expected an explicitly labelled daily mean')
+        t = next(facts['times'][n] for n in ('time', 'time_counter') if n in facts['times'])
+        declared = 'standard' if t['calendar'] is None else t['calendar']
+        dates = netCDF4.num2date(t['values'], _time_attribute(t, 'units'), declared)
+        this_calendar = dates[0].calendar if len(dates) else declared
+        if calendar is not None and this_calendar != calendar:
+            raise ValueError('Calendar changed between daily files')
+        calendar = this_calendar
+        for d in dates:
+            if d.year in YEARS:
+                if (d.hour, d.minute, d.second, d.microsecond) != (12, 0, 0, 0):
+                    raise ValueError('Native daily means must have day-centred timestamps')
+                records.append((d.year, d.month, d.day))
+        if shape is not None and v['shape'][1:] != shape:
+            raise ValueError('Spatial shape changed between daily files')
+        shape = v['shape'][1:]
     if not records:
         raise ValueError('Missing daily coverage')
     import cftime

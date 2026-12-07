@@ -339,12 +339,12 @@ class HeaderCacheTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.base = Path(self.temp.name)
         self.cache = self.base/'cache'
-        self.streams._header_cached.cache_clear()
+        self.streams._cached_read.cache_clear()
         self.streams._PRELOADED.clear()
 
     def tearDown(self):
         self.streams.configure_header_cache(None)
-        self.streams._header_cached.cache_clear()
+        self.streams._cached_read.cache_clear()
         self.streams._PRELOADED.clear()
         self.temp.cleanup()
 
@@ -361,19 +361,22 @@ class HeaderCacheTests(unittest.TestCase):
         direct = {str(p): self.streams._read_header(str(p)) for p in good}
         self.streams.configure_header_cache(self.cache)
         self.assertEqual(self.streams.prefetch_headers(good + [broken], workers=2), 4)
-        # Only readable stream files are cached; the broken one is left to the planner.
-        self.assertEqual(len(list(self.cache.rglob('*.pkl'))), 3)
+        # Stream header and facts of each good file; the broken file has no
+        # time axis, so only its facts are cached and the planner reports it.
+        self.assertEqual(len(list(self.cache.rglob('*.pkl'))), 7)
         self.assertEqual(self.streams.prefetch_headers(good, workers=2), 0)
         self.streams._PRELOADED.clear()
-        self.streams._header_cached.cache_clear()
-        original = self.streams._read_header
+        self.streams._cached_read.cache_clear()
+        original = self.streams._read_header, self.streams._read_facts
         self.streams._read_header = lambda path: self.fail(f'read {path} again')
+        self.streams._read_facts = lambda path: self.fail(f'read {path} again')
         try:
             for path in good:
                 self.assertEqual(self.streams.stream_header(path), direct[str(path)])
+                self.assertIn('time_counter', self.streams.file_facts(path)['times'])
             validate_input_streams(good, [2001], 'day')
         finally:
-            self.streams._read_header = original
+            self.streams._read_header, self.streams._read_facts = original
         with self.assertRaisesRegex(ValueError, 'MISSING_TIME'):
             self.streams.stream_header(broken)
 
@@ -382,7 +385,7 @@ class HeaderCacheTests(unittest.TestCase):
         self.streams.configure_header_cache(self.cache)
         before = self.streams.stream_header(good[0])
         write(good[0], name='swvl1', days=np.arange(365) + .25)
-        self.streams._header_cached.cache_clear()
+        self.streams._cached_read.cache_clear()
         after = self.streams.stream_header(good[0])
         self.assertNotEqual(before['dates'], after['dates'])
         self.assertEqual(after, self.streams._read_header(str(good[0])))
@@ -410,3 +413,29 @@ class HeaderCacheTests(unittest.TestCase):
         self.assertEqual(sorted(seen), ['a_ice.fesom.3155.nc', 'atmos_1h_pt_sp_3149-3149.nc',
                                         'atmos_1h_pt_sp_3150-3150.nc', 'atmos_1h_pt_sp_3159-3159.nc'])
         self.assertEqual(self.streams.HEADER_CACHE, self.base/'records'/'.input_header_cache')
+
+    def test_nc_header_from_the_cached_read_equals_a_direct_read(self):
+        good, broken = self.files()
+        self.streams.configure_header_cache(self.cache)
+
+        def direct(path):
+            # nc_header as it read the file before the cache.
+            with netCDF4.Dataset(path) as ds:
+                time = next((ds[k] for k in ('time', 'time_counter') if k in ds.variables), None)
+                result = dict(variables=list(ds.variables), dimensions={k: len(v) for k, v in ds.dimensions.items()},
+                              units={k: getattr(v, 'units', None) for k, v in ds.variables.items()},
+                              shapes={k: list(v.shape) for k, v in ds.variables.items()})
+                if time is not None:
+                    calendar = getattr(time, 'calendar', 'standard')
+                    result['dates'] = [date_tuple(d) for d in netCDF4.num2date(time[:], time.units, calendar)]
+                    result['calendar'] = calendar
+                    bounds = getattr(time, 'bounds', None)
+                    result['bounds'] = None
+                    if bounds and bounds in ds.variables:
+                        b = netCDF4.num2date(ds[bounds][:], time.units, calendar)
+                        result['bounds'] = [(date_tuple(a), date_tuple(z)) for a, z in b]
+                return result
+
+        for path in good + [broken]:
+            f.nc_header.cache_clear()
+            self.assertEqual(f.nc_header(str(path)), direct(path))

@@ -69,81 +69,130 @@ def _read_header(path):
         return dict(dates=dates, calendar=calendar, variables=variables)
 
 
+def _read_facts(path):
+    """Attributes and shapes of every variable, and the raw time axes with their bounds.
+
+    The planner's other checks (raw_adapter.check_points/check_days and
+    nc_header) decode what they need from this exactly as they did from the
+    file; no data arrays are read.
+    """
+    with netCDF4.Dataset(path) as ds:
+        variables = {name: dict(units=getattr(var, 'units', None),
+                                cell_methods=getattr(var, 'cell_methods', None),
+                                shape=tuple(var.shape))
+                     for name, var in ds.variables.items()}
+        times = {}
+        for name in ('time', 'time_counter'):
+            if name in ds.variables:
+                t = ds[name]
+                bounds = getattr(t, 'bounds', None)
+                times[name] = dict(units=getattr(t, 'units', None), calendar=getattr(t, 'calendar', None),
+                                   values=t[:], bounds_name=bounds,
+                                   bounds=ds[bounds][:] if bounds and bounds in ds.variables else None)
+        return dict(variables=variables, dimensions={k: len(v) for k, v in ds.dimensions.items()}, times=times)
+
+
 # Reading a time axis is the expensive part of planning: XIOS stores it one
 # value per chunk, so a 1-hourly year is 8760 small reads scattered through the
-# file, about 10 s on the slow GPFS pool. Headers are therefore kept on disk,
-# keyed by path, size and mtime plus the reader's own source (a changed reader
-# never sees old entries), and read in parallel before the serial planner
-# needs them (parallel reads overlap the per-read latency, ~11x for 16).
+# file, about 10 s on the slow GPFS pool. What the planner reads from each
+# file is therefore kept on disk, keyed by path, size and mtime plus the
+# reader's own source (a changed reader never sees old entries), and read in
+# parallel before the serial planner needs it (parallel reads overlap the
+# per-read latency, ~11x for 16 files).
 HEADER_CACHE = None
-_READER_VERSION = hashlib.sha256(
-    (inspect.getsource(_read_header) + inspect.getsource(date_tuple)).encode()).hexdigest()[:16]
+_READERS = {'stream': '_read_header', 'facts': '_read_facts'}
 _PRELOADED = {}
 
 
+def _version(kind):
+    reader = globals()[_READERS[kind]]
+    return hashlib.sha256((kind + inspect.getsource(reader) + inspect.getsource(date_tuple)).encode()).hexdigest()[:16]
+
+
+_VERSIONS = {kind: _version(kind) for kind in _READERS}
+
+
 def configure_header_cache(directory):
-    """Keep stream headers in ``directory`` (created if needed); None disables the disk cache."""
+    """Keep per-file headers in ``directory`` (created if needed); None disables the disk cache."""
     global HEADER_CACHE
     HEADER_CACHE = None if directory is None else Path(directory)
     if HEADER_CACHE is not None:
         HEADER_CACHE.mkdir(parents=True, exist_ok=True)
 
 
-def _key(path, mtime_ns, size):
-    return hashlib.sha256(f'{_READER_VERSION}|{path}|{mtime_ns}|{size}'.encode()).hexdigest()
+def _key(kind, path, mtime_ns, size):
+    return hashlib.sha256(f'{_VERSIONS[kind]}|{path}|{mtime_ns}|{size}'.encode()).hexdigest()
+
+
+def _entry(key):
+    return HEADER_CACHE / key[:2] / f'{key}.pkl'
 
 
 def _from_disk(key):
     if HEADER_CACHE is None:
         return None
-    entry = HEADER_CACHE / key[:2] / f'{key}.pkl'
     try:
-        with entry.open('rb') as stream:
+        with _entry(key).open('rb') as stream:
             return pickle.load(stream)
     except (OSError, EOFError, pickle.UnpicklingError):
         return None
 
 
-def _to_disk(key, header):
+def _to_disk(key, value):
     if HEADER_CACHE is None:
         return
-    entry = HEADER_CACHE / key[:2] / f'{key}.pkl'
+    entry = _entry(key)
     entry.parent.mkdir(exist_ok=True)
     temporary = entry.with_name(f'{entry.name}.{os.getpid()}.tmp')
     with temporary.open('wb') as stream:
-        pickle.dump(header, stream, protocol=pickle.HIGHEST_PROTOCOL)
+        pickle.dump(value, stream, protocol=pickle.HIGHEST_PROTOCOL)
     temporary.replace(entry)
 
 
-@lru_cache(maxsize=4096)
-def _header_cached(path, mtime_ns, size):
-    key = _key(path, mtime_ns, size)
-    header = _PRELOADED.get(key) or _from_disk(key)
-    if header is None:
-        header = _read_header(path)
-        _to_disk(key, header)
-    return header
+@lru_cache(maxsize=16384)
+def _cached_read(kind, path, mtime_ns, size):
+    key = _key(kind, path, mtime_ns, size)
+    value = _PRELOADED.get(key)
+    if value is None:
+        value = _from_disk(key)
+    if value is None:
+        value = globals()[_READERS[kind]](path)
+        _to_disk(key, value)
+    return value
+
+
+def _cached(kind, path):
+    path = Path(path)
+    stat = path.stat()
+    return _cached_read(kind, str(path), stat.st_mtime_ns, stat.st_size)
 
 
 def stream_header(path):
-    path = Path(path)
-    stat = path.stat()
-    return _header_cached(str(path), stat.st_mtime_ns, stat.st_size)
+    return _cached('stream', path)
 
 
-def _read_for_prefetch(path):
-    try:
-        return path, _read_header(path)
-    except Exception:
-        # Not a stream file, or unreadable: the serial planner reads it again
-        # and raises its error where the product is planned.
-        return path, None
+def file_facts(path):
+    """Cached ``_read_facts``; see there."""
+    return _cached('facts', path)
+
+
+def _read_for_prefetch(path, kinds):
+    found = {}
+    for kind in kinds:
+        try:
+            found[kind] = globals()[_READERS[kind]](path)
+        except Exception:
+            # Not a stream file, or unreadable: the serial planner reads it
+            # again and raises its error where the product is planned.
+            found[kind] = None
+    return path, found
 
 
 def prefetch_headers(paths, workers=16):
-    """Read the headers the planner will need, ``workers`` files at a time.
+    """Read what the planner will need from ``paths``, ``workers`` files at a time.
 
-    Files already on disk in the cache are skipped. Returns the number read.
+    Entries already in memory or on disk are skipped. Returns the number of
+    files read.
     """
     todo = []
     for path in sorted(set(map(str, paths))):
@@ -151,20 +200,23 @@ def prefetch_headers(paths, workers=16):
             stat = Path(path).stat()
         except OSError:
             continue
-        key = _key(path, stat.st_mtime_ns, stat.st_size)
-        if key in _PRELOADED or (HEADER_CACHE is not None and (HEADER_CACHE / key[:2] / f'{key}.pkl').is_file()):
-            continue
-        todo.append((path, key))
+        keys = {kind: _key(kind, path, stat.st_mtime_ns, stat.st_size) for kind in _READERS}
+        missing = tuple(kind for kind, key in keys.items()
+                        if key not in _PRELOADED and not (HEADER_CACHE is not None and _entry(key).is_file()))
+        if missing:
+            todo.append((path, missing, keys))
     if not todo:
         return 0
-    keys = dict(todo)
+    keys = {path: k for path, _, k in todo}
     # fork: the children inherit this module under its loaded name, and the
     # planner holds no open NetCDF/HDF5 handles at this point.
     with ProcessPoolExecutor(max(1, workers), mp_context=multiprocessing.get_context('fork')) as pool:
-        for path, header in pool.map(_read_for_prefetch, [p for p, _ in todo], chunksize=1):
-            if header is not None:
-                _PRELOADED[keys[path]] = header
-                _to_disk(keys[path], header)
+        for path, found in pool.map(_read_for_prefetch, [p for p, _, _ in todo], [m for _, m, _ in todo],
+                                    chunksize=1):
+            for kind, value in found.items():
+                if value is not None:
+                    _PRELOADED[keys[path][kind]] = value
+                    _to_disk(keys[path][kind], value)
     return len(todo)
 
 

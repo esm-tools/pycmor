@@ -382,22 +382,27 @@ def matching(base, pattern):
 
 @lru_cache(maxsize=4096)
 def nc_header(path):
-    with netCDF4.Dataset(path) as ds:
-        time = next((ds[k] for k in ('time','time_counter') if k in ds.variables), None)
-        result = dict(variables=list(ds.variables), dimensions={k: len(v) for k, v in ds.dimensions.items()},
-                      units={k:getattr(v,'units',None) for k,v in ds.variables.items()},
-                      shapes={k:list(v.shape) for k,v in ds.variables.items()})
-        if time is not None:
-            dates = netCDF4.num2date(time[:], time.units, getattr(time, 'calendar', 'standard'))
-            date_tuple = support_module('input_streams').date_tuple
-            result['dates'] = [date_tuple(d) for d in dates]
-            result['calendar'] = getattr(time, 'calendar', 'standard')
-            bounds = getattr(time, 'bounds', None)
-            result['bounds'] = None
-            if bounds and bounds in ds.variables:
-                b = netCDF4.num2date(ds[bounds][:], time.units, result['calendar'])
-                result['bounds'] = [(date_tuple(a), date_tuple(z)) for a,z in b]
-        return result
+    # Decoded from input_streams' cached per-file read, exactly as from the file.
+    import input_streams
+    facts = input_streams.file_facts(path)
+    variables = facts['variables']
+    result = dict(variables=list(variables), dimensions=dict(facts['dimensions']),
+                  units={k: v['units'] for k, v in variables.items()},
+                  shapes={k: list(v['shape']) for k, v in variables.items()})
+    time = next((facts['times'][k] for k in ('time', 'time_counter') if k in facts['times']), None)
+    if time is not None:
+        if time['units'] is None:
+            raise AttributeError(f'NetCDF: Attribute not found: units ({path})')
+        calendar = 'standard' if time['calendar'] is None else time['calendar']
+        dates = netCDF4.num2date(time['values'], time['units'], calendar)
+        date_tuple = support_module('input_streams').date_tuple
+        result['dates'] = [date_tuple(d) for d in dates]
+        result['calendar'] = calendar
+        result['bounds'] = None
+        if time['bounds_name'] and time['bounds'] is not None:
+            b = netCDF4.num2date(time['bounds'], time['units'], calendar)
+            result['bounds'] = [(date_tuple(a), date_tuple(z)) for a, z in b]
+    return result
 
 
 def cover_dates(dates, year, frequency, calendar='standard'):
