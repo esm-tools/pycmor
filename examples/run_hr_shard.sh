@@ -362,11 +362,36 @@ if [ "$WEDGE_TIMEOUT_SEC" -gt 0 ] && [ -n "${SLURM_JOB_ID:-}" ]; then
   trap "rm -rf $PREFECT_NODELOCAL; kill $WEDGE_PID 2>/dev/null || true" EXIT
 fi
 
+# Batched QC. The QC step of each rule repacks its files and leaves a note;
+# after pycmor the notes are checked together in SHARD_QC_PARALLEL checker
+# processes with esgvoc read from node-local /tmp. One checker call per rule
+# started Python from the env on /work and read the esgvoc SQLite databases
+# from Lustre every time, about 16,000 metadata operations per call, and DKRZ
+# phoned about the load (2026-12-07). Batched and single-file reports were
+# identical on 51 HR files. The notes live next to the output so that a shard
+# killed before its flush leaves them to the next run of the same shard.
+# SHARD_QC_BATCH=off restores one checker call per rule.
+if [ "${SHARD_QC_BATCH:-on}" = on ]; then
+  export PYCMOR_QC_DEFER_DIR="$OUTROOT/_qc_pending/$shard_basename"
+  mkdir -p "$PYCMOR_QC_DEFER_DIR"
+  echo "=== QC batched after the shard: notes in $PYCMOR_QC_DEFER_DIR ==="
+fi
+
 date +%s.%N
-/usr/bin/time -v pycmor process "$PYCMOR_SCRATCH/par.yaml" "${CLI_ARGS[@]}"
+pycmor_rc=0
+/usr/bin/time -v pycmor process "$PYCMOR_SCRATCH/par.yaml" "${CLI_ARGS[@]}" || pycmor_rc=$?
 date +%s.%N
+
+# Also after a failed pycmor: the rules that finished still get their QC.
+if [ -n "${PYCMOR_QC_DEFER_DIR:-}" ]; then
+  echo "=== batched QC ==="
+  python -m pycmor.std_lib.qc flush "$PYCMOR_QC_DEFER_DIR" --parallel "${SHARD_QC_PARALLEL:-4}" \
+    || echo "=== batched QC: some rules failed their qc_fail_on_* checks, see above ==="
+  date +%s.%N
+fi
 
 echo "=== Output files for this shard ==="
 # Don't dump the entire OUTDIR — other shards write here too. Print only
 # files modified since this script started.
 find "$OUTDIR" -type f -newer "$PYCMOR_SCRATCH" -printf '%s %p\n' | sort -n
+exit "$pycmor_rc"
