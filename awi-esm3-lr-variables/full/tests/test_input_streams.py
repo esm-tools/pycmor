@@ -328,3 +328,85 @@ class MonthlyPointTests(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
+
+
+class HeaderCacheTests(unittest.TestCase):
+    """The prefetch and the disk cache must give exactly what a direct read gives."""
+
+    def setUp(self):
+        import input_streams
+        self.streams = input_streams
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        self.cache = self.base/'cache'
+        self.streams._header_cached.cache_clear()
+        self.streams._PRELOADED.clear()
+
+    def tearDown(self):
+        self.streams.configure_header_cache(None)
+        self.streams._header_cached.cache_clear()
+        self.streams._PRELOADED.clear()
+        self.temp.cleanup()
+
+    def files(self):
+        good = [write(self.base/f'atmos_day_land_{n}_2001-2001.nc', name=n) for n in ('swvl1', 'swvl2', 'sd')]
+        broken = self.base/'atmos_day_land_broken_2001-2001.nc'
+        with netCDF4.Dataset(broken, 'w') as ds:
+            ds.createDimension('cell', 2)
+            ds.createVariable('lat', 'f8', ('cell',))[:] = (1., 2.)
+        return good, broken
+
+    def test_prefetched_headers_equal_direct_reads_and_are_not_read_again(self):
+        good, broken = self.files()
+        direct = {str(p): self.streams._read_header(str(p)) for p in good}
+        self.streams.configure_header_cache(self.cache)
+        self.assertEqual(self.streams.prefetch_headers(good + [broken], workers=2), 4)
+        # Only readable stream files are cached; the broken one is left to the planner.
+        self.assertEqual(len(list(self.cache.rglob('*.pkl'))), 3)
+        self.assertEqual(self.streams.prefetch_headers(good, workers=2), 0)
+        self.streams._PRELOADED.clear()
+        self.streams._header_cached.cache_clear()
+        original = self.streams._read_header
+        self.streams._read_header = lambda path: self.fail(f'read {path} again')
+        try:
+            for path in good:
+                self.assertEqual(self.streams.stream_header(path), direct[str(path)])
+            validate_input_streams(good, [2001], 'day')
+        finally:
+            self.streams._read_header = original
+        with self.assertRaisesRegex(ValueError, 'MISSING_TIME'):
+            self.streams.stream_header(broken)
+
+    def test_a_rewritten_file_is_read_again(self):
+        good, _ = self.files()
+        self.streams.configure_header_cache(self.cache)
+        before = self.streams.stream_header(good[0])
+        write(good[0], name='swvl1', days=np.arange(365) + .25)
+        self.streams._header_cached.cache_clear()
+        after = self.streams.stream_header(good[0])
+        self.assertNotEqual(before['dates'], after['dates'])
+        self.assertEqual(after, self.streams._read_header(str(good[0])))
+
+    def test_without_a_disk_cache_prefetch_still_fills_memory(self):
+        good, _ = self.files()
+        self.streams.configure_header_cache(None)
+        self.assertEqual(self.streams.prefetch_headers(good, workers=2), 3)
+        self.assertFalse(self.cache.exists())
+        self.assertEqual(self.streams.stream_header(good[1]), self.streams._read_header(str(good[1])))
+
+    def test_planner_prefetches_the_years_it_can_use(self):
+        names = ['atmos_1h_pt_sp_3149-3149.nc', 'atmos_1h_pt_sp_3150-3150.nc', 'atmos_1h_pt_sp_3159-3159.nc',
+                 'atmos_1h_pt_sp_3160-3160.nc', 'a_ice.fesom.3155.nc', 'a_ice.fesom.3148.nc', 'restart.nc']
+        index = dict(oifs=[self.base/n for n in names if 'fesom' not in n],
+                     fesom=[self.base/n for n in names if 'fesom' in n])
+        seen = []
+        original = self.streams.prefetch_headers
+        self.streams.prefetch_headers = lambda paths, workers: seen.extend(p.name for p in paths) or 0
+        try:
+            f.prefetch_input_headers(index, range(3150, 3160), '31500101-31591231',
+                                     dict(results=str(self.base/'records')))
+        finally:
+            self.streams.prefetch_headers = original
+        self.assertEqual(sorted(seen), ['a_ice.fesom.3155.nc', 'atmos_1h_pt_sp_3149-3149.nc',
+                                        'atmos_1h_pt_sp_3150-3150.nc', 'atmos_1h_pt_sp_3159-3159.nc'])
+        self.assertEqual(self.streams.HEADER_CACHE, self.base/'records'/'.input_header_cache')

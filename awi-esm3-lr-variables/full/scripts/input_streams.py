@@ -5,10 +5,15 @@ loaded here. Different variables may share the same timestamps; two chunks of
 the SAME variable must not duplicate a timestamp.
 """
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from datetime import timedelta
 from functools import lru_cache
 import hashlib
+import inspect
+import multiprocessing
+import os
 from pathlib import Path
+import pickle
 
 import cftime
 import netCDF4
@@ -27,8 +32,8 @@ def date_tuple(date):
     return (date.year, date.month, date.day, date.hour, date.minute, date.second)
 
 
-@lru_cache(maxsize=4096)
-def _header_cached(path, mtime_ns, size):
+def _read_header(path):
+    """Time axis and coordinate fingerprints of one file; no data arrays are read."""
     with netCDF4.Dataset(path) as ds:
         time = next((ds[n] for n in ('time', 'time_counter') if n in ds.variables), None)
         if time is None:
@@ -64,10 +69,103 @@ def _header_cached(path, mtime_ns, size):
         return dict(dates=dates, calendar=calendar, variables=variables)
 
 
+# Reading a time axis is the expensive part of planning: XIOS stores it one
+# value per chunk, so a 1-hourly year is 8760 small reads scattered through the
+# file, about 10 s on the slow GPFS pool. Headers are therefore kept on disk,
+# keyed by path, size and mtime plus the reader's own source (a changed reader
+# never sees old entries), and read in parallel before the serial planner
+# needs them (parallel reads overlap the per-read latency, ~11x for 16).
+HEADER_CACHE = None
+_READER_VERSION = hashlib.sha256(
+    (inspect.getsource(_read_header) + inspect.getsource(date_tuple)).encode()).hexdigest()[:16]
+_PRELOADED = {}
+
+
+def configure_header_cache(directory):
+    """Keep stream headers in ``directory`` (created if needed); None disables the disk cache."""
+    global HEADER_CACHE
+    HEADER_CACHE = None if directory is None else Path(directory)
+    if HEADER_CACHE is not None:
+        HEADER_CACHE.mkdir(parents=True, exist_ok=True)
+
+
+def _key(path, mtime_ns, size):
+    return hashlib.sha256(f'{_READER_VERSION}|{path}|{mtime_ns}|{size}'.encode()).hexdigest()
+
+
+def _from_disk(key):
+    if HEADER_CACHE is None:
+        return None
+    entry = HEADER_CACHE / key[:2] / f'{key}.pkl'
+    try:
+        with entry.open('rb') as stream:
+            return pickle.load(stream)
+    except (OSError, EOFError, pickle.UnpicklingError):
+        return None
+
+
+def _to_disk(key, header):
+    if HEADER_CACHE is None:
+        return
+    entry = HEADER_CACHE / key[:2] / f'{key}.pkl'
+    entry.parent.mkdir(exist_ok=True)
+    temporary = entry.with_name(f'{entry.name}.{os.getpid()}.tmp')
+    with temporary.open('wb') as stream:
+        pickle.dump(header, stream, protocol=pickle.HIGHEST_PROTOCOL)
+    temporary.replace(entry)
+
+
+@lru_cache(maxsize=4096)
+def _header_cached(path, mtime_ns, size):
+    key = _key(path, mtime_ns, size)
+    header = _PRELOADED.get(key) or _from_disk(key)
+    if header is None:
+        header = _read_header(path)
+        _to_disk(key, header)
+    return header
+
+
 def stream_header(path):
     path = Path(path)
     stat = path.stat()
     return _header_cached(str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def _read_for_prefetch(path):
+    try:
+        return path, _read_header(path)
+    except Exception:
+        # Not a stream file, or unreadable: the serial planner reads it again
+        # and raises its error where the product is planned.
+        return path, None
+
+
+def prefetch_headers(paths, workers=16):
+    """Read the headers the planner will need, ``workers`` files at a time.
+
+    Files already on disk in the cache are skipped. Returns the number read.
+    """
+    todo = []
+    for path in sorted(set(map(str, paths))):
+        try:
+            stat = Path(path).stat()
+        except OSError:
+            continue
+        key = _key(path, stat.st_mtime_ns, stat.st_size)
+        if key in _PRELOADED or (HEADER_CACHE is not None and (HEADER_CACHE / key[:2] / f'{key}.pkl').is_file()):
+            continue
+        todo.append((path, key))
+    if not todo:
+        return 0
+    keys = dict(todo)
+    # fork: the children inherit this module under its loaded name, and the
+    # planner holds no open NetCDF/HDF5 handles at this point.
+    with ProcessPoolExecutor(max(1, workers), mp_context=multiprocessing.get_context('fork')) as pool:
+        for path, header in pool.map(_read_for_prefetch, [p for p, _ in todo], chunksize=1):
+            if header is not None:
+                _PRELOADED[keys[path]] = header
+                _to_disk(keys[path], header)
+    return len(todo)
 
 
 def _compatible(a, b, description, same_variable=False):

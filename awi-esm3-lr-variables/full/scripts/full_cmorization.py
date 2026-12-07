@@ -121,6 +121,11 @@ def load_config(path):
                 'batch_products', 'batch_target_seconds'):
         if not isinstance(config[key], int) or isinstance(config[key], bool) or config[key] < 1:
             raise ValueError(f'{key} must be a positive integer')
+    workers = config.get('prefetch_workers', 16)
+    if not isinstance(workers, int) or isinstance(workers, bool) or workers < 1:
+        raise ValueError('prefetch_workers must be a positive integer')
+    if not isinstance(config.get('input_header_cache', ''), str):
+        raise ValueError('input_header_cache must be a directory path')
     if not isinstance(config['batch_cost_history'], list):
         raise ValueError('batch_cost_history must be a list of earlier campaign directories')
     # Earlier campaigns only inform the packing of products into array tasks.
@@ -683,6 +688,43 @@ def install_review_steps(doc, year, experiment, period, full_grid, campaign, con
     return files
 
 
+FILE_YEARS = re.compile(r'(?<!\d)(\d{4})(?:-(\d{4}))?\.nc$')
+
+
+def prefetch_input_headers(source_index, years, period, config):
+    """Read the time axes of every model file the planned years can use, in parallel.
+
+    The planner checks each input's full time axis, which on the slow GPFS
+    pool costs seconds per sub-daily file when read one at a time. This reads
+    them ``prefetch_workers`` at a time into input_streams' cache and the
+    on-disk header cache (``input_header_cache``, by default next to the run
+    records), so the serial planning that follows, a retry and a later
+    replanning of the same files read nothing again. The checks are unchanged.
+    """
+    import input_streams
+    cache = config.get('input_header_cache')
+    if cache is None and config.get('results'):
+        cache = str(Path(config['results'])/'.input_header_cache')
+    input_streams.configure_header_cache(cache)
+    # The planned years, the year before (previous-day and restart-point
+    # checks) and the decadal window, which can reach into an earlier leg.
+    first, last = support_module('decadal_support').window_for_period(period, config.get('decadal_window'))
+    wanted = set(range(years.start - 1, years.stop)) | set(range(first, last + 1))
+    paths = []
+    for component in ('oifs', 'fesom'):
+        for path in source_index[component]:
+            match = FILE_YEARS.search(path.name)
+            if match:
+                begin = int(match.group(1))
+                end = int(match.group(2) or begin)
+                if any(begin <= y <= end for y in wanted):
+                    paths.append(path)
+    start = time.monotonic()
+    read = input_streams.prefetch_headers(paths, int(config.get('prefetch_workers', 16)))
+    print(f'Input headers: {len(paths)} files for {min(wanted)}-{max(wanted)}, {read} read in '
+          f'{time.monotonic() - start:.0f} s, the rest from the cache {cache or "(memory only)"}', flush=True)
+
+
 def catalog_years(period, config):
     """Keep the archived leg context when converting just one model year."""
     years = range(int(period[:4]), int(period[9:13]) + 1)
@@ -722,6 +764,7 @@ def build_catalog(config, experiment, period, identity, campaign):
     # Index each archive once, rather than stat'ing decades of files per rule.
     source_index={c:sorted((experiment/'outdata'/c).glob('*.nc')) for c in ('oifs','fesom')}
     source_index['lpj_guess']=sorted((experiment/'outdata/lpj_guess'/period).glob('*.out'))
+    prefetch_input_headers(source_index, years, period, config)
     def raw_inputs(component, pattern):
         return [p for p in source_index[component] if re.fullmatch(pattern,p.name)
                 and (component=='lpj_guess' or any(str(y) in p.name for y in raw.YEARS))]
