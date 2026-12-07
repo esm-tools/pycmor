@@ -39,6 +39,46 @@ def drs_version(rule_dict=None):
     return f"v{datetime.datetime.today().strftime('%Y%m%d')}"
 
 
+# The value every CMIP7 CV release so far registers (cmip7 2.4.1 to 2.5.11).
+_DATA_SPECS_VERSION_FALLBACK = "MIP-DS7.1.0.0"
+_data_specs_version_cache: dict = {}
+
+
+def _cv_data_specs_version():
+    """The one ``data_specs_version`` the CMIP7 CV registers, via esgvoc.
+
+    Cached per ``ESGVOC_HOME``. With several registered values the choice is
+    the user's, so this raises and asks for ``data_specs_version`` on the
+    rule. Without a usable CV it warns and uses the value every release so
+    far has registered.
+    """
+    from ..core.logging import logger
+
+    home = os.environ.get("ESGVOC_HOME", "")
+    if home in _data_specs_version_cache:
+        return _data_specs_version_cache[home]
+    try:
+        from esgvoc.api.projects import get_all_terms_in_collection
+
+        names = sorted({t.drs_name for t in get_all_terms_in_collection("cmip7", "data_specs_version")})
+    except Exception as exc:
+        names, error = [], exc
+    else:
+        error = None
+    if len(names) > 1:
+        raise ValueError(f"the CMIP7 CV registers several data_specs_version values {names}; set data_specs_version")
+    if names:
+        value = names[0]
+    else:
+        logger.warning(
+            f"data_specs_version not found in the CMIP7 CV ({error or 'empty collection'}); "
+            f"using {_DATA_SPECS_VERSION_FALLBACK}"
+        )
+        value = _DATA_SPECS_VERSION_FALLBACK
+    _data_specs_version_cache[home] = value
+    return value
+
+
 class GlobalAttributes(metaclass=MetaFactory):
     @abstractmethod
     def global_attributes(self):
@@ -942,28 +982,18 @@ class CMIP7GlobalAttributes(GlobalAttributes):
         return self.rule_dict.get("product", "model-output")
 
     def get_data_specs_version(self):
-        """Get data specifications version.
+        """Version of the MIP data specifications, from the CMIP7 CV.
 
-        Priority: user override → drv version → parse from CMIP7_DReq_metadata path
-        (e.g. '/…/v1.2.2.2/metadata.json' → '1.2.2.2') → '1.0.0'.
+        The CV collection ``data_specs_version`` holds the registered values.
+        It is not the Data Request content version: with DReq 1.2.2.5 and
+        1.2.2.6 the CV (cmip7 2.4.1 up to 2.5.11) registers MIP-DS7.1.0.0 only,
+        so deriving it from the DReq (MIP-DS7.1.2.2.6) wrote a value the CV
+        does not know. A rule may still set ``data_specs_version`` itself.
         """
         user = self.rule_dict.get("data_specs_version")
         if user:
             return str(user)
-        if isinstance(self.drv, dict):
-            version = self.drv.get("dreq content version", None)
-        else:
-            version = getattr(self.drv, "version", None)
-        if version:
-            return str(version)
-        dreq_path = self.rule_dict.get("CMIP7_DReq_metadata") or self.rule_dict.get("general", {}).get(
-            "CMIP7_DReq_metadata"
-        )
-        if dreq_path:
-            m = re.search(r"/v(\d+(?:\.\d+)+)/", str(dreq_path))
-            if m:
-                return f"MIP-DS7.{m.group(1)}"
-        return "MIP-DS7.1.0.0"
+        return _cv_data_specs_version()
 
     def get_creation_date(self):
         return self.rule_dict["creation_date"]
