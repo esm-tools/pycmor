@@ -265,10 +265,17 @@ class GridMetadataTests(unittest.TestCase):
 
     def test_measures_point_at_the_fx_file_published_on_that_grid(self):
         measures = {label: grid['cell_measures'] for label, grid in auxiliary.LR_GRIDS.items()}
-        self.assertEqual(measures['g235'], {'area': 'areacella'})
-        self.assertEqual(measures['g271'], {'area': 'areacellr'})
+        # areacella on each atmosphere grid; areacellr where the river flux is.
+        self.assertEqual(measures['g235'], {'area': ['areacella', 'areacellr']})
+        self.assertEqual(measures['g271'], {'area': 'areacella'})
         for label in ('g150', 'g238', 'g010', 'g011', 'g012', 'g239'):
             self.assertEqual(measures[label], {}, label)
+
+    def test_rules_get_their_own_copy_of_the_measures(self):
+        doc = dict(inherit=dict(grid_label='g235'), rules=[{}, {}])
+        first, second = auxiliary.apply_grid_metadata(doc)['rules']
+        self.assertIsNot(first['grid_cell_measures']['area'], second['grid_cell_measures']['area'])
+        self.assertIsNot(first['grid_cell_measures']['area'], auxiliary.LR_GRIDS['g235']['cell_measures']['area'])
 
     def test_every_delivered_grid_is_registered(self):
         # Grids full_cmorization.validate counts cells for, plus the area-mean grids.

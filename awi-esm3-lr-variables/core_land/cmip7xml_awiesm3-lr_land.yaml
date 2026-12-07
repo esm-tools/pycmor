@@ -202,12 +202,10 @@ rules:
   # Fixed (fx) variables
   # ============================================================
 
-  # Duplicates the core_atm/.../areacella rule on the same compound
-  # `atmos.areacella.ti-u-hxy-u.fx.GLB`. Kept here too because each tier
-  # is processed as a stand-alone job and needs areacella in its own
-  # cmorized/ subtree for cell_measures resolution. Outputs are byte-
-  # identical to the core_atm copy (verified: sum/mean/min/max match to
-  # f64 precision), so consumers can use whichever copy they encounter.
+  # areacella of the regular grid (g271). core_atm's areacella covers the
+  # native mesh (g235); the request defines areacella as the area of any grid
+  # atmospheric variables are reported on, so both are published and the
+  # full workflow converts them in one task. The g271 products point here.
   - name: areacella
     # Reads the remapped stream, so this is the 192x400 regular grid, not the
     # native mesh that core_atm's areacella covers. Both rules write the same

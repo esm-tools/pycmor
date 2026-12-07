@@ -1047,6 +1047,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                     if category:
                         row['exclusion'] = category
             if good:
+                good = add_grid_routes(good, routes)
                 key = f'{year}__{compound}'
                 good['doc']['inherit']['output_directory'] = str(campaign)
                 target = campaign/'recipes'/f'{key}.yaml'
@@ -1325,6 +1326,48 @@ def validate_grid_output(task, expected, rule, files, metadata):
                 (task['year'], month, 1, 0, 0, 0) for month in range(1, 13)]:
             raise ValueError('Monthly point timestamps differ from the source month-start instants')
     return records
+
+
+def add_grid_routes(good, routes):
+    """Deliver a compound on every grid a recipe route converts it to, in one task.
+
+    The request defines areacella as the area of any grid atmospheric
+    variables are reported on: core_atm converts the native grid (g235),
+    core_land the regular grid (g271). Other READY recipe routes on a grid not
+    yet covered become extra rules of the chosen task; run_native_recipe then
+    converts each grid and validate_output checks each one.
+    """
+    if good['route'] != 'cmip7xml':
+        return good
+
+    def label(doc):
+        return doc['rules'][0].get('grid_label', doc['inherit'].get('grid_label'))
+
+    labels, extra = [label(good['doc'])], []
+    for route in routes:
+        if route is good or route['status'] != 'READY' or route['route'] != 'cmip7xml':
+            continue
+        if label(route['doc']) not in labels:
+            labels.append(label(route['doc']))
+            extra.append(route)
+    if not extra:
+        return good
+    rules, pipelines = [], {p['name']: p for p in good['doc'].get('pipelines', [])}
+    for doc in [good['doc']] + [r['doc'] for r in extra]:
+        rule = copy.deepcopy(doc['rules'][0])
+        if not rule.get('pipelines'):
+            raise ValueError('MULTI_GRID_ROUTE: each grid rule must name its pipelines')
+        for key in ('grid_label', 'grid', 'grid_file'):
+            if key not in rule and key in doc['inherit']:
+                rule[key] = doc['inherit'][key]
+        for pipeline in doc.get('pipelines', []):
+            if pipeline['name'] in rule['pipelines'] and pipelines.setdefault(pipeline['name'], pipeline) != pipeline:
+                raise ValueError(f"MULTI_GRID_ROUTE: pipeline {pipeline['name']} differs between grids")
+        rules.append(rule)
+    doc = dict(good['doc'], rules=rules, pipelines=list(pipelines.values()))
+    inputs = list(dict.fromkeys(good['inputs'] + [i for r in extra for i in r['inputs']]))
+    return dict(good, doc=doc, inputs=inputs, grid_routes=[dict(tier=r['tier'], source=r['source'],
+                                                               grid_label=label(r['doc'])) for r in extra])
 
 
 def cli_recipes(recipe, path):

@@ -30,7 +30,7 @@ jobqueue:
     walltime: '00:30:00'
 
 pipelines:
-  # areacellr (river grid == atmosphere grid): reuse pycmor std_lib FrozenPipeline
+  # areacellr (native TCo95 cell areas): reuse pycmor std_lib FrozenPipeline
   - name: areacella_pipeline
     uses: pycmor.core.pipeline.AreacellaFxPipeline
 
@@ -150,15 +150,15 @@ rules:
   # Part 1: Fixed fields (fx)
   # ============================================================
 
-  # areacellr: same grid as atmosphere (no separate river model grid)
+  # areacellr: AWI-ESM3 has no river model grid. Its river fluxes
+  # (fCLandToOcean) are delivered on the native TCo95 grid, so areacellr
+  # carries the native cell areas, read the same way as core_atm's areacella.
   - name: areacellr
-    grid_label: __LR_GRID_ATM_REGULAR__
-    grid: "OpenIFS TCo95 regridded to a regular 0.9 x 0.9375 degree latitude-longitude grid (192 x 400)"
     inputs:
       - path: *dp
-        pattern: atm_remapped_1m_lsm_.*\.nc
+        pattern: atmos_mon_rsdt_.*\.nc
     compound_name: land.areacellr.ti-u-hxy-u.fx.glb
-    model_variable: lsm
+    model_variable: rsdt
     pipelines:
       - areacella_pipeline
 

@@ -14,19 +14,34 @@ def restrict_cell_measures(cell_measures: str, available: dict) -> str:
     """Point each ``measure: variable`` pair at the measure published on the grid.
 
     ``available`` maps a measure (``area``, ``volume``) to the variable that
-    carries it on the output grid. Pairs whose measure the grid has none of
-    are dropped; an empty result means no cell_measures at all.
+    carries it on the output grid, or to a list of them when the grid has
+    several (``areacella`` and ``areacellr`` on one atmosphere grid). The
+    requested variable is kept when the grid publishes it, otherwise the
+    first one is used. Pairs whose measure the grid has none of are dropped;
+    an empty result means no cell_measures at all.
 
     >>> restrict_cell_measures("area: areacella", {"area": "areacellr"})
     'area: areacellr'
+    >>> restrict_cell_measures("area: areacellr", {"area": ["areacella", "areacellr"]})
+    'area: areacellr'
+    >>> restrict_cell_measures("area: areacello", {"area": ["areacella", "areacellr"]})
+    'area: areacella'
     >>> restrict_cell_measures("area: areacello volume: volcello", {"area": "areacello"})
     'area: areacello'
     >>> restrict_cell_measures("area: areacello", {})
     ''
     """
+
+    def pick(requested, published):
+        if isinstance(published, str):
+            return published
+        return requested if requested in published else published[0]
+
     tokens = cell_measures.split()
     pairs = [(tokens[i][:-1], tokens[i + 1]) for i in range(len(tokens) - 1) if tokens[i].endswith(":")]
-    return " ".join(f"{measure}: {available[measure]}" for measure, _ in pairs if measure in available)
+    return " ".join(
+        f"{measure}: {pick(requested, available[measure])}" for measure, requested in pairs if measure in available
+    )
 
 
 def set_variable_attrs(ds: Union[xr.Dataset, xr.DataArray], rule: Rule) -> Union[xr.Dataset, xr.DataArray]:

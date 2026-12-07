@@ -92,6 +92,43 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown requested_products'):
             self.catalog_without_metadata(requested_products=['typo'])
 
+    def test_areacella_is_delivered_on_each_grid_a_recipe_route_converts(self):
+        name = 'atmos.areacella.ti-u-hxy-u.fx.glb'
+        pipe = dict(name='areacella_pipeline', uses='pycmor.core.pipeline.AreacellaFxPipeline')
+        def route(tier, rule, grid, inputs, status='READY', kind='cmip7xml'):
+            doc = dict(inherit=dict(grid_label=grid, grid=f'{grid} grid'), rules=[rule],
+                       pipelines=[pipe, dict(name=f'{tier}_other', steps=[tier])])
+            return dict(route=kind, tier=tier, source=f'{tier}.yaml', compound=name, year=3150,
+                        status=status, doc=doc, inputs=inputs)
+        native = route('core_atm', dict(compound_name=name, pipelines=['areacella_pipeline']), 'g235', ['rsdt.nc'])
+        regular = route('core_land', dict(compound_name=name, grid_label='g271', grid='regular',
+                                          pipelines=['areacella_pipeline']), 'g235', ['lsm.nc'])
+        same = route('extra', dict(compound_name=name, pipelines=['areacella_pipeline']), 'g235', ['x.nc'])
+        raw = route('fx_lpj', dict(compound_name=name, grid_label='g150', pipelines=['lr_fx']), 'g150', ['l.nc'],
+                    kind='raw')
+        blocked = route('cap7', dict(compound_name=name, grid_label='g131', pipelines=['areacella_pipeline']),
+                        'g131', ['b.nc'], status='BLOCKED')
+        good = f.add_grid_routes(native, [native, same, regular, raw, blocked])
+        rules = good['doc']['rules']
+        self.assertEqual([(r['grid_label'], r['grid']) for r in rules], [('g235', 'g235 grid'), ('g271', 'regular')])
+        self.assertEqual(good['inputs'], ['rsdt.nc', 'lsm.nc'])
+        self.assertEqual([p['name'] for p in good['doc']['pipelines']],
+                         ['areacella_pipeline', 'core_atm_other'])
+        self.assertEqual(good['grid_routes'], [dict(tier='core_land', source='core_land.yaml', grid_label='g271')])
+        self.assertEqual((good['tier'], native['doc']['rules'][0].get('grid_label')), ('core_atm', None))
+        # Each grid then becomes its own single-rule conversion.
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = f.cli_recipes(good['doc'], Path(tmp)/'recipe.yaml')
+            grids = [yaml.safe_load(p.read_text())['inherit']['grid_label'] for p in paths]
+            self.assertEqual(grids, ['g235', 'g271'])
+        self.assertIs(f.add_grid_routes(native, [native, same]), native)
+        self.assertIs(f.add_grid_routes(raw, [raw, native]), raw)
+        clash = route('core_land', dict(compound_name=name, grid_label='g271', pipelines=['areacella_pipeline']),
+                      'g235', ['lsm.nc'])
+        clash['doc']['pipelines'][0] = dict(name='areacella_pipeline', steps=['other'])
+        with self.assertRaisesRegex(ValueError, 'differs between grids'):
+            f.add_grid_routes(native, [native, clash])
+
     def test_native_runner_uses_one_compound_per_grid_and_stops_on_error(self):
         name = 'ocean.so.tavg-ol-hxy-sea.day.glb'
         native = dict(compound_name=name, grid_label='g236', pipelines=['native'])

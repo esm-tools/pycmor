@@ -1,5 +1,6 @@
 """Explicit, validated LR grid auxiliaries; no guessed HR mask/table reuse."""
 import ast
+import copy
 from functools import lru_cache
 from pathlib import Path
 import re
@@ -34,14 +35,17 @@ from pycmor.std_lib.basins import basin_flag_mapping, canonical_basin_ids
 #
 # cell_measures names the fx measure that is published ON THE SAME GRID.
 # The data request names one per variable regardless of the grid, which left
-# areacella on g271/g236, areacellr on g235 and areacello/volcello on g150 and
-# g238, none of which exist there. Where the grid has a published measure of
-# the same kind, the reference points to it (river grid == atmosphere grid,
-# so areacellr carries the g271 cell areas); where it has none, the pair is
-# dropped rather than left pointing at another grid's file.
+# areacella on g236, areacellr on g235 and areacello/volcello on g150 and
+# g238. Each atmosphere grid publishes its own areacella (the request defines
+# it as the area of any grid atmospheric variables are reported on). There is
+# no river model grid: the river fluxes (fCLandToOcean) are on g235, so
+# areacellr is published there, with the g235 cell areas, and g235 lists both;
+# a variable keeps the one it requests. Where the grid has a published measure
+# of the same kind, the reference points to it; where it has none, the pair
+# is dropped rather than left pointing at another grid's file.
 LR_GRIDS = {
-    'g235': dict(nominal_resolution='100 km', cell_measures={'area': 'areacella'}),
-    'g271': dict(nominal_resolution='100 km', cell_measures={'area': 'areacellr'}),
+    'g235': dict(nominal_resolution='100 km', cell_measures={'area': ['areacella', 'areacellr']}),
+    'g271': dict(nominal_resolution='100 km', cell_measures={'area': 'areacella'}),
     'g236': dict(nominal_resolution='100 km', cell_measures={'area': 'areacello', 'volume': 'volcello'}),
     'g238': dict(nominal_resolution='100 km', cell_measures={}),
     'g150': dict(nominal_resolution='100 km', cell_measures={}),
@@ -61,7 +65,8 @@ def apply_grid_metadata(doc):
             raise ValueError(f'UNREGISTERED_GRID: no LR grid metadata for grid_label {label!r}')
         grid = LR_GRIDS[label]
         rule['nominal_resolution'] = grid['nominal_resolution']
-        rule['grid_cell_measures'] = dict(grid['cell_measures'])
+        # A fresh copy per rule: shared lists would be dumped as YAML aliases.
+        rule['grid_cell_measures'] = copy.deepcopy(grid['cell_measures'])
     return doc
 
 

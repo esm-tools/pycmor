@@ -54,6 +54,17 @@ def test_external_variables_name_the_measure_of_the_output_grid():
     assert ds.attrs["external_variables"] == "areacellr"
 
 
+def test_grid_with_two_area_measures_keeps_the_requested_one():
+    both = {"area": ["areacella", "areacellr"]}
+    assert restrict_cell_measures("area: areacellr", both) == "area: areacellr"
+    assert restrict_cell_measures("area: areacella", both) == "area: areacella"
+    # A measure the grid does not publish goes to the grid's first one.
+    assert restrict_cell_measures("area: areacello", both) == "area: areacella"
+    ds = saved("area: areacellr", grid_label="g235", grid_cell_measures=both)
+    assert ds["tas"].attrs["cell_measures"] == "area: areacellr"
+    assert ds.attrs["external_variables"] == "areacellr"
+
+
 def test_grid_without_published_measures_writes_neither_attribute():
     ds = saved("area: areacello volume: volcello", grid_label="g238", grid_cell_measures={})
     assert "cell_measures" not in ds["tas"].attrs
