@@ -101,7 +101,7 @@ class SubmissionTests(unittest.TestCase):
         f.write(self.campaign / "worker_batches.json", dict(groups=[[2, 0]]))
         seen = []
 
-        def run_one(campaign, task, config, runner):
+        def run_one(campaign, task, config, runner, qc=None):
             seen.append((task["key"], runner))
             if task["key"].endswith("emibbbc.tavg-u-hxy-u.mon.glb"):
                 raise ValueError("fixture failure")
@@ -121,6 +121,57 @@ class SubmissionTests(unittest.TestCase):
         self.assertEqual(
             failed, dict(status="FAILED", error="fixture failure", key="3150__aerosol.emibbbc.tavg-u-hxy-u.mon.glb")
         )
+
+    def test_batched_worker_checks_qc_after_converting_and_before_a_subset(self):
+        listed = tasks(*self.compounds[:3], "ocean.sos.tavg-u-hm-sea.mon.30S-90S")
+        listed[3].update(route="southern_subset", regional_source_key=listed[2]["key"])
+        f.write(self.campaign / "tasks.json", listed)
+        f.write(self.campaign / "worker_batches.json", dict(groups=[[0, 1, 2, 3]]))
+        events = []
+
+        def record(key):
+            events.append(("complete", key))
+            f.write(self.campaign / "status" / f"{key}.json", dict(status="PASS"))
+
+        def run_one(campaign, task, config, runner, qc=None):
+            events.append(("convert", task["key"]))
+            if task.get("route") == "southern_subset":
+                record(task["key"])  # run_one checks subsets on their own
+            else:
+                qc.pending.append(lambda key=task["key"]: record(key))
+
+        def flush(cmd, **kw):
+            events.append(("flush", Path(cmd[cmd.index("flush") + 1]).parent.name))
+            return f.subprocess.CompletedProcess(cmd, 0)
+
+        with (
+            patch.object(f, "verify_campaign", return_value=dict(batch_products=10, python="python")),
+            patch.object(f, "run_one", side_effect=run_one),
+            patch.object(f, "native_runner", return_value=f.contextlib.nullcontext("runner")),
+            patch.object(f.subprocess, "run", side_effect=flush),
+        ):
+            self.assertEqual(f.work(self.campaign, 0, 1, batched=True), 0)
+        self.assertEqual([e[0] for e in events], ["convert"] * 3 + ["flush"] + ["complete"] * 3 + ["convert", "complete"])
+        self.assertEqual(events[3][1], "qc_pending")
+        self.assertEqual([e[1] for e in events[4:7]], [t["key"] for t in listed[:3]])
+
+    def test_a_worker_with_one_product_checks_it_directly(self):
+        f.write(self.campaign / "tasks.json", tasks(*self.compounds[:1]))
+        f.write(self.campaign / "worker_batches.json", dict(groups=[[0]]))
+        seen = []
+
+        def run_one(campaign, task, config, runner, qc=None):
+            seen.append(qc)
+            f.write(campaign / "status" / f"{task['key']}.json", dict(status="PASS"))
+
+        with (
+            patch.object(f, "verify_campaign", return_value=dict(batch_products=10)),
+            patch.object(f, "run_one", side_effect=run_one),
+            patch.object(f, "native_runner", return_value=f.contextlib.nullcontext("runner")),
+        ):
+            self.assertEqual(f.work(self.campaign, 0, 1, batched=True), 0)
+        self.assertEqual(seen, [None])
+        self.assertFalse((self.campaign / "qc_pending").exists())
 
     def test_unbatched_configuration_starts_no_preloaded_interpreter(self):
         with f.native_runner(dict(batch_products=1)) as runner:

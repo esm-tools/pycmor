@@ -26,6 +26,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -135,7 +136,7 @@ def load_config(path):
     # Earlier campaigns only inform the packing of products into array tasks.
     config['batch_cost_history'] = [str((path.parent / Path(os.path.expandvars(p)).expanduser()).resolve())
                                     for p in config['batch_cost_history']]
-    for flag in ('explicit_south30', 'use_checkout_code'):
+    for flag in ('explicit_south30', 'use_checkout_code', 'qc_batch'):
         if flag in config and not isinstance(config[flag], bool):
             raise ValueError(f'{flag} must be a JSON boolean')
     if not isinstance(config['allow_dirty'], bool):
@@ -1513,7 +1514,59 @@ def run_native_recipe(recipe, path, python, launcher, scratch, env, log, timeout
     return result
 
 
-def run_one(campaign, task, config, runner=None):
+# Products converted before their QC runs. A product is only recorded once
+# its QC ran, so a worker killed at its walltime loses at most these.
+QC_BATCH_PRODUCTS = 20
+
+
+class QCBatch:
+    """Products of one worker whose QC is checked together after conversion.
+
+    One checker call per product starts Python from the checker env and reads
+    the esgvoc SQLite databases from Lustre every time, about 16,000 metadata
+    operations; DKRZ phoned about that load (2026-12-07). The QC step of each
+    product only repacks its files and leaves a note (PYCMOR_QC_DEFER_DIR);
+    ``flush`` checks all notes in a few checker processes with esgvoc copied
+    to node-local /tmp (pycmor.std_lib.qc.flush), then validates and promotes
+    each product exactly as ``run_one`` does without a batch.
+    """
+
+    def __init__(self, campaign, config, shard):
+        root = campaign/'qc_pending'
+        root.mkdir(exist_ok=True)
+        self.directory = Path(tempfile.mkdtemp(prefix=f'worker_{shard}_', dir=root))
+        self.python = config.get('python', sys.executable)
+        self.pending = []
+        self.env = None
+
+    def flush(self):
+        if not self.pending:
+            return
+        with (self.directory/'flush.log').open('a') as log:
+            try:
+                subprocess.run([self.python, '-m', 'pycmor.std_lib.qc', 'flush', str(self.directory)],
+                               env=self.env, stdout=log, stderr=subprocess.STDOUT, timeout=7200)
+            except Exception as e:
+                # The products' own checks then find their QC reports missing.
+                print(f'batched QC failed: {e!r}', file=log, flush=True)
+        pending, self.pending = self.pending, []
+        for complete in pending:
+            complete()
+
+    def close(self):
+        # The directory keeps flush.log, and the notes of products that could
+        # not be checked.
+        self.flush()
+
+
+def run_one(campaign, task, config, runner=None, qc_later=None):
+    """Convert, check and promote one product.
+
+    With ``qc_later`` (a QCBatch) a converted product is validated only when
+    the batch flushes. Southern subsets are always checked on their own.
+    """
+    if task['route'] == 'southern_subset':
+        qc_later = None
     verify_campaign(campaign)
     if digest(task['recipe'])!=task['recipe_sha256']:
         raise ValueError('Recipe changed since planning')
@@ -1570,6 +1623,9 @@ def run_one(campaign, task, config, runner=None):
         env['PATH'] = str(Path(native['netcdf_prefix'])/'bin') + ':' + env.get('PATH','')
     env['PATH']=str(Path(config['python']).parent)+':'+env.get('PATH','')
     env.pop('PYTHONOPTIMIZE', None)
+    if qc_later is not None:
+        env['PYCMOR_QC_DEFER_DIR'] = str(qc_later.directory)
+        qc_later.env = env
     result=dict(key=task['key'],started=stamp(),status='FAILED',output=str(attempt),publication_ready=False)
     try:
         with (attempt/'conversion.log').open('w') as log:
@@ -1584,46 +1640,62 @@ def run_one(campaign, task, config, runner=None):
         result['exit_code']=cp.returncode
         if cp.returncode:
             raise ValueError(f'pycmor exit {cp.returncode}; see {attempt}/conversion.log')
-        validation=validate_output(task,rp,data_attempt)
-        checks = support_module('supervisor_output')
-        validation['formal_qc_reports'] = checks.verify_qc(
-            validation['files'], attempt, recipe['inherit']['qc_tests'])
-        validation['supervisor_source_check'] = checks.source_check(
-            task, recipe, validation['files'])
-        if task['route'] == 'southern_subset':
-            audit = read(attempt/'source_validation.json')
-            if not audit.get('compared_samples'):
-                raise ValueError('Missing comparison with checked global data')
-            validation['independent_source_check'] = audit
-            validation['independent_scientific_value_check'] = 'passed comparison with checked global product'
-        elif task['route']=='raw' or recipe['rules'][0].get('ocean_physics_operation'):
-            # Existing independent source-value audit, including the seven repairs.
-            with (attempt/'source_validation.log').open('w') as log:
-                cp=subprocess.run([config['python'],str(rules/'validate_product.py'),
-                     str(rp),str(attempt/'source_validation.json')],env=env,stdout=log,stderr=subprocess.STDOUT,
-                     timeout=config.get('validation_timeout_seconds',1800))
-            if cp.returncode:
-                raise ValueError('Independent raw-value validation failed')
-            source_audit = read(attempt/'source_validation.json')
-            validation['independent_source_check'] = source_audit
-            validation['independent_scientific_value_check'] = (
-                'passed sampled raw-value comparison' if source_audit.get('compared_samples',0) > 0
-                else 'not performed: no independent source values compared')
-        if file_state(task['input_state'])!=task['input_state']:
-            raise ValueError('Source changed during conversion')
-        validation = support_module('output_layout').promote(
-            campaign, attempt, validation, staging=data_attempt, destination=data_campaign)
-        if data_attempt != attempt:
-            # Other workers may still hold output in the same staging parent.
-            for directory in (data_attempt, data_attempt.parent, data_attempt.parent.parent):
-                try:
-                    directory.rmdir()
-                except OSError:
-                    break
-        result.update(status='PASS',validation=validation,
-                      data_directory=str(data_campaign/'MIP-DRS7'))
     except Exception as e:
         result['error']=str(e)
+        finish_status(statusfile, task, result)
+        return
+
+    def complete():
+        try:
+            validation=validate_output(task,rp,data_attempt)
+            checks = support_module('supervisor_output')
+            validation['formal_qc_reports'] = checks.verify_qc(
+                validation['files'], attempt, recipe['inherit']['qc_tests'])
+            validation['supervisor_source_check'] = checks.source_check(
+                task, recipe, validation['files'])
+            if task['route'] == 'southern_subset':
+                audit = read(attempt/'source_validation.json')
+                if not audit.get('compared_samples'):
+                    raise ValueError('Missing comparison with checked global data')
+                validation['independent_source_check'] = audit
+                validation['independent_scientific_value_check'] = 'passed comparison with checked global product'
+            elif task['route']=='raw' or recipe['rules'][0].get('ocean_physics_operation'):
+                # Existing independent source-value audit, including the seven repairs.
+                with (attempt/'source_validation.log').open('w') as log:
+                    cp=subprocess.run([config['python'],str(rules/'validate_product.py'),
+                         str(rp),str(attempt/'source_validation.json')],env=env,stdout=log,stderr=subprocess.STDOUT,
+                         timeout=config.get('validation_timeout_seconds',1800))
+                if cp.returncode:
+                    raise ValueError('Independent raw-value validation failed')
+                source_audit = read(attempt/'source_validation.json')
+                validation['independent_source_check'] = source_audit
+                validation['independent_scientific_value_check'] = (
+                    'passed sampled raw-value comparison' if source_audit.get('compared_samples',0) > 0
+                    else 'not performed: no independent source values compared')
+            if file_state(task['input_state'])!=task['input_state']:
+                raise ValueError('Source changed during conversion')
+            validation = support_module('output_layout').promote(
+                campaign, attempt, validation, staging=data_attempt, destination=data_campaign)
+            if data_attempt != attempt:
+                # Other workers may still hold output in the same staging parent.
+                for directory in (data_attempt, data_attempt.parent, data_attempt.parent.parent):
+                    try:
+                        directory.rmdir()
+                    except OSError:
+                        break
+            result.update(status='PASS',validation=validation,
+                          data_directory=str(data_campaign/'MIP-DRS7'))
+        except Exception as e:
+            result['error']=str(e)
+        finish_status(statusfile, task, result)
+
+    if qc_later is None:
+        complete()
+    else:
+        qc_later.pending.append(complete)
+
+
+def finish_status(statusfile, task, result):
     result['finished']=stamp()
     write(statusfile,result)
     print(task['key'], result['status'], result.get('error',''), flush=True)
@@ -1669,13 +1741,22 @@ def work(campaign, shard, shards, batched=False):
         tasks=tasks[shard::shards]
     with (campaign/f'.worker_{shard}.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        # A batch of one only adds a Python start for the flush.
+        qc = QCBatch(campaign, config, shard) if len(tasks) > 1 and config.get('qc_batch', True) else None
         with native_runner(config) as runner:
             for task in tasks:
                 try:
-                    run_one(campaign,task,config,runner)
+                    if qc is not None and (task.get('route') == 'southern_subset' or task.get('regional_source_key')):
+                        # A subset needs its global product validated first.
+                        qc.flush()
+                    run_one(campaign,task,config,runner,qc)
+                    if qc is not None and len(qc.pending) >= QC_BATCH_PRODUCTS:
+                        qc.flush()
                 except Exception as e:
                     write(campaign/'status'/f"{task['key']}.json",dict(status='FAILED',error=str(e),key=task['key']))
                     print(task['key'],'FAILED',e,flush=True)
+            if qc is not None:
+                qc.close()
     return int(any(read(campaign/'status'/f"{t['key']}.json").get('status')!='PASS' for t in tasks))
 
 
