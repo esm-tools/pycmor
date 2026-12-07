@@ -181,3 +181,14 @@ def test_a_broken_note_does_not_stop_the_others(tmp_path, checker, monkeypatch):
 def test_flush_of_an_empty_or_missing_directory(tmp_path):
     assert qc.flush(tmp_path / "nothing") == 0
     assert qc._main(["flush", str(tmp_path / "nothing")]) == 0
+
+
+def test_max_files_makes_more_calls_than_processes(tmp_path, checker, monkeypatch):
+    monkeypatch.setenv(qc.DEFER_ENV, str(tmp_path / "pending"))
+    for v in ("tas", "pr", "clt", "hus", "ua", "va"):
+        qc.run_compliance_checker(None, _rule(tmp_path / "out" / v, v, checker))
+    assert qc.flush(tmp_path / "pending", parallel=2, local_root=str(tmp_path), max_files=4) == 0
+    made = calls(tmp_path)
+    assert len(made) == 3 and all(len(c["files"]) == 4 for c in made)
+    assert not list((tmp_path / "pending").glob("*.json"))
+    assert len(list((tmp_path / "out").glob("*/qc_*.json"))) == 6
