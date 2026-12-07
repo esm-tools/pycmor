@@ -498,7 +498,8 @@ class CMIP7GlobalAttributes(GlobalAttributes):
                 raise ValueError(f"Multiple activities are not supported, got: {activities}")
 
             if len(activities) == 1:
-                return activities[0]
+                # CV stores the bare id ("cmip"); DRS form is upper-case.
+                return activities[0].upper()
 
         # Fallback to user-provided
         user_activity_id = self.rule_dict.get("activity_id", None)
