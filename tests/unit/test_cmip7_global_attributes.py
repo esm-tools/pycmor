@@ -293,37 +293,27 @@ def test_cmip7_attributes_are_writable(sample_cmip7_rule):
         assert isinstance(value, (str, float, int)), f"Attribute '{key}' cannot be written: {type(value)}"
 
 
-@pytest.mark.skipif(
-    not pytest.importorskip("pycmor.data_request.cmip7_interface", reason="CMIP7 API not available"),
-    reason="CMIP7 API not available",
-)
 def test_cmip7_global_attributes_with_data_request(sample_cmip7_rule):
     """Test CMIP7 global attributes with actual data request variable."""
-    # This test requires CMIP7 data request to be available
-    from pycmor.data_request.cmip7_interface import CMIP7Interface
+    from pycmor.data_request.variable import CMIP7DataRequestVariable
 
-    interface = CMIP7Interface()
+    # The vendored data request, so the test needs no download.
+    var = CMIP7DataRequestVariable.from_all_var_info_json("atmos.tas.tavg-h2m-hxy-u.mon.glb")
 
-    # Try to get a variable from the data request
-    try:
-        var = interface.get_variable("atmos.tas.tavg-h2m-hxy-u.mon.GLB")
+    rule = sample_cmip7_rule
+    rule.data_request_variable = var
+    rule_attrs = _get_rule_attrs(rule)
 
-        rule = sample_cmip7_rule
-        rule.data_request_variable = var
-        rule_attrs = _get_rule_attrs(rule)
+    ga_factory = create_factory(GlobalAttributes)
+    GAClass = ga_factory.get("CMIP7")
+    ga = GAClass(var, rule.controlled_vocabularies, rule_attrs)
 
-        ga_factory = create_factory(GlobalAttributes)
-        GAClass = ga_factory.get("CMIP7")
-        ga = GAClass(var, rule.controlled_vocabularies, rule_attrs)
+    attrs = ga.global_attributes()
 
-        attrs = ga.global_attributes()
-
-        # Should have all required attributes
-        assert "variable_id" in attrs
-        assert "frequency" in attrs
-        assert attrs["variable_id"] == "tas"
-    except Exception:
-        pytest.skip("Could not load CMIP7 data request")
+    # Should have all required attributes
+    assert "variable_id" in attrs
+    assert "frequency" in attrs
+    assert attrs["variable_id"] == "tas"
 
 
 def test_cmip7_contact_only_when_the_recipe_sets_it(sample_cmip7_rule):
