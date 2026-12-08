@@ -8579,10 +8579,14 @@ def add_hybrid_sigma_coordinate(data, rule):
             "formula": "p = ap + b*ps",
             "formula_terms": "ap: ap_bnds b: b_bnds ps: ps",
         }
+    # CMIP7_formula_terms.json: the full-level terms are "ap" and "b", the
+    # half-level ones (ap_half, b_half) "ap(k)" and "b(k)"; wcrp COORD004
+    # checks the long_name against them.
+    index = "(k)" if half_levels else ""
     ds["ap"] = xr.DataArray(
-        ap, dims=("lev",), attrs={"long_name": "vertical coordinate formula term: ap", "units": "Pa"}
+        ap, dims=("lev",), attrs={"long_name": f"vertical coordinate formula term: ap{index}", "units": "Pa"}
     )
-    ds["b"] = xr.DataArray(b, dims=("lev",), attrs={"long_name": "vertical coordinate formula term: b"})
+    ds["b"] = xr.DataArray(b, dims=("lev",), attrs={"long_name": f"vertical coordinate formula term: b{index}"})
     if not half_levels:
         ds["ap_bnds"] = xr.DataArray(
             ap_bnds,

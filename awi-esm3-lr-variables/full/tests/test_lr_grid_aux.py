@@ -63,8 +63,26 @@ class HybridTests(unittest.TestCase):
             np.testing.assert_array_equal(result.hus.values.ravel(), [2, 1, 0])
             self.assertIn('ps', result)
             self.assertTrue(np.all(np.diff(result.lev.values) < 0))
+            self.assertEqual(result.ap.attrs['long_name'], 'vertical coordinate formula term: ap')
+            self.assertEqual(result.b.attrs['long_name'], 'vertical coordinate formula term: b')
             with self.assertRaisesRegex(ValueError, 'does not bound'):
                 custom.add_hybrid_sigma_coordinate(data.isel(model_levels=slice(0, 2)), Rule(oifs_vtable=str(path)))
+
+    def test_half_levels_use_half_level_term_names(self):
+        # phalf: one level per vtable half level, the alternate_hybrid_sigma_half
+        # terms of CMIP7_formula_terms.json (wcrp COORD004).
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'vtable_L3'; table(path)
+            t = [cftime.DatetimeGregorian(2001, 1, 1)]
+            data = xr.DataArray(np.arange(4.).reshape(1, 4, 1), dims=('time', 'alevhalf', 'cell'),
+                coords={'time': t}, name='phalf')
+            ps = xr.DataArray([[100000.]], dims=('time', 'cell'), coords={'time': t})
+            with patch.object(custom, '_load_secondary_mf', return_value=ps):
+                result = custom.add_hybrid_sigma_coordinate(data.to_dataset(), Rule(oifs_vtable=str(path)))
+            self.assertEqual(result.ap.attrs['long_name'], 'vertical coordinate formula term: ap(k)')
+            self.assertEqual(result.b.attrs['long_name'], 'vertical coordinate formula term: b(k)')
+            self.assertNotIn('ap_bnds', result)
+            self.assertNotIn('bounds', result.lev.attrs)
 
     def test_configure_only_selected_hybrid_pipeline(self):
         with tempfile.TemporaryDirectory() as directory:
