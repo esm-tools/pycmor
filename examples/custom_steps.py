@@ -8495,6 +8495,7 @@ def _remap_conservative_da(data, rule):
 _ORCA_CORNERS = {
     "T": ("f", ((-1, -1), (-1, 0), (0, 0), (0, -1))),
     "U": ("v", ((-1, 0), (-1, 1), (0, 1), (0, 0))),
+    "V": ("u", ((0, -1), (0, 0), (1, 0), (1, -1))),
 }
 
 
@@ -8513,13 +8514,13 @@ def _orca_domain_fields(path, names):
 def _orca_corners(glam, gphi, offsets):
     """Corners (y, x, 4) from the corner point grid.
 
-    x is cyclic (no halo columns); the row south of the first one is
+    x is cyclic (no halo columns); one row south and one north are
     extrapolated (land on ORCA grids). Corner longitudes are within 180
     degrees of the first corner of the cell.
     """
     ny, nx = gphi.shape
-    lat = np.vstack([np.maximum(2.0 * gphi[0] - gphi[1], -90.0), gphi])
-    lon = np.vstack([glam[0], glam])
+    lat = np.vstack([np.maximum(2.0 * gphi[0] - gphi[1], -90.0), gphi, np.minimum(2.0 * gphi[-1] - gphi[-2], 90.0)])
+    lon = np.vstack([glam[0], glam, glam[-1]])
     jj = np.arange(ny)[:, None] + 1
     ii = np.arange(nx)[None, :]
     lat_b = np.stack([lat[jj + dj, (ii + di) % nx] for dj, di in offsets], axis=-1)
@@ -8550,7 +8551,7 @@ def orca_grid(data, rule):
     """NEMO or SI3 field (..., y, x) to the CMOR curvilinear form (..., j, i).
 
     latitude and longitude (2D, double precision) come from the domain file in
-    rule option orca_domain, at the point in orca_point (T or U; default T);
+    rule option orca_domain, at the point in orca_point (T, U or V; default T);
     the file nav_lat/nav_lon go. Corners follow in orca_vertices, before
     save_dataset. Runs before map_dimensions, which would take y and x for
     latitude and longitude axes.

@@ -46,7 +46,7 @@ def domain(tmp_path):
 
 
 def _field(point="t"):
-    lon, lat = _points(*{"t": (0.5, 0.5), "u": (1, 0.5)}[point])
+    lon, lat = _points(*{"t": (0.5, 0.5), "u": (1, 0.5), "v": (0.5, 1)}[point])
     return xr.DataArray(
         np.ones((2, NY, NX), "f4"),
         dims=("time_counter", "y", "x"),
@@ -86,6 +86,17 @@ def test_orca_vertices_u_point_wraps_east(domain):
     # last column: U at lon 180, corners at V of columns NX-1 and 0 (wrapped)
     np.testing.assert_allclose(lon_b[1, NX - 1], [157.5, 202.5, 202.5, 157.5])
     np.testing.assert_allclose(ds["vertices_latitude"].values[1, 0], [-50.0, -50.0, -25.0, -25.0])
+
+
+def test_orca_vertices_v_point_north_pad_and_wrap(domain):
+    rule = _Rule(orca_domain=domain, orca_point="V")
+    ds = cs.orca_vertices(cs.orca_grid(_field("v").rename("hfy"), rule), rule)
+    lat_b, lon_b = ds["vertices_latitude"].values, ds["vertices_longitude"].values
+    assert np.isfinite(lat_b).all()
+    # V cell (1, NX-1): corners at U (j, i-1), (j, i), (j+1, i), (j+1, i-1); east wrap
+    np.testing.assert_allclose(lon_b[1, NX - 1], [135.0, 180.0, 180.0, 135.0])
+    # top row: north corners come from the extrapolated row
+    assert (lat_b[NY - 1, :, 2:] > lat_b[NY - 1, :, :2]).all()
 
 
 def test_orca_grid_shape_mismatch(domain):
