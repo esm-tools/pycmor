@@ -40,7 +40,8 @@ class InputFileCollection:
         self.path = pathlib.Path(path)
         self.pattern_str = pattern  # Store original pattern string
         try:
-            self.pattern = re.compile(pattern)  # Compile the regex pattern
+            # A regex matches file names only, so one with "/" (e.g. "001/oifs/x_.*nc") could never match: glob it.
+            self.pattern = None if "/" in pattern else re.compile(pattern)
         except re.error:
             # Pattern may be a glob (e.g. LPJ-GUESS "*/run1/*.out") — not valid regex.
             # Store None; pipelines using glob will read pattern_str directly.

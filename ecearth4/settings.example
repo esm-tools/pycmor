@@ -1,0 +1,17 @@
+# Copy to ecearth4/ecearth4.env (git-ignored) and fill in. Read by env_mn5.sh and run.sh.
+# Set PYCMOR_WORK and ECE4_SAMPLES_ROOT; the other entries are optional and commented out:
+# uncomment one only to override its default.
+#
+# Work dir: pixi, caches, DReq venv and metadata.json.
+PYCMOR_WORK=
+# Optional: dir for rendered configs (default <PYCMOR_WORK>/runs); set it per
+# user when PYCMOR_WORK is a shared install.
+# RUN_DIR=
+# ecearth4-output-samples root: samples/ inside; runs write pycmor-out/<exp>
+# and logs/<exp> under it.
+ECE4_SAMPLES_ROOT=
+# Optional: run output in the EC-Earth4 layout (<leg>/lpjg, ...) for cases using
+# it; default <ECE4_SAMPLES_ROOT>/<exp>/output, else <ECE4_SAMPLES_ROOT>/samples/<exp>/output.
+# EXP_OUTPUT=
+# Optional: NEMO domain file; default <samples>/<exp>/domain_cfg.nc (leave unset to use it).
+# NEMO_DOMAIN=

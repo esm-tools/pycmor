@@ -21,7 +21,7 @@ Function index (keep this list in sync when adding/removing steps; helps avoid d
   Generic scaling / arithmetic / selection
     scale_by_constant, fraction_to_percent, compute_square,
     compute_constant_field, compute_temporal_diff,
-    extract_bottom, extract_surface, extract_single_plevel,
+    extract_bottom, extract_surface, extract_single_plevel, extract_plevels,
     select_southern_hemisphere, integrate_over_hemisphere, vertical_integrate
 
   Ocean fx (FESOM mesh)
@@ -51,6 +51,14 @@ Function index (keep this list in sync when adding/removing steps; helps avoid d
   Land / LPJ-GUESS
     compute_fire_emission, compute_mrtws, compute_snd,
     compute_mrsow, compute_sftgif, compute_mrsofc, compute_rootd
+
+  Reduced Gaussian grid (EC-Earth4: OIFS, LPJ-GUESS)
+    reduced_to_regular, daily_statistic_time, remap_conservative,
+    _remap_conservative_da, _reduced_gaussian_rows, _reduced_gaussian_index, _reduced_gaussian_bounds
+
+  ORCA grid (EC-Earth4: NEMO, SI3)
+    orca_grid, orca_vertices, orca_cell_area, _orca_geometry, _orca_domain_fields,
+    _orca_corners
 """
 
 import contextlib
@@ -59,6 +67,7 @@ import logging
 import os as _os
 import pathlib
 import re as _re
+import tempfile
 from typing import Optional
 
 import numpy as np
@@ -5850,6 +5859,23 @@ def extract_single_plevel(data, rule):
     return result.to_dataset()
 
 
+def extract_plevels(data, rule):
+    """
+    Keep a list of pressure levels, nearest match, level axis preserved.
+
+    Rule attributes:
+      - model_variable: variable name in dataset
+      - target_plevels: pressure levels in Pa (e.g. [20000, 85000])
+    """
+    import xarray as xr
+
+    da = data if isinstance(data, xr.DataArray) else data[rule.model_variable]
+    plev_dim = next((d for d in da.dims if "lev" in d or "plev" in d or "pressure" in d), None)
+    if plev_dim is None:
+        raise ValueError(f"Cannot find pressure level dimension in {da.dims}")
+    return da.sel({plev_dim: [float(p) for p in rule.target_plevels]}, method="nearest").to_dataset()
+
+
 # ============================================================
 # Basin-latitude binned diagnostics (msftmz, hfbasin, sltbasin)
 # Algorithms adapted from tripyview (calc_zmoc, calc_mhflx_box_fast)
@@ -7912,3 +7938,920 @@ def add_hybrid_sigma_coordinate(data, rule):
     )
 
     return ds[da_name] if was_dataarray and da_name in ds else ds
+
+
+# ============================================================
+# Reduced Gaussian grid (EC-Earth4: OIFS output, LPJ-GUESS on it)
+# ============================================================
+
+
+def _reduced_gaussian_rows(lat, lon):
+    """Row starts, row lengths and row latitudes of a reduced Gaussian grid, north to south."""
+    lat = np.asarray(lat, dtype="f8")
+    lon = np.asarray(lon, dtype="f8")
+    brk = np.flatnonzero(np.abs(np.diff(lat)) > 1e-6) + 1
+    starts = np.concatenate([[0], brk])
+    counts = np.diff(np.concatenate([starts, [lat.size]]))
+    rlat = lat[starts]
+    if np.unique(np.round(rlat, 6)).size != rlat.size:
+        raise ValueError("reduced Gaussian: latitude rows are not contiguous")
+    if not np.all(np.diff(rlat) < 0):
+        raise ValueError("reduced Gaussian: latitude rows are not north to south")
+    for s, n in zip(starts, counts):
+        if not np.allclose(np.mod(lon[s : s + n], 360.0), np.arange(n) * 360.0 / n, atol=1e-4):
+            raise ValueError(f"reduced Gaussian: row at lat {lat[s]:.4f}, longitudes not uniform from 0")
+    return starts, counts, rlat
+
+
+def _reduced_gaussian_index(lat, lon, snap=False):
+    """Linear weights from a reduced Gaussian grid to the regular grid with the same rows.
+
+    Returns (rlat, rlon, i0, i1, w): regular latitudes and longitudes, and per
+    regular point the two neighbouring cells along the row and the weight of i1. The latitudes are the file's,
+    or with snap the exact Gaussian ones when the rows are within 1e-3 deg of them (_snap_reduced_gaussian, logged).
+    """
+    starts, counts, rlat = _reduced_gaussian_rows(lat, lon)
+    snapped = _snap_reduced_gaussian(lat, lon) if snap else None
+    if snapped is not None:
+        from loguru import logger as run_logger
+
+        rlat = snapped[0][starts]
+        run_logger.info(f"OIFS latitudes snapped to exact N{counts.size // 2} Gaussian: max shift {snapped[2]:.3g} deg")
+    nlon = int(counts.max())
+    rlon = np.arange(nlon) * 360.0 / nlon
+    i0, i1, w = [], [], []
+    for s, n in zip(starts, counts):
+        x = rlon * n / 360.0
+        j = np.floor(x).astype(int)
+        i0.append(s + j % n)
+        i1.append(s + (j + 1) % n)
+        w.append(x - j)
+    return rlat, rlon, np.concatenate(i0), np.concatenate(i1), np.concatenate(w)
+
+
+def reduced_to_regular(data, rule):
+    """OIFS reduced Gaussian (..., cell) to regular (..., lat, lon).
+
+    Linear along rows; rule option regrid_nearest: true takes the nearest cell
+    instead (keeps land/sea edges). No-op without a cell dimension. The output latitudes are the file's, or with
+    rule option remap_snap_source: true the exact Gaussian ones when the rows are within 1e-3 deg of them (the
+    values only move along rows, so they are unchanged).
+    """
+    if "cell" not in data.dims:
+        return data
+    rlat, rlon, i0, i1, w = _reduced_gaussian_index(
+        data["lat"].values, data["lon"].values, _snap_enabled(rule)
+    )
+    shape = (rlat.size, rlon.size)
+    if rule.get("regrid_nearest", False):
+        near = np.where(w < 0.5, i0, i1)
+
+        def _to_regular(x):
+            return x[..., near].reshape(x.shape[:-1] + shape)
+
+    else:
+
+        def _to_regular(x):
+            a, b = x[..., i0], x[..., i1]
+            # w == 0: exact point, ignore the neighbour
+            return np.where(w == 0.0, a, a + w * (b - a)).reshape(x.shape[:-1] + shape)
+
+    out = xr.apply_ufunc(
+        _to_regular,
+        data.drop_vars(["lat", "lon"]),
+        input_core_dims=[["cell"]],
+        output_core_dims=[["lat", "lon"]],
+        dask="parallelized",
+        output_dtypes=[data.dtype],
+        dask_gufunc_kwargs={"output_sizes": {"lat": shape[0], "lon": shape[1]}},
+        keep_attrs=True,
+    )
+    out = out.assign_coords(
+        lat=("lat", rlat, {"standard_name": "latitude", "units": "degrees_north"}),
+        lon=("lon", rlon, {"standard_name": "longitude", "units": "degrees_east"}),
+    )
+    out.attrs.pop("coordinates", None)
+    out.name = data.name
+    return out
+
+
+def daily_statistic_time(data, rule):
+    """Daily statistic stamped at 00:00 of the next day: move stamps back 12 h.
+
+    The model writes daily max/min once a day at the end of the day; the
+    stamp moves into the day it describes. Only with rule option
+    daily_statistic: true and when all stamps are at 00:00.
+    """
+    import pandas as pd
+
+    if not rule.get("daily_statistic", False):
+        return data
+    dim = next(d for d in data.dims if d.startswith("time"))
+    t = data[dim]
+    if not bool((t.dt.hour == 0).all()):
+        return data
+    # pd.Timedelta works with cftime and datetime64
+    return data.assign_coords({dim: t - pd.Timedelta(hours=12)})
+
+
+def _reduced_gaussian_bounds(lat, lon):
+    """Cell corners (cell, 4) of a reduced Gaussian grid, computed from the cell centres.
+
+    Longitude: centre plus or minus half the row spacing. Latitude: midpoint
+    between rows, 90 and -90 at the first and last row.
+
+    The OIFS XIOS files also carry bounds_lat/bounds_lon (float32, (cell, 4)); on the abxi file these agree with
+    this function to float32 rounding (3.8e-6 deg in latitude, 1.5e-5 in longitude, cell areas to 3e-5), so the
+    two can be used interchangeably. The corners are computed here because the remap works on the full grid of
+    the cell centres (remap_source_grid) and the LPJ-GUESS data cells have no corners. _remap_source snaps the
+    centres to the exact Gaussian latitudes before they get here, so the remap corners follow the exact grid.
+    """
+    starts, counts, rlat = _reduced_gaussian_rows(lat, lon)
+    edges = np.concatenate([[90.0], (rlat[:-1] + rlat[1:]) / 2.0, [-90.0]])
+    row = np.repeat(np.arange(counts.size), counts)
+    half = np.repeat(180.0 / counts, counts)
+    lon = np.asarray(lon, dtype="f8")
+    north, south = edges[row], edges[row + 1]
+    lon_b = np.stack([lon - half, lon + half, lon + half, lon - half], axis=-1)
+    lat_b = np.stack([north, north, south, south], axis=-1)
+    return lat_b, lon_b
+
+
+# Remap method table and weight caches (module globals of remap_conservative and the functions below).
+#
+# _REMAP_METHODS: rule option remap_method -> method function (values, full_lat, full_lon, target, na_thres, rule,
+#   valid) -> (res (n, nlat, nlon) north to south, lat, lon), called by _remap_conservative_da. The methods are
+#   defined further down: the lambdas look them up when called.
+#   Choosing: set remap_method in a rule or in the inherit section (the ecearth4 lpjg templates take it from the
+#   REMAP_METHOD env var of run.sh, rendered into @REMAP_METHOD@); without it, pycdo.
+#   - pycdo (default): cdo remapcon through pycdo, the reference; cdo rebuilds the weights for every variable and
+#     every change of mask between time steps. Needs pycdo and cdo.
+#   - cdo_weights: cdo gencon weights applied here, bit-identical to pycdo on abxi; weights built once per mask
+#     (land, unmasked) and cached. Stops when the data has missing values inside its mask: then use remap_fill,
+#     pycdo or numpy. Needs cdo and scipy.
+#   - numpy: exact lon/lat rectangle overlaps, no cdo; differs from cdo by up to about 1e-5 (relative) at partly
+#     valid (coastal) cells; missing values handled per time step. Needs scipy.
+#   - earthkit: MIR grid-box-average through earthkit-geo; the same result as numpy to round-off (about 1e-15),
+#     missing values handled per time step (two MIR calls per slice with missing values: MIR does not skip them).
+#     Only F<n> targets and ECMWF N<n> source grids (checked against MIR's points, else ValueError). Needs
+#     earthkit-geo. MIR caches its matrices on disk in MIR_CACHE_PATH (default: a per-user directory in the
+#     temporary directory, mir-cache-<uid>; set before the first call, the HPC runs use $WORK/cache/mir).
+#
+# Weight caches, in-process (each pycmor process builds its own; nothing is written to disk). Keys start with
+# _remap_grid_key (sha1 of the source cell centres); values are (W, target lat, target lon), W a scipy csr matrix
+# (ntarget, ncells), target cells north to south, then longitude. pycdo has no cache: cdo remapcon builds its
+# weights on every call.
+# _REMAP_NUMPY_WEIGHTS (numpy, _remap_numpy_weights): key (grid, target, edges, min_overlap). W holds the raw
+#   overlap areas, not normalised; missing values are handled when applied (_remap_sparse_apply), so the mask
+#   does not matter: one entry per run.
+# _REMAP_CDO_WEIGHTS (cdo_weights, _remap_cdo_weights): key (grid, target, mask hash, or None when unmasked). W is
+#   built by cdo gencon on the masked grid and row-normalised. The mask comes from the rule (_remap_source:
+#   remap_fill or all cells, unmasked; else the placed land cells): at most 2 entries, land and unmasked.
+_REMAP_METHODS = {
+    "pycdo": lambda *a: _remap_pycdo(*a),
+    "numpy": lambda *a: _remap_numpy(*a),
+    "cdo_weights": lambda *a: _remap_cdo_weights_method(*a),
+    "earthkit": lambda *a: _remap_earthkit(*a),
+}
+_REMAP_NUMPY_WEIGHTS = {}
+_REMAP_CDO_WEIGHTS = {}
+
+
+def remap_conservative(data, rule):
+    """Cell field on a reduced Gaussian grid (..., cell) to a regular grid, conservative.
+
+    Takes a DataArray or a Dataset (each variable with the cell dimension).
+    Cells may be a subset of the grid (LPJ-GUESS land points): they are put
+    on the full grid of the file in rule option remap_source_grid; the other
+    cells (the ocean) are missing (NaN) unless remap_fill is set.
+
+    Rule options:
+
+    - remap_fill: value given to the missing source cells before the remap: the
+      cells outside the data and any NaN in the data.
+      Not set (default): they are left out; a target cell gets the mean over its
+      valid (land) part, per m2 of land, and is missing where it has none. For
+      land means (-lnd variables: cLand, nbp, netAtmosLandCO2Flux).
+      0.0: they count as 0; a target cell gets the mean over its whole area, per
+      m2 of grid cell, and 0 over the ocean. For grid-cell means (-u variables:
+      fco2antt, fco2nat; vegFrac, treeFrac).
+      Example: a target cell half land, land value 10: 10 without fill, 5 with 0.0.
+      A missing land value also becomes the fill value. With cdo_weights the fill
+      also picks the weights: unmasked with a fill, the land mask without.
+    - remap_target: F<n> regular Gaussian grid or r<nx>x<ny> regular lon-lat
+      grid; default the regular Gaussian grid with the same latitudes (F<N>:
+      F128 for TL255).
+    - remap_na_thres: float in [0, 1], default 1: a target cell is masked when
+      the fraction of its source area that is missing exceeds it; 1 keeps any
+      cell with some valid source area, lower values mask partly covered cells.
+    - remap_snap_source: default false (file coordinates); true snaps the source grid to the exact Gaussian grid
+      when it is within 1e-3 deg of it (see _remap_source), for old float32 files.
+    - remap_method: pycdo (default), numpy, cdo_weights or earthkit: see _REMAP_METHODS.
+    - remap_target_edges (numpy only): gauss or midpoint (default) latitude
+      edges of an F<n> target.
+    - remap_min_overlap (numpy only): radians, default 1e-9 (see _remap_numpy).
+    """
+    if isinstance(data, xr.Dataset):
+        cell = data["lat"].dims[0]
+        out = xr.Dataset(
+            {n: _remap_conservative_da(v, rule) if cell in v.dims else v for n, v in data.data_vars.items()},
+            attrs=data.attrs,
+        )
+        for k in out.coords:
+            if k in data.coords and k not in ("lat", "lon"):
+                out[k].encoding = dict(data[k].encoding)
+        return out
+    return _remap_conservative_da(data, rule)
+
+
+def _remap_target_grid(target, edges="gauss"):
+    """Centres and corners (north to south) of a regular target: F<n> or r<nx>x<ny>.
+
+    edges: gauss (F<n>: latitude edges at equal Gaussian weight) or midpoint (midway between
+    adjacent latitude centres, 90 and -90 at the ends: CDO's). r<nx>x<ny> has the same edges for both.
+    """
+    if edges not in ("gauss", "midpoint"):
+        raise ValueError(f"edges {edges!r} not supported: use gauss or midpoint")
+    m = _re.fullmatch(r"F(\d+)", target)
+    if m:
+        ny = 2 * int(m.group(1))
+        nx = 2 * ny
+        x, w = np.polynomial.legendre.leggauss(ny)
+        lat = np.degrees(np.arcsin(x))[::-1]
+        # edges where the cumulative Gaussian weight (area fraction) is reached
+        lat_b = np.degrees(np.arcsin(np.clip(1.0 - np.concatenate([[0.0], np.cumsum(w[::-1])]), -1.0, 1.0)))
+        if edges == "midpoint":
+            lat_b = np.concatenate([[90.0], (lat[:-1] + lat[1:]) / 2.0, [-90.0]])
+    else:
+        m = _re.fullmatch(r"r(\d+)x(\d+)", target)
+        if not m:
+            raise ValueError(f"remap_target {target!r} not supported: use F<n> or r<nx>x<ny>")
+        nx, ny = int(m.group(1)), int(m.group(2))
+        lat_b = np.linspace(90.0, -90.0, ny + 1)
+        lat = (lat_b[:-1] + lat_b[1:]) / 2.0
+    lon = np.arange(nx) * 360.0 / nx
+    lon_b = (np.arange(nx + 1) - 0.5) * 360.0 / nx
+    return lat, lon, lat_b, lon_b
+
+
+def _snap_enabled(rule):
+    """Rule option remap_snap_source (default false; the string 'false' is off)."""
+    snap = rule.get("remap_snap_source", False)
+    if isinstance(snap, str):
+        snap = snap.strip().lower() not in ("false", "0", "no", "off")
+    return bool(snap)
+
+
+def _snap_reduced_gaussian(lat, lon):
+    """Cell centres of a reduced Gaussian grid snapped to the exact N<n> grid, or None.
+
+    Snaps only when the number of rows is even and every row latitude is within 1e-3 deg of the exact
+    Gauss-Legendre latitudes (the OIFS XIOS files are off by up to 1.2e-4 deg). Returns (lat, lon, dlat, dlon):
+    the exact latitudes, the longitudes j * 360 / count and the largest shifts in degrees. None for other grids
+    (synthetic rows, odd row counts, rows further off).
+    """
+    starts, counts, rlat = _reduced_gaussian_rows(lat, lon)
+    if counts.size % 2:
+        return None
+    exact = _remap_target_grid(f"F{counts.size // 2}")[0]
+    if np.max(np.abs(rlat - exact)) > 1e-3:
+        return None
+    lat = np.asarray(lat, dtype="f8")
+    lon = np.asarray(lon, dtype="f8")
+    row = np.repeat(np.arange(counts.size), counts)
+    new_lon = (np.arange(lat.size) - starts[row]) * 360.0 / counts[row]
+    dlat = np.max(np.abs(lat - exact[row]))
+    dlon = np.max(np.abs(np.mod(lon - new_lon + 180.0, 360.0) - 180.0))
+    return exact[row], new_lon, dlat, dlon
+
+
+def _remap_grid_key(full_lat, full_lon):
+    """sha1 of the source cell centres, the grid part of the weight cache keys."""
+    import hashlib
+
+    return hashlib.sha1(full_lat.tobytes() + full_lon.tobytes()).hexdigest()
+
+
+def _remap_write_cdo_source(path, values, full_lat, full_lon):
+    """Write the cdo source netCDF: field v (cell, or time x cell for 2-d values) on the unstructured grid.
+
+    The cells carry the corners of _reduced_gaussian_bounds (lat_bnds, lon_bnds); _FillValue is 1e20.
+    """
+    lat_b, lon_b = _reduced_gaussian_bounds(full_lat, full_lon)
+    coords = {
+        "lat": ("cell", full_lat, {"units": "degrees_north", "bounds": "lat_bnds"}),
+        "lon": ("cell", full_lon, {"units": "degrees_east", "bounds": "lon_bnds"}),
+        "lat_bnds": (("cell", "nv"), lat_b),
+        "lon_bnds": (("cell", "nv"), lon_b),
+    }
+    dims = "cell"
+    if values.ndim == 2:
+        dims = ("time", "cell")
+        coords["time"] = ("time", np.arange(values.shape[0], dtype="f8"), {"units": "days since 2000-01-01"})
+    src = xr.Dataset({"v": (dims, values, {"coordinates": "lat lon"})}, coords=coords)
+    src.to_netcdf(path, encoding={"v": {"_FillValue": 1.0e20}})
+
+
+def _remap_source(data, rule):
+    """Source-grid placement and options shared by the remap methods of _remap_conservative_da.
+
+    1. Full source grid: the cells of the file in remap_source_grid (or of
+       the data itself); the data cells (LPJ-GUESS: land only) are matched to
+       it by lat/lon and the other cells are missing (or remap_fill).
+    2. Target: remap_target, else the regular Gaussian grid with the same
+       latitudes. A reduced Gaussian grid N<n> has 2n latitude rows; the
+       regular grid with those rows is F<n> (TL255: N128, F128).
+    3. remap_na_thres in [0, 1] (default 1).
+    4. Snapping (rule option remap_snap_source, default false; true enables it, for old float32 files): if the
+       full grid is a reduced Gaussian grid whose row latitudes are within 1e-3 deg of the exact
+       Gauss-Legendre latitudes (the OIFS XIOS files are off by up to 1.2e-4 deg), full_lat/full_lon are replaced
+       by the exact latitudes and longitudes j * 360 / count, so every method, the weight caches and the cell
+       corners see the same exact grid. Other grids (synthetic rows, odd row counts) are left unchanged.
+
+    Returns (data with the cell dimension last, cell dimension name, values
+    (prod(leading), full cells) float64 with NaN for missing, full_lat, full_lon, target, na_thres, valid).
+    valid (bool per full-grid cell, or None) is the mask of the cdo_weights method, decided here from the rule and
+    the cell placement, never from the data values: None when remap_fill is set or the data cells cover the
+    whole grid, else True at the placed data cells.
+    """
+    from pycmor.std_lib.files import _match_cells
+
+    cell = data["lat"].dims[0]
+    data = data.transpose(..., cell)
+    ref = rule.get("remap_source_grid")
+    if ref:
+        files = sorted(_glob.glob(str(ref)))
+        if not files:
+            raise FileNotFoundError(f"remap_source_grid matches nothing: {ref}")
+        with xr.open_dataset(files[0], decode_times=False) as src:
+            full = xr.Dataset(coords={"lat": src["lat"].load(), "lon": src["lon"].load()})
+    else:
+        full = xr.Dataset(coords={"lat": data["lat"], "lon": data["lon"]})
+    full_lat = np.asarray(full["lat"].values, dtype="f8").ravel()
+    full_lon = np.asarray(full["lon"].values, dtype="f8").ravel()
+    take = _match_cells(xr.Dataset(coords={"lat": data["lat"], "lon": data["lon"]}), full)
+    if take is None or np.unique(take).size != take.size:
+        raise ValueError(f"{data.sizes[cell]} cells are not a subset of the {full_lat.size}-cell reference grid")
+
+    lead = data.shape[:-1]
+    values = np.full((int(np.prod(lead)), full_lat.size), np.nan)
+    values[:, take] = np.asarray(data.values, dtype="f8").reshape(-1, data.sizes[cell])
+    fill = rule.get("remap_fill")
+    if fill is not None:
+        values = np.where(np.isnan(values), float(fill), values)
+    starts, counts, rlat = _reduced_gaussian_rows(full_lat, full_lon)
+    n_rows = counts.size
+    target = rule.get("remap_target") or f"F{n_rows // 2}"
+    na_thres = float(rule.get("remap_na_thres", 1.0))
+    if not 0.0 <= na_thres <= 1.0:
+        raise ValueError(f"remap_na_thres {na_thres} outside [0, 1]")
+    valid = None
+    if fill is None and take.size < full_lat.size:  # the placed cells; missing values inside them are an error
+        valid = np.zeros(full_lat.size, bool)
+        valid[take] = True
+    # the matching above used the file coordinates
+    snapped = _snap_reduced_gaussian(full_lat, full_lon) if _snap_enabled(rule) else None
+    if snapped is not None:
+        full_lat, full_lon, dlat, dlon = snapped
+        from loguru import logger as run_logger  # the pycmor run log (loguru)
+
+        run_logger.info(
+            f"remap source grid snapped to exact N{n_rows // 2} Gaussian: max shift lat {dlat:.3g} deg, lon {dlon:.3g} deg"
+        )
+    return data, cell, values, full_lat, full_lon, target, na_thres, valid
+
+
+def _remap_edges(rule, default):
+    """Rule option remap_target_edges (gauss or midpoint) or the default of the method."""
+    edges = rule.get("remap_target_edges") or default
+    if edges not in ("gauss", "midpoint"):
+        raise ValueError(f"remap_target_edges {edges!r} not supported: use gauss or midpoint")
+    return edges
+
+
+def _remap_mask(num, frac, na_thres, tiny=1e-12):
+    """Mean over the valid source area num / frac, NaN where the invalid fraction exceeds na_thres.
+
+    tiny: valid fractions at or below it count as no valid area (noise of the other methods' weights;
+    _remap_numpy passes 0, its weights are exact zeros where nothing is valid).
+    """
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where((frac > tiny) & (1.0 - frac <= na_thres), num / frac, np.nan)
+
+
+def _remap_pycdo(values, full_lat, full_lon, target, na_thres, rule, valid=None):
+    """cdo remapcon through pycdo. Returns (res (n, nlat, nlon) north to south, lat, lon).
+
+    CDO works on files: the source (leading dimensions folded into one time axis) goes to a temporary
+    netCDF as an unstructured grid with the cell corners of _reduced_gaussian_bounds. Needs pycdo and cdo.
+    remap_na_thres is passed as REMAP_AREA_MIN = 1 - na_thres. remap_target_edges does not apply (CDO's
+    target edges are the midpoints).
+    """
+    import tempfile
+    import warnings
+
+    try:
+        from pycdo import cdo
+    except ImportError as e:
+        raise ImportError(
+            "remap_method pycdo needs pycdo and cdo: pip install pycdo; conda install -c conda-forge cdo"
+        ) from e
+    if rule.get("remap_target_edges") not in (None, "midpoint"):
+        warnings.warn("remap_target_edges does not apply to remap_method pycdo (CDO uses midpoint edges)")
+    old = _os.environ.get("REMAP_AREA_MIN")
+    _os.environ["REMAP_AREA_MIN"] = repr(1.0 - na_thres)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            src_path, out_path = f"{tmp}/src.nc", f"{tmp}/out.nc"
+            _remap_write_cdo_source(src_path, values, full_lat, full_lon)
+            cdo(src_path).remapcon(target).execute(output=out_path)
+            with xr.open_dataset(out_path, decode_times=False) as res:
+                res = res.load()
+    finally:
+        if old is None:
+            _os.environ.pop("REMAP_AREA_MIN", None)
+        else:
+            _os.environ["REMAP_AREA_MIN"] = old
+    res = res.sortby("lat", ascending=False)
+    rlat, rlon = res["lat"].values, res["lon"].values
+    return res["v"].values.reshape(values.shape[0], rlat.size, rlon.size), rlat, rlon
+
+
+def _remap_segments(a, b, edges):
+    """Overlaps of the intervals [a, b] with the cells between the increasing edges.
+
+    Returns (interval index, cell index, overlap length) of the positive overlaps.
+    """
+    lo = np.searchsorted(edges, a, side="right") - 1  # cell holding the start a of each interval
+    hi = np.searchsorted(edges, b, side="left") - 1  # cell holding the end b
+    n = np.maximum(hi - lo + 1, 0)  # number of cells each interval touches
+    src = np.repeat(np.arange(a.size), n)  # interval index, one entry per (interval, cell) pair
+    cell = np.repeat(lo, n) + np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)  # lo, lo + 1, ..., hi per interval
+    keep = (cell >= 0) & (cell < edges.size - 1)  # drop pairs outside the edges
+    src, cell = src[keep], cell[keep]
+    length = np.minimum(b[src], edges[cell + 1]) - np.maximum(a[src], edges[cell])  # overlap length of each pair
+    return src[length > 0], cell[length > 0], length[length > 0]
+
+
+def _remap_numpy_weights(full_lat, full_lon, target, edges, min_overlap=0.0):
+    """Sparse (ntarget, ncells) conservative weights of lat/lon-rectangle source cells, cached.
+
+    W[dst, src] = overlap in longitude (degrees) * (sin lat_north - sin lat_south of the overlap), the
+    overlap area up to a constant factor. Longitudes are unwrapped from the first target column edge
+    so cells straddling 0/360 are split in two. Target cells are ordered north to south, then longitude.
+    Links whose latitude overlap is below min_overlap (radians) are dropped (see _remap_numpy). Returns (W csr, target lat, target lon).
+    """
+    import scipy.sparse as sp
+
+    key = (_remap_grid_key(full_lat, full_lon), target, edges, min_overlap)
+    if key not in _REMAP_NUMPY_WEIGHTS:
+        # target centres tlat (north to south), tlon, and edges tlat_b (north to south), tlon_b (west to east)
+        tlat, tlon, tlat_b, tlon_b = _remap_target_grid(target, edges)
+        # source corners (cell, 4) NW, NE, SE, SW: lon_b[:, 0] west, lon_b[:, 1] east, lat_b[:, 0] north, lat_b[:, 2] south
+        lat_b, lon_b = _reduced_gaussian_bounds(full_lat, full_lon)
+        # longitude: a, b west and east edge of each source cell, a moved into [tlon_b[0], tlon_b[0] + 360)
+        a = tlon_b[0] + np.mod(lon_b[:, 0] - tlon_b[0], 360.0)
+        b = a + (lon_b[:, 1] - lon_b[:, 0])
+        wrap = b > tlon_b[0] + 360.0  # cells past the last target edge: second segment [tlon_b[0], b - 360]
+        idx = np.concatenate([np.arange(a.size), np.flatnonzero(wrap)])  # source cell of each segment
+        seg_a = np.concatenate([a, np.full(wrap.sum(), tlon_b[0])])  # west end of each segment
+        seg_b = np.concatenate([np.minimum(b, tlon_b[0] + 360.0), b[wrap] - 360.0])  # east end
+        # per (segment, target column) overlap: s segment, col target column, dlon overlap (degrees)
+        s, col, dlon = _remap_segments(seg_a, seg_b, tlon_b)
+        src = idx[s]  # source cell of each longitude overlap
+        # latitude: asc target edges south to north; per (longitude overlap, target row) overlap:
+        # s2 index into the longitude overlaps, row target row counted from the south, dlat overlap (degrees)
+        asc = tlat_b[::-1]
+        s2, row, dlat = _remap_segments(lat_b[src, 2], lat_b[src, 0], asc)
+        # dsin = sin(north) - sin(south) of the overlap: dlon * dsin is its area up to a constant factor
+        dsin = np.sin(np.radians(np.minimum(lat_b[src[s2], 0], asc[row + 1]))) - np.sin(
+            np.radians(np.maximum(lat_b[src[s2], 2], asc[row]))
+        )
+        w = np.where(dlat >= np.degrees(min_overlap), dlon[s2] * dsin, 0.0)  # link weights, 0 for slivers
+        dst = (tlat.size - 1 - row) * tlon.size + col[s2]  # target cell: rows north to south, then longitude
+        m = sp.csr_matrix((w, (dst, src[s2])), shape=(tlat.size * tlon.size, full_lat.size))
+        m.eliminate_zeros()
+        _REMAP_NUMPY_WEIGHTS[key] = (m, tlat, tlon)
+    return _REMAP_NUMPY_WEIGHTS[key]
+
+
+def _remap_sparse_apply(w, values, na_thres, tiny):
+    """Apply the sparse weights w (ntarget, ncells) to values (n, ncells) skipping NaN. Returns (n, ntarget).
+
+    dst = W (v valid) / W valid, masked by _remap_mask(na_thres, tiny) on the valid fraction of the weight row total.
+    """
+    total = np.asarray(w.sum(axis=1)).ravel()
+    scale = np.where(total > 0, total, np.inf)
+    res = np.empty((values.shape[0], total.size))
+    for i, v in enumerate(values):  # one slice at a time bounds the memory
+        valid = ~np.isnan(v)
+        num, cov = w @ np.where(valid, v, 0.0), w @ valid.astype("f8")
+        res[i] = _remap_mask(num / scale, cov / scale, na_thres, tiny)  # mean over the valid area / valid fraction
+    return res
+
+
+def _remap_numpy(values, full_lat, full_lon, target, na_thres, rule, valid=None):
+    """Exact conservative remap in numpy and scipy.sparse. Returns (res (n, nlat, nlon) north to south, lat, lon).
+
+    Every source cell is a lon/lat rectangle (corners of _reduced_gaussian_bounds), the target is the regular
+    grid with edges remap_target_edges (default midpoint, like CDO): the weights are the exact
+    overlap areas (_remap_numpy_weights), no intermediate grid. Missing cells (skipna): dst = W (v valid) / W valid.
+    A target cell is masked when the fraction of its source area that is missing exceeds na_thres
+    and where no source area is valid. Needs scipy.
+
+    Rule option remap_min_overlap (radians, default 1e-9): links whose latitude overlap is smaller are dropped
+    before normalising, as cdo does (verified on a real N128 -> F128 field with 23163 valid cells: of the 98697
+    valid links, 946 are dropped by cdo, all with a latitude overlap <= 5.58e-8 degrees, all kept ones have
+    >= 6.21e-8; 1e-9 rad = 5.73e-8 degrees lies between). The cdo rule is not a threshold on the link weight
+    relative to the cell or source area: those ranges overlap. A target cell is valid when it keeps a valid link.
+    Set 0 to keep every positive overlap.
+    """
+    try:
+        import scipy.sparse  # noqa: F401
+    except ImportError as e:
+        raise ImportError("remap_method numpy needs scipy") from e
+    min_overlap = float(rule.get("remap_min_overlap", 1e-9))
+    w, rlat, rlon = _remap_numpy_weights(full_lat, full_lon, target, _remap_edges(rule, "midpoint"), min_overlap)
+    res = _remap_sparse_apply(w, values, na_thres, 0.0)
+    return res.reshape(values.shape[0], rlat.size, rlon.size), rlat, rlon
+
+
+def _remap_earthkit(values, full_lat, full_lon, target, na_thres, rule, valid=None):
+    """MIR grid-box-average through earthkit-geo. Returns (res (n, 2N, 4N) north to south, lat, lon).
+
+    Source: the ECMWF N<N> grid, target F<N> (MIR's regular lat-lon includes the poles, so r<nx>x<ny> is not
+    supported); the source points must equal MIR's (ValueError otherwise, no reordering). Same result as
+    _remap_numpy to round-off. MIR grid-box-average gives, per target cell, the area-weighted sum of the source
+    values it overlaps divided by the total overlap area. It does not know missing values: one NaN spreads to every
+    target cell it touches, and a gap filled with 0 would pull the mean down. The wanted result is the mean over
+    the valid source cells only (like cdo remapcon), from two linear regrids with the same weights w:
+    num = regrid(v, gaps as 0) = sum(w v, valid) / sum(w), cov = regrid(valid as 0/1) = sum(w, valid) / sum(w),
+    mean = num / cov (sum(w) cancels). cov is also the fraction of the target cell covered by valid source cells:
+    _remap_mask sets cells with cov below remap_na_thres to missing. cov depends only on the valid mask, so the
+    mask and cov come from the first slice and every slice must have the same missing-value cells (ValueError
+    otherwise, like cdo_weights). Calls: 1 per slice without gaps; with gaps 1 per slice plus 1 for cov in total
+    (12 monthly slices = 13 calls). First call ~0.6 s (matrix, cached on disk in MIR_CACHE_PATH), then ~8 ms
+    per call. remap_target_edges does not apply.
+    Needs earthkit-geo.
+    """
+    import warnings
+
+    _os.environ.setdefault("MIR_CACHE_PATH", f"{tempfile.gettempdir()}/mir-cache-{_os.getuid()}")  # before mir loads
+    try:
+        from earthkit.geo.grids.array import regrid
+    except ImportError as e:
+        raise ImportError("remap_method earthkit needs earthkit-geo (pip install earthkit-geo)") from e
+    if rule.get("remap_target_edges") not in (None, "midpoint"):
+        warnings.warn("remap_target_edges does not apply to remap_method earthkit")
+    m = _re.fullmatch(r"F(\d+)", target)
+    if not m:
+        raise ValueError(f"remap_method earthkit needs an F<n> target, not {target!r}")
+    _, _, rows = _reduced_gaussian_rows(full_lat, full_lon)
+    n = rows.size // 2
+    if int(m.group(1)) != n:
+        raise ValueError(f"remap_method earthkit: target {target!r} is not F{n}, the grid of the N{n} source")
+    import eckit.geo
+
+    try:
+        mlat, mlon = (np.asarray(x) for x in eckit.geo.Grid({"grid": f"N{n}"}).to_latlons())
+    except RuntimeError as e:  # MIR knows no N<n> of this size
+        raise ValueError(f"remap_method earthkit: the source cells are not an ECMWF N{n} grid ({e})") from e
+    if mlat.size != np.size(full_lat) or not (
+        np.allclose(mlat, full_lat, rtol=0, atol=1e-9)
+        and np.allclose(np.mod(mlon - full_lon + 180.0, 360.0) - 180.0, 0, rtol=0, atol=1e-9)
+    ):
+        raise ValueError(f"remap_method earthkit: the source cells are not the points of the N{n} grid of MIR")
+    rlat, rlon = _remap_target_grid(target, "midpoint")[:2]
+    src, dst = {"grid": f"N{n}"}, {"grid": f"F{n}"}
+    res = np.empty((values.shape[0], rlat.size, rlon.size))
+    ok = ~np.isnan(values[0]) if values.shape[0] else None  # the mask of the first slice is the mask of all
+    cov = None
+    if ok is not None and not ok.all():
+        # cov: sum(w over valid cells) / sum(w); depends only on the mask, so one call for all slices
+        cov = regrid(ok.astype("f8"), in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
+    for i, v in enumerate(values):
+        if not np.array_equal(~np.isnan(v), ok):
+            raise ValueError(
+                f"remap_method earthkit needs the same missing-value cells in every slice (slice {i} differs from "
+                "slice 0); use pycdo, numpy or remap_fill for data whose mask changes"
+            )
+        if cov is None:  # no gaps: the plain MIR mean is the answer, one call
+            res[i] = regrid(v, in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
+        else:
+            # num: sum(w v over valid cells) / sum(w), gaps as 0
+            num = regrid(np.where(ok, v, 0.0), in_grid=src, out_grid=dst, interpolation="grid-box-average")[0]
+            res[i] = _remap_mask(num, cov, na_thres, 1e-12)
+    return res, rlat, rlon
+
+
+def _remap_cdo_gencon(full_lat, full_lon, target, valid=None):
+    """Run `cdo gencon,<target>` on the source grid; returns (csr (ntarget, ncells) row-normalised, lat, lon).
+
+    The source file is the one of _remap_pycdo (cell corners of _reduced_gaussian_bounds, one field). cdo takes
+    the source mask from the missing values of that field and builds the weights on the masked grid: valid
+    (bool per cell) is the mask, None means all valid. Target rows are put north to south, longitude fastest.
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    import scipy.sparse as sp
+
+    if shutil.which("cdo") is None:
+        raise RuntimeError("remap_method cdo_weights needs the cdo command on PATH: conda install -c conda-forge cdo")
+    from loguru import logger as run_logger  # the pycmor run log (loguru); the module logger is stdlib logging
+
+    run_logger.info(
+        f"cdo gencon weights for {target}: " + ("unmasked" if valid is None else f"{int(valid.sum())} valid cells")
+    )
+    field = np.where(np.ones(full_lat.size, bool) if valid is None else valid, 0.0, np.nan)
+    with tempfile.TemporaryDirectory() as tmp:
+        _remap_write_cdo_source(f"{tmp}/src.nc", field, full_lat, full_lon)
+        cmd = ["cdo", "-f", "nc", "gencon," + target, f"{tmp}/src.nc", f"{tmp}/w.nc"]
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, text=True)
+        except subprocess.CalledProcessError as e:
+            raise RuntimeError(f"{' '.join(cmd)} failed: {e.stderr}") from e
+        with xr.open_dataset(f"{tmp}/w.nc", decode_times=False) as w:
+            w = w.load()
+    nx, ny = (int(n) for n in w["dst_grid_dims"].values)
+    scale = 180.0 / np.pi if "radian" in w["dst_grid_center_lat"].attrs.get("units", "radians") else 1.0
+    clat = w["dst_grid_center_lat"].values.reshape(ny, nx) * scale
+    clon = w["dst_grid_center_lon"].values.reshape(ny, nx) * scale
+    flip = clat[0, 0] < clat[-1, 0]  # cdo's regular lon-lat grids run south to north
+    # row of the north-to-south order of each destination index of the weights file
+    new = (np.arange(ny)[::-1] if flip else np.arange(ny))[:, None] * nx + np.arange(nx)
+    m = sp.csr_matrix(
+        (w["remap_matrix"].values[:, 0], (new.ravel()[w["dst_address"].values - 1], w["src_address"].values - 1)),
+        shape=(nx * ny, full_lat.size),
+    )
+    m.sum_duplicates()
+    rs = np.asarray(m.sum(axis=1)).ravel()
+    m = sp.diags(np.where(rs > 0, 1.0 / np.where(rs > 0, rs, 1.0), 0.0)) @ m  # fracarea sums are < 1 at partial cells
+    return m.tocsr(), (clat[::-1] if flip else clat)[:, 0], clon[0]
+
+
+def _remap_cdo_weights(full_lat, full_lon, target, valid=None):
+    """Conservative weights from the cdo command (gencon), cached in-process. Returns (csr, lat, lon).
+
+    valid: bool per source cell, the mask the weights are built on (None or all True: the unmasked grid); cached
+    per (grid, target, mask) without a cap (a run has few masks: see _remap_cdo_weights_method). The cache is
+    per process.
+    """
+    import hashlib
+
+    if valid is not None and valid.all():
+        valid = None
+    key = (
+        _remap_grid_key(full_lat, full_lon),
+        target,
+        None if valid is None else hashlib.sha1(np.packbits(valid).tobytes()).hexdigest(),
+    )
+    if key not in _REMAP_CDO_WEIGHTS:
+        _REMAP_CDO_WEIGHTS[key] = _remap_cdo_gencon(full_lat, full_lon, target, valid)
+    return _REMAP_CDO_WEIGHTS[key]
+
+
+def _remap_cdo_weights_method(values, full_lat, full_lon, target, na_thres, rule, valid=None):
+    """cdo gencon weights applied here. Returns (res (n, nlat, nlon) north to south, lat, lon).
+
+    The weights come from `cdo gencon` run as a command (no pycdo; _remap_cdo_weights) and are applied by
+    _remap_sparse_apply (dst = W (v valid) / W valid, masked like _remap_numpy). valid (bool per source cell, from
+    _remap_source) is the mask the weights are built on: the placed land cells of the LPJ-GUESS land variables, or
+    None (the full grid, unmasked) when remap_fill is set or the data cover the grid; so a run builds at most two
+    sets per grid and target. The mask comes from the rule and the cell placement, never from the data values:
+    cdo remapcon rebuilds its weights for every mask change between time steps, this method does not. A NaN at a
+    cell of the mask in any slice raises ValueError (set remap_fill, or use remap_method pycdo or numpy, which
+    handle missing values per time step). remap_na_thres is applied on the valid fraction of the unmasked cell
+    area, the same for every slice. remap_target_edges does not apply (cdo builds its own edges). Needs cdo
+    and scipy.
+    """
+    import warnings
+
+    if rule.get("remap_target_edges") not in (None, "midpoint"):
+        warnings.warn("remap_target_edges does not apply to remap_method cdo_weights (cdo builds its own edges)")
+    try:
+        import scipy.sparse  # noqa: F401
+    except ImportError as e:
+        raise ImportError("remap_method cdo_weights needs scipy") from e
+    if valid is not None and valid.all():
+        valid = None
+    bad = np.isnan(values) if valid is None else np.isnan(values[:, valid])
+    if bad.any():
+        raise ValueError(
+            f"cdo_weights: {int(bad.any(axis=0).sum())} cells of the mask have missing values in "
+            f"{int(bad.any(axis=1).sum())} of {values.shape[0]} slices (mask: "
+            + ("the full grid" if valid is None else f"land, {int(valid.sum())} cells")
+            + "); set remap_fill, or use remap_method pycdo or numpy, which handle missing values per time step"
+        )
+    w, rlat, rlon = _remap_cdo_weights(full_lat, full_lon, target, valid)
+    r = _remap_sparse_apply(w, values, 1.0 if valid is not None else na_thres, 1e-12)
+    if valid is not None and na_thres < 1.0:  # the weights drop masked cells, the fraction needs the full ones
+        w0 = _remap_cdo_weights(full_lat, full_lon, target)[0]
+        r = np.where(1.0 - w0 @ valid.astype("f8") <= na_thres, r, np.nan)
+    return r.reshape(values.shape[0], rlat.size, rlon.size), rlat, rlon
+
+
+def _remap_to_dataarray(data, cell, res, rlat, rlon):
+    """Rebuild the DataArray: leading dimensions and their coordinates back, (lat, lon) north to south,
+    attributes and encodings of the input."""
+    lead = data.shape[:-1]
+    out = xr.DataArray(
+        np.asarray(res).reshape(lead + (rlat.size, rlon.size)).astype(data.dtype),
+        dims=data.dims[:-1] + ("lat", "lon"),
+        coords={k: v for k, v in data.coords.items() if cell not in v.dims},
+        attrs=data.attrs,
+        name=data.name,
+    )
+    out = out.assign_coords(
+        lat=("lat", rlat, {"standard_name": "latitude", "units": "degrees_north"}),
+        lon=("lon", rlon, {"standard_name": "longitude", "units": "degrees_east"}),
+    )
+    out.attrs.pop("coordinates", None)
+    for k in out.coords:
+        if k in data.coords and k not in ("lat", "lon"):
+            out[k].encoding = dict(data[k].encoding)
+    return out
+
+
+def _remap_conservative_da(data, rule):
+    """remap_conservative for one DataArray (..., cell).
+
+    Source placement and options: _remap_source. Rule option remap_method (default pycdo) picks the
+    conservative remap from _REMAP_METHODS: pycdo (cdo remapcon), numpy (exact rectangle overlap
+    weights), cdo_weights (cdo gencon weights) or earthkit (MIR grid-box-average). Then _remap_to_dataarray rebuilds the DataArray.
+    """
+    method = rule.get("remap_method", "pycdo")
+    if method not in _REMAP_METHODS:
+        raise ValueError(f"remap_method {method!r} not supported: use one of {', '.join(_REMAP_METHODS)}")
+    data, cell, values, full_lat, full_lon, target, na_thres, valid = _remap_source(data, rule)
+    dump = _os.environ.get("PYCMOR_REMAP_DUMP")
+    if dump:  # debug: the exact array handed to the remap method
+        out = pathlib.Path(dump)
+        out.mkdir(parents=True, exist_ok=True)
+        out = out / f"{rule.get('name', 'remap')}.npz"
+        fill = rule.get("remap_fill")
+        np.savez(
+            out,
+            values=values,
+            full_lat=full_lat,
+            full_lon=full_lon,
+            target=str(target),
+            method=method,
+            remap_fill=np.nan if fill is None else fill,
+            na_thres=na_thres,
+            valid=np.ones(full_lat.size, bool) if valid is None else valid,  # all True: no mask (valid is None)
+            shape=np.array(values.shape),
+            dtype=np.array(str(values.dtype)),
+        )
+        logger.info(f"remap input dumped to {out}")
+    import resource
+    import time
+    import tracemalloc
+
+    from loguru import logger as run_logger  # the pycmor run log (loguru); the module logger is stdlib logging
+
+    # cost of the remap step: wall time, peak of the memory allocated in it (python and numpy; not cdo, a separate
+    # process), and the peak resident size so far of this process and of its largest child (cdo)
+    traced = tracemalloc.is_tracing()
+    if not traced:
+        tracemalloc.start()
+    tracemalloc.reset_peak()
+    t0 = time.perf_counter()
+    res, rlat, rlon = _REMAP_METHODS[method](values, full_lat, full_lon, target, na_thres, rule, valid)
+    seconds = time.perf_counter() - t0
+    peak = tracemalloc.get_traced_memory()[1]
+    if not traced:
+        tracemalloc.stop()
+    run_logger.info(
+        f"remap {rule.get('name', '?')} {method}: {values.shape[0]} slices, {seconds:.2f} s, "
+        f"peak allocated {peak / 2**20:.0f} MiB, max RSS process "
+        f"{resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**10:.0f} MiB, "
+        f"child {resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2**10:.0f} MiB"
+    )
+    return _remap_to_dataarray(data, cell, res, rlat, rlon)
+
+
+# ============================================================
+# ORCA grid (EC-Earth4: NEMO, SI3)
+# ============================================================
+
+# Cell corners of each point from the staggered grid: corner point and the
+# (dj, di) of the SW, SE, NE, NW corners (counterclockwise).
+_ORCA_CORNERS = {
+    "T": ("f", ((-1, -1), (-1, 0), (0, 0), (0, -1))),
+    "U": ("v", ((-1, 0), (-1, 1), (0, 1), (0, 0))),
+    "V": ("u", ((0, -1), (0, 0), (1, 0), (1, -1))),
+}
+
+
+def _orca_domain_fields(path, names):
+    """2D fields (y, x) of a NEMO domain file as float64, first time step."""
+    out = {}
+    with xr.open_dataset(path, decode_times=False) as ds:
+        for n in names:
+            v = ds[n]
+            if "time_counter" in v.dims:
+                v = v.isel(time_counter=0)
+            out[n] = np.asarray(v.values, dtype="f8")
+    return out
+
+
+def _orca_corners(glam, gphi, offsets):
+    """Corners (y, x, 4) from the corner point grid.
+
+    x is cyclic (no halo columns); one row south and one north are
+    extrapolated (land on ORCA grids). Corner longitudes are within 180
+    degrees of the first corner of the cell.
+    """
+    ny, nx = gphi.shape
+    lat = np.vstack([np.maximum(2.0 * gphi[0] - gphi[1], -90.0), gphi, np.minimum(2.0 * gphi[-1] - gphi[-2], 90.0)])
+    lon = np.vstack([glam[0], glam, glam[-1]])
+    jj = np.arange(ny)[:, None] + 1
+    ii = np.arange(nx)[None, :]
+    lat_b = np.stack([lat[jj + dj, (ii + di) % nx] for dj, di in offsets], axis=-1)
+    lon_b = np.stack([lon[jj + dj, (ii + di) % nx] for dj, di in offsets], axis=-1)
+    return lat_b, lon_b
+
+
+def _orca_geometry(rule, shape):
+    """Centres and corners (double precision) at the rule's orca_point."""
+    path = rule.get("orca_domain")
+    if not path:
+        raise ValueError("ORCA grid: rule option orca_domain (domain_cfg.nc) not set")
+    point = str(rule.get("orca_point", "T")).upper()
+    if point not in _ORCA_CORNERS:
+        raise ValueError(f"ORCA grid: orca_point {point!r} not supported ({sorted(_ORCA_CORNERS)})")
+    cp, offsets = _ORCA_CORNERS[point]
+    p = point.lower()
+    f = _orca_domain_fields(path, [f"glam{p}", f"gphi{p}", f"glam{cp}", f"gphi{cp}"])
+    lat, lon = f[f"gphi{p}"], f[f"glam{p}"]
+    if lat.shape != tuple(shape):
+        raise ValueError(f"ORCA grid: domain {lat.shape} does not match data (j, i) {tuple(shape)}")
+    lat_b, lon_b = _orca_corners(f[f"glam{cp}"], f[f"gphi{cp}"], offsets)
+    lon_b = lon[..., None] + (lon_b - lon[..., None] + 180.0) % 360.0 - 180.0
+    return lat, lon, lat_b, lon_b
+
+
+def orca_grid(data, rule):
+    """NEMO or SI3 field (..., y, x) to the CMOR curvilinear form (..., j, i).
+
+    latitude and longitude (2D, double precision) come from the domain file in
+    rule option orca_domain, at the point in orca_point (T, U or V; default T);
+    the file nav_lat/nav_lon go. Corners follow in orca_vertices, before
+    save_dataset. Runs before map_dimensions, which would take y and x for
+    latitude and longitude axes.
+    """
+    if not {"y", "x"} <= set(data.dims):
+        return data
+    lat, lon, _, _ = _orca_geometry(rule, (data.sizes["y"], data.sizes["x"]))
+    out = data.drop_vars([c for c in ("nav_lat", "nav_lon") if c in data.coords])
+    out = out.rename({"y": "j", "x": "i"})
+    out = out.assign_coords(
+        latitude=(
+            ("j", "i"),
+            lat,
+            {"standard_name": "latitude", "units": "degrees_north", "bounds": "vertices_latitude"},
+        ),
+        longitude=(
+            ("j", "i"),
+            lon,
+            {"standard_name": "longitude", "units": "degrees_east", "bounds": "vertices_longitude"},
+        ),
+    )
+    out.attrs.pop("coordinates", None)
+    out.encoding.pop("coordinates", None)
+    return out
+
+
+def orca_vertices(data, rule):
+    """Add vertices_latitude/longitude (j, i, vertices) to an orca_grid field.
+
+    Returns a Dataset (a DataArray cannot hold the vertices dimension); place
+    it right before save_dataset. No-op without j and i dimensions.
+    """
+    ds = data.to_dataset() if isinstance(data, xr.DataArray) else data
+    if not {"j", "i"} <= set(ds.dims):
+        return data
+    _, _, lat_b, lon_b = _orca_geometry(rule, (ds.sizes["j"], ds.sizes["i"]))
+    ds["vertices_latitude"] = (("j", "i", "vertices"), lat_b)
+    ds["vertices_longitude"] = (("j", "i", "vertices"), lon_b)
+    for v in ("vertices_latitude", "vertices_longitude"):
+        ds[v].encoding["_FillValue"] = None
+    return ds
+
+
+def orca_cell_area(data, rule):
+    """Cell area e1*e2 (y, x) at orca_point (default T) from the domain file.
+
+    Takes the Dataset of load_gridfile (grid_file: the domain file). Defined
+    on every cell, land included.
+    """
+    p = str(rule.get("orca_point", "T")).lower()
+    e1, e2 = data[f"e1{p}"], data[f"e2{p}"]
+    if "time_counter" in e1.dims:
+        e1, e2 = e1.isel(time_counter=0, drop=True), e2.isel(time_counter=0, drop=True)
+    area = (e1.astype("f8") * e2.astype("f8")).drop_vars([c for c in e1.coords if c not in ("y", "x")])
+    area.attrs = {"units": "m2", "standard_name": "cell_area"}
+    area.name = rule.model_variable
+    return area

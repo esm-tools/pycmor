@@ -7,7 +7,13 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-from pycmor.std_lib.files import file_timespan_tail, get_offset, save_dataset, split_data_timespan
+from pycmor.std_lib.files import (
+    _normalise_vertices_naming,
+    file_timespan_tail,
+    get_offset,
+    save_dataset,
+    split_data_timespan,
+)
 
 
 @pytest.mark.parametrize(
@@ -128,6 +134,26 @@ def test_split_data_timespan():
             assert len(set(chunk.time.dt.month.values)) == 12
 
 
+def test_split_data_timespan_uses_time_bounds():
+    # XIOS-style: mid-period stamps with bounds, one Nov-Oct file; the last month must not spill.
+    rule = Mock()
+    rule.data_request_variable.table_header.approx_interval = "30"
+    rule.adjust_timestamp = None
+    rule.get = Mock(return_value=False)
+    starts = xr.cftime_range("2020-11-01", periods=13, freq="MS", calendar="standard")
+    bnds = np.stack([starts.values[:-1], starts.values[1:]], axis=1)
+    mid = [a + (b - a) / 2 for a, b in bnds]
+    ds = xr.Dataset(
+        {"tas": (("time",), np.arange(12.0)), "time_bnds": (("time", "bnds"), bnds)},
+        coords={"time": ("time", mid, {"bounds": "time_bnds"})},
+    )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        ds.to_netcdf(f"{tmpdir}/x_2020-2021.nc")
+        rule.inputs = [Mock(files=[f"{tmpdir}/x_2020-2021.nc"])]
+        chunks = split_data_timespan(ds[["tas"]], rule)
+    assert len(chunks) == 1 and chunks[0].time.size == 12
+
+
 def test_save_dataset(mocker):
     # Create a mock for _pycmor_cfg that returns required values
     mock_cfg = mocker.Mock()
@@ -227,3 +253,16 @@ def test_save_dataset(mocker):
 
         # file-timespan is 6MS, so 2 years data should be split into 4 files
         assert nfiles == 4, f"Expected 4 files, found {nfiles}"
+
+
+def test_curvilinear_bounds_named_vertices():
+    ds = xr.Dataset(
+        {"tos": (("j", "i"), np.ones((2, 3)))},
+        coords={
+            "latitude": (("j", "i"), np.zeros((2, 3)), {"bounds": "latitude_bnds"}),
+            "latitude_bnds": (("j", "i", "nv"), np.zeros((2, 3, 4))),
+        },
+    )
+    out = _normalise_vertices_naming(ds)
+    assert out["vertices_latitude"].dims == ("j", "i", "vertices")
+    assert out["latitude"].attrs["bounds"] == "vertices_latitude"
