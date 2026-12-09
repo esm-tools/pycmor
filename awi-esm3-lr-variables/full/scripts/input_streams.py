@@ -14,6 +14,7 @@ import multiprocessing
 import os
 from pathlib import Path
 import pickle
+import warnings
 
 import cftime
 import netCDF4
@@ -210,13 +211,20 @@ def prefetch_headers(paths, workers=16):
     keys = {path: k for path, _, k in todo}
     # fork: the children inherit this module under its loaded name, and the
     # planner holds no open NetCDF/HDF5 handles at this point.
-    with ProcessPoolExecutor(max(1, workers), mp_context=multiprocessing.get_context('fork')) as pool:
-        for path, found in pool.map(_read_for_prefetch, [p for p, _, _ in todo], [m for _, m, _ in todo],
-                                    chunksize=1):
-            for kind, value in found.items():
-                if value is not None:
-                    _PRELOADED[keys[path][kind]] = value
-                    _to_disk(keys[path][kind], value)
+    with warnings.catch_warnings():
+        # Python 3.12 warns about fork() in a threaded process from inside
+        # os.fork(), before the after-fork hooks run. loguru, which pycmor sends
+        # warnings to, still holds its handler lock then, so showing the
+        # warning deadlocks (always under unittest, which shows it).
+        warnings.filterwarnings('ignore', message=r'.*use of fork\(\) may lead to deadlocks',
+                                category=DeprecationWarning)
+        with ProcessPoolExecutor(max(1, workers), mp_context=multiprocessing.get_context('fork')) as pool:
+            for path, found in pool.map(_read_for_prefetch, [p for p, _, _ in todo], [m for _, m, _ in todo],
+                                        chunksize=1):
+                for kind, value in found.items():
+                    if value is not None:
+                        _PRELOADED[keys[path][kind]] = value
+                        _to_disk(keys[path][kind], value)
     return len(todo)
 
 
