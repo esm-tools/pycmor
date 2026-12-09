@@ -1,5 +1,5 @@
 # OIFS surface variables for any EC-Earth4 run (XIOS, reduced Gaussian):
-# run.sh run oifs_core <exp>; input <exp output>/<leg>/oifs/<exp>_atm_cmip6_1m_*.nc
+# run.sh run oifs_predictions <exp>; input <exp output>/<leg>/oifs/<exp>_atm_cmip6_1m_*.nc
 # and _1d_*.nc, all legs found. Rendered by run.sh; @...@ from its environment.
 # mon tas, pr, psl, tasmax, tasmin; day tas, tasmax, tasmin. Day tas assumes
 # daily means in the 1d file.
@@ -71,6 +71,8 @@ inherit:
   time_dimname: time_counter
   calendar: gregorian
   qc_enabled: false
+  # One output file per source file: a forecast year (e.g. Nov-Oct) stays one file, not split at Dec 31.
+  file_timespan: file_native
   output_directory: "@OUT@"
 
 rules:

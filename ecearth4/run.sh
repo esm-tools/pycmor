@@ -10,7 +10,7 @@
 # no pycdo) or earthkit (MIR grid-box-average through earthkit-geo, F<n> targets only; MIR_CACHE_PATH, default
 # $WORK/cache/mir).
 # ACTIVITY_ID, EXPERIMENT_ID, VARIANT_LABEL (env vars, default CMIP, historical, r1i1p1f1) and LEG (leg folder
-# glob, default *) fill @ACTIVITY@, @EXPERIMENT@, @VARIANT@, @LEG@ (oifs_core).
+# glob, default *) fill @ACTIVITY@, @EXPERIMENT@, @VARIANT@, @LEG@ (oifs_predictions).
 # Rule options and PYCMOR_REMAP_DUMP (debug dump of the remap input): ecearth4/README.md, _remap_conservative_da.
 set -euo pipefail
 

@@ -1,7 +1,7 @@
 # EC-Earth4 CMORization cases (MN5)
 
 `run.sh plan|run <case> [<exp>]` renders `<case>.yaml.in` and runs `pycmor process` on it.
-Cases: `nemo_core`, `oifs_core` (core variables), `nemo_repro`, `oifs_repro` (issue-332 repro, section 4),
+Cases: `nemo_core`, `oifs_predictions` (core variables), `nemo_repro`, `oifs_repro` (issue-332 repro, section 4),
 `lpjg_carbon`, `lpjg_yearly` (LPJ-GUESS, section 1 step 7). Settings: `settings.example`
 (copy it to `ecearth4/ecearth4.env`, which git ignores). Run `run.sh` on a compute or interactive node
 (heavy work is killed on the login nodes).
@@ -36,7 +36,7 @@ Sample data layout: `<ECE4_SAMPLES_ROOT>/samples/abxi/output/<leg>/{nemo,oifs}/a
    `samples/abxi/domain_cfg.nc` (eORCA1), so the file must be there.
 3. Check the paths: `ecearth4/run.sh plan nemo_core abxi`
 4. Run the NEMO test: `ecearth4/run.sh run nemo_core abxi` (or submit it with `hpc submit`).
-5. Run the OIFS test: `ecearth4/run.sh run oifs_core abxi` (same options; no domain file needed).
+5. Run the OIFS test: `ecearth4/run.sh run oifs_predictions abxi` (same options; no domain file needed).
    The input is `*/oifs/abxi_atm_cmip6_{1m,1d}_*.nc` (reduced Gaussian, regridded to a regular
    256 x 512 grid by `reduced_to_regular`).
 6. Check the remapping: `pixi run python ecearth4/check_remap.py abxi <ECE4_SAMPLES_ROOT>`
@@ -75,10 +75,10 @@ Same steps, with these differences:
   `NEMO_DOMAIN` commented out in `ecearth4.env`: it would override it.
 - **Experiment name**: the file names must start with the experiment name, in the `nemo/` and
   the `oifs/` folders (`abx2_oce_1m_T_*.nc`, `abx2_atm_cmip6_1m_*.nc`), because the patterns in
-  `nemo_core.yaml.in` and `oifs_core.yaml.in` use `@EXP@`. A mismatch gives
+  `nemo_core.yaml.in` and `oifs_predictions.yaml.in` use `@EXP@`. A mismatch gives
   `OSError: no files to open` (the abx2 OIFS files must be renamed from `abxi_atm_*` too).
 - **OIFS grid**: TL63 is regridded to a regular 64 x 128 grid (N32, not 256 x 512).
-  `oifs_core.yaml.in` still sets the abxi values (`grid_label` g114, "N128", `nominal_resolution`
+  `oifs_predictions.yaml.in` still sets the abxi values (`grid_label` g114, "N128", `nominal_resolution`
   "100 km"), so these labels are also provisional. `g210` in the EMD (regular Gaussian,
   128 x 64) is the matching grid cell, but is not used yet.
 - **Grid labels (provisional)**: the EMD has no ORCA2 grid, so `nemo_core.yaml.in` still sets
@@ -90,21 +90,21 @@ Same steps, with these differences:
 Results (1990, rc 0), for abxi and abx2:
 - `nemo_core`: `areacello`, `tos`, `thetao`, `tauuo`, `siconc` (monthly).
 - `nemo_repro`, `oifs_repro` (issue-332 repro cases): see section 4 (ran for abx4 only).
-- `oifs_core`: `tas` (daily `tavg`, `tmax`, `tmin`; monthly `tavg`, `tmaxavg`, `tminavg`), `pr`, `psl`
+- `oifs_predictions`: `tas` (daily `tavg`, `tmax`, `tmin`; monthly `tavg`, `tmaxavg`, `tminavg`), `pr`, `psl`
   (monthly). The reduced-to-regular remapping preserves the global means (checked on `tas`, `psl`, `pr`).
 
 ## 3. abx3 (TCO atmosphere)
 
 Octahedral reduced Gaussian grid (TCO79): 28480 cells, 160 latitude rows of 20 to 336 points. The OIFS
-test (`ecearth4/run.sh run oifs_core abx3`) regrids it to a regular 160 x 336 grid (the longitudes
+test (`ecearth4/run.sh run oifs_predictions abx3`) regrids it to a regular 160 x 336 grid (the longitudes
 follow the longest row, so not N80's 320).
 
 - **Layout**: `samples/abx3/output/<leg>/{nemo,oifs}/abx3_*.nc` (`001`), with the OIFS files named
   `abx3_atm_cmip6_*.nc`, as for abx2.
-- **Result** (1990, rc 0): the same 8 `oifs_core` files as abxi. `check_remap.py abx3` passes
+- **Result** (1990, rc 0): the same 8 `oifs_predictions` files as abxi. `check_remap.py abx3` passes
   (latitudes at the Gaussian values, global means within 1.1e-4, pattern within 0.08 sd).
   `check_interp.py` and `check_cdo.py` pass too.
-- **Labels (provisional)**: `oifs_core.yaml.in` has the abxi values (`g114`, "N128", "100 km"),
+- **Labels (provisional)**: `oifs_predictions.yaml.in` has the abxi values (`g114`, "N128", "100 km"),
   which do not match this grid.
 
 ## 4. abx4 (reproducibility test: new XIOS templates and output-prediction.yml)
@@ -168,7 +168,7 @@ are matched with the file coordinates first). Each run logs the largest shift (a
 
 `reduced_to_regular` uses the same option: it then takes the output latitudes from the exact Gaussian grid under the
 same condition (and logs `OIFS latitudes snapped to exact N<n> Gaussian: max shift ...`); it is set in
-`oifs_core.yaml.in` and `oifs_repro.yaml.in`. The interpolation runs along rows only, so the values do not change;
+`oifs_predictions.yaml.in` and `oifs_repro.yaml.in`. The interpolation runs along rows only, so the values do not change;
 only `lat` (and the bounds and areas derived from it later) does. On abx4 the 15 OIFS repro variables are
 bit-identical, with `lat` moved by up to 1.22e-4 deg and `lat_bnds` by up to 1.9e-4 deg. Non-Gaussian rows keep the
 file latitudes.

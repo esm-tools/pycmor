@@ -80,7 +80,7 @@ BOXES = [
             "env_mn5.sh: pixi env, cdo, DReq metadata"
             + GAP
             + "run.sh plan|run <case> <exp>: renders <case>.yaml.in, runs pycmor process",
-            "cases: nemo_core, oifs_core, nemo_repro, oifs_repro, lpjg_carbon, lpjg_yearly"
+            "cases: nemo_core, oifs_predictions, nemo_repro, oifs_repro, lpjg_carbon, lpjg_yearly"
             + GAP
             + "checks: check_remap.py, check_interp.py, check_cdo.py (reduced to regular)",
             "remap_conservative (LPJ-GUESS): pycdo (default), numpy or cdo_weights"

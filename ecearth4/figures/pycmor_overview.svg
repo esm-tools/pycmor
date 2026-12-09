@@ -3129,7 +3129,7 @@ z
     </g>
    </g>
    <g id="text_30">
-    <!-- cases: nemo_core, oifs_core, nemo_repro, oifs_repro, lpjg_carbon, lpjg_yearly      checks: check_remap.py, check_interp.py, check_cdo.py (reduced to regular) -->
+    <!-- cases: nemo_core, oifs_predictions, nemo_repro, oifs_repro, lpjg_carbon, lpjg_yearly      checks: check_remap.py, check_interp.py, check_cdo.py (reduced to regular) -->
     <g transform="translate(57.154 419.4) scale(0.086 -0.086)">
      <defs>
       <path id="DejaVuSans-49" d="M 2375 4863 
