@@ -3018,17 +3018,24 @@ def file_timespan_tail(rule):
     except AttributeError:
         # in python3.9, xarray does not have coders
         options = {"use_cftime": True}
+    bound_ends = []
     for _input in rule.inputs:
         for f in sorted(_input.files):
             ds = xr.open_dataset(str(f), **options)
             time_label = get_time_label(ds)
             if time_label:
-                times.append(ds[time_label].values[-1])
+                # With bounds (XIOS stamps mid-period) the file ends at the last upper bound; the last
+                # stamp would cut off the file's own last record into a one-step file.
+                bnds = ds[time_label].attrs.get("bounds")
+                if bnds in ds.variables:
+                    bound_ends.append(ds[bnds].values[-1, -1])
+                else:
+                    times.append(ds[time_label].values[-1])
     offset = get_offset(rule)
-    if offset is not None:
+    if offset is not None and times:
         times = xr.CFTimeIndex(times) + offset
         times = list(times.values)
-    return times
+    return sorted(times + bound_ends)
 
 
 def split_data_timespan(ds, rule):
