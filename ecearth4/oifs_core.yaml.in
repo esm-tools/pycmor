@@ -58,9 +58,9 @@ inherit:
   remap_snap_source: true
   source_id: EC-Earth4
   institution_id: EC-Earth-Consortium
-  activity_id: CMIP
-  experiment_id: historical
-  variant_label: r1i1p1f1
+  activity_id: @ACTIVITY@
+  experiment_id: @EXPERIMENT@
+  variant_label: @VARIANT@
   parent_experiment_id: piControl
   parent_activity_id: CMIP
   parent_time_units: "days since 1850-01-01"
@@ -77,21 +77,21 @@ rules:
   - name: tas_mon
     inputs:
       - path: "@OUTPUT@"
-        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1m_*.nc"
     compound_name: atmos.tas.tavg-h2m-hxy-u.mon.glb
     model_variable: tas
     pipelines: [oifs_reduced]
   - name: pr_mon
     inputs:
       - path: "@OUTPUT@"
-        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1m_*.nc"
     compound_name: atmos.pr.tavg-u-hxy-u.mon.glb
     model_variable: pr
     pipelines: [oifs_reduced]
   - name: psl_mon
     inputs:
       - path: "@OUTPUT@"
-        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1m_*.nc"
     compound_name: atmos.psl.tavg-u-hxy-u.mon.glb
     model_variable: psl
     pipelines: [oifs_reduced]
@@ -100,21 +100,21 @@ rules:
   - name: tasmax_mon
     inputs:
       - path: "@OUTPUT@"
-        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1m_*.nc"
     compound_name: atmos.tas.tmaxavg-h2m-hxy-u.mon.glb
     model_variable: tasmax
     pipelines: [oifs_reduced]
   - name: tasmin_mon
     inputs:
       - path: "@OUTPUT@"
-        pattern: "*/oifs/@EXP@_atm_cmip6_1m_*.nc"
+        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1m_*.nc"
     compound_name: atmos.tas.tminavg-h2m-hxy-u.mon.glb
     model_variable: tasmin
     pipelines: [oifs_reduced]
   - name: tas_day
     inputs:
       - path: "@OUTPUT@"
-        pattern: "*/oifs/@EXP@_atm_cmip6_1d_*.nc"
+        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1d_*.nc"
     compound_name: atmos.tas.tavg-h2m-hxy-u.day.glb
     model_variable: tas
     pipelines: [oifs_reduced]
@@ -122,7 +122,7 @@ rules:
   - name: tasmax_day
     inputs:
       - path: "@OUTPUT@"
-        pattern: "*/oifs/@EXP@_atm_cmip6_1d_*.nc"
+        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1d_*.nc"
     compound_name: atmos.tas.tmax-h2m-hxy-u.day.glb
     model_variable: tasmax
     daily_statistic: true
@@ -130,7 +130,7 @@ rules:
   - name: tasmin_day
     inputs:
       - path: "@OUTPUT@"
-        pattern: "*/oifs/@EXP@_atm_cmip6_1d_*.nc"
+        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1d_*.nc"
     compound_name: atmos.tas.tmin-h2m-hxy-u.day.glb
     model_variable: tasmin
     daily_statistic: true

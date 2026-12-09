@@ -9,6 +9,8 @@
 # numpy (exact lat/lon-rectangle weights in numpy) or cdo_weights (weights of the cdo gencon command applied here,
 # no pycdo) or earthkit (MIR grid-box-average through earthkit-geo, F<n> targets only; MIR_CACHE_PATH, default
 # $WORK/cache/mir).
+# ACTIVITY_ID, EXPERIMENT_ID, VARIANT_LABEL (env vars, default CMIP, historical, r1i1p1f1) and LEG (leg folder
+# glob, default *) fill @ACTIVITY@, @EXPERIMENT@, @VARIANT@, @LEG@ (oifs_core).
 # Rule options and PYCMOR_REMAP_DUMP (debug dump of the remap input): ecearth4/README.md, _remap_conservative_da.
 set -euo pipefail
 
@@ -58,7 +60,9 @@ render() {
         -e "s|@SAMPLES@|$SAMPLES|g" -e "s|@ROOT@|$ROOT|g" -e "s|@SOURCE@|$SOURCE|g" -e "s|@OUT@|$OUT|g" \
         -e "s|@REMAP_METHOD@|${REMAP_METHOD:-pycdo}|g"  -e "s|@EXP@|$EXP|g" -e "s|@OUTPUT@|$OUTPUT|g" \
         -e "s|@NEMO_DOMAIN_DIR@|$(dirname "${NEMO_DOMAIN:-.}")|g" -e "s|@NEMO_DOMAIN_NAME@|$(basename "${NEMO_DOMAIN:-.}")|g" \
-        -e "s|@NEMO_DOMAIN@|$NEMO_DOMAIN|g" "$TEMPLATE"
+        -e "s|@NEMO_DOMAIN@|$NEMO_DOMAIN|g" -e "s|@ACTIVITY@|${ACTIVITY_ID:-CMIP}|g" \
+        -e "s|@EXPERIMENT@|${EXPERIMENT_ID:-historical}|g" -e "s|@VARIANT@|${VARIANT_LABEL:-r1i1p1f1}|g" \
+        -e "s|@LEG@|${LEG:-*}|g" "$TEMPLATE"
 }
 
 if [ ! -d "$SAMPLES" ]; then
