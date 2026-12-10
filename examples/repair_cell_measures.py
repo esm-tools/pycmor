@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Give the published HR ocean products on g131/g132 their cell_measures back (pycmor 69385b3e).
+"""Give the published HR ocean products on g131/g132 their cell_measures back (pycmor 47f282c1).
 
 DKRZ's QA of 1pctCO2 (2026-12-10) found no cell_measures on tauuo, tauvo,
 difmxylo, hfx and hfy:
 
 - g132 (FESOM elements): repair_hr_review.py removed it on 2026-12-01, as no
   cell measure was published on that grid. 69385b3e adds one, the fx rule
-  areacello_elem, so these files point at it again ("area: areacello"; there
+  areacello_elem (in cap7_ocean since 47f282c1), so these files point at it again ("area: areacello"; there
   is no volcello on g132).
 - g131 (0.5 degree): b77ab92e also stripped it from the regridded twins of
   those rules, so everything written from 1 Dec on (1pctCO2 1980-1999) lost
@@ -43,7 +43,7 @@ from pathlib import Path
 import netCDF4 as nc
 
 TAG = "repair_cell_measures"
-CODE = "69385b3e"
+CODE = "47f282c1"
 # cell_measures of the Data Request for each product (frequency, variable,
 # branding), as pycmor writes them before restricting them to the grid.
 WANTED = {
