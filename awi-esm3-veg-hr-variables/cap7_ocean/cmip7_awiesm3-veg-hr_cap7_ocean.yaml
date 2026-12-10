@@ -169,6 +169,21 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # areacello on the elements (g132), from FESOM's own element areas, so
+  # tauuo, tauvo, difmxylo, hfx and hfy on g132 have a cell measure (DKRZ QA
+  # of 1pctCO2, 2026-12-10). Here and not in core_ocean, because a tier may
+  # hold only one rule per compound name and core_ocean has the g130 one.
+  - name: fx_areacello_elem_pipeline
+    steps:
+      - pycmor.std_lib.cell_measures.load_gridfile
+      - pycmor.std_lib.cell_measures.compute_areacello_elements
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
 inherit:
   # Write-perf defaults rolled out from HR atm core bench:
   netcdf_write_scheduler: synchronous
@@ -208,6 +223,19 @@ inherit:
   parent_experiment_id: no parent
   calendar: proleptic_gregorian
 rules:
+  - name: areacello_elem
+    grid_label: g132
+    grid_cell_measures: {}
+    grid: "FESOM 2.7 DARS unstructured mesh, element (triangle) centres (6229020 elements)"
+    inputs:
+      - path: *mp
+        pattern: mesh.nc
+    compound_name: ocean.areacello.ti-u-hxy-u.fx.glb
+    model_variable: areacello
+    elem_area_file: /work/ab0246/a270092/input/fesom2/dars2/fesom.mesh.diag.nc
+    pipelines:
+      - fx_areacello_elem_pipeline
+
   # ============================================================
   # Part 1: Daily tossq — square of sea surface temperature
   # ============================================================

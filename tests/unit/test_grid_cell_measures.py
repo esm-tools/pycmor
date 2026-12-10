@@ -92,3 +92,16 @@ def test_hr_element_grid_rules_point_at_the_element_areacello():
                 (fx if r["compound_name"].startswith("ocean.areacello.") else on_g132).append(r)
     assert len(fx) == 1 and fx[0]["elem_area_file"].endswith("fesom.mesh.diag.nc")
     assert on_g132 and all(r.get("grid_cell_measures") == {"area": "areacello"} for r in on_g132)
+
+
+def test_hr_tiers_hold_one_rule_per_compound_name():
+    """The CMORizer refuses a tier with two rules for one compound name (cli147: areacello_elem)."""
+    from collections import Counter
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[2] / "awi-esm3-veg-hr-variables"
+    for tier in root.glob("*/cmip7_awiesm3-veg-hr_*.yaml"):
+        names = Counter(r.get("compound_name") for r in yaml.safe_load(tier.read_text()).get("rules") or [])
+        assert not [n for n, k in names.items() if k > 1], tier.name
