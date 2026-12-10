@@ -64,6 +64,41 @@ def compute_areacello(data, rule):
     return result
 
 
+def compute_areacello_elements(data, rule):
+    """Ocean cell area on the elements (triangles) of an unstructured mesh.
+
+    FESOM keeps node and element areas apart: ``mesh.nc`` (``data``, from
+    :func:`load_gridfile`) has the node areas, the element areas are
+    ``elem_area`` in the model's ``fesom.mesh.diag.nc``, named by
+    ``rule.elem_area_file``. The result is on dim ``elem``, so
+    save_dataset gives it the element centres and vertices from
+    ``rule.grid_file`` like every other element-grid field.
+    """
+    path = rule.get("elem_area_file")
+    if not path:
+        raise ValueError("Rule must specify 'elem_area_file' (FESOM fesom.mesh.diag.nc) for element areas")
+    with xr.open_dataset(path) as diag:
+        if "elem_area" not in diag:
+            raise ValueError(f"{path} has no elem_area")
+        area = diag["elem_area"].load()
+    n_triags = data.sizes.get("ntriags")
+    if n_triags is not None and area.size != n_triags:
+        raise ValueError(f"{path}: {area.size} element areas, but the mesh has {n_triags} triangles")
+    result = xr.DataArray(
+        np.asarray(area.values, dtype=np.float64),
+        dims=("elem",),
+        name=rule.model_variable,
+        attrs={
+            "units": "m2",
+            "standard_name": "cell_area",
+            "long_name": "Ocean Grid-Cell Area",
+            "cell_methods": "area: sum",
+        },
+    )
+    logger.info(f"areacello on {area.size} elements from {path}, total {result.sum().item():.6e} m2")
+    return result
+
+
 def compute_areacella(data, rule):
     """Atmospheric grid-cell area from lat/lon coordinates.
 

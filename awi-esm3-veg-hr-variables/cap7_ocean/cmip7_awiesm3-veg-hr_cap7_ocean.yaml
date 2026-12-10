@@ -265,7 +265,7 @@ rules:
   # FESOM outputs utemp = u * T [m/s * degC]; scale by FESOM vcpw = rho_0*cp = 4.2e6 → W m-2.
   - name: hfx
     grid_label: g132
-    grid_cell_measures: {}  # nothing is published on the element grid
+    grid_cell_measures: {area: areacello}  # areacello_elem in core_ocean; no volcello on g132
     grid: "FESOM 2.7 DARS unstructured mesh, element (triangle) centres (6229020 elements)"
     inputs:
       - path: *dp
@@ -294,7 +294,7 @@ rules:
 
   - name: hfxint
     grid_label: g132
-    grid_cell_measures: {}  # nothing is published on the element grid
+    grid_cell_measures: {area: areacello}  # areacello_elem in core_ocean; no volcello on g132
     grid: "FESOM 2.7 DARS unstructured mesh, element (triangle) centres (6229020 elements)"
     inputs:
       - path: *dp
@@ -318,7 +318,7 @@ rules:
 
   - name: hfy
     grid_label: g132
-    grid_cell_measures: {}  # nothing is published on the element grid
+    grid_cell_measures: {area: areacello}  # areacello_elem in core_ocean; no volcello on g132
     grid: "FESOM 2.7 DARS unstructured mesh, element (triangle) centres (6229020 elements)"
     inputs:
       - path: *dp
@@ -344,7 +344,7 @@ rules:
 
   - name: hfyint
     grid_label: g132
-    grid_cell_measures: {}  # nothing is published on the element grid
+    grid_cell_measures: {area: areacello}  # areacello_elem in core_ocean; no volcello on g132
     grid: "FESOM 2.7 DARS unstructured mesh, element (triangle) centres (6229020 elements)"
     inputs:
       - path: *dp

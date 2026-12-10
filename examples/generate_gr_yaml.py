@@ -325,9 +325,13 @@ def main():
         # A rule naming its own native grid would beat the g131 in inherit: the
         # tauuo, tauvo and difmxylo g132 rules wrote regridded data to the native
         # file's path, so the last tier to finish decided what was published,
-        # and g131 was never written.
+        # and g131 was never written. The same goes for the measures of that
+        # grid: ``grid_cell_measures: {}`` on the g132 rules stripped
+        # cell_measures from their g131 output too (1pctCO2 1980-1999), where
+        # areacello and volcello are published.
         r.pop("grid_label", None)
         r.pop("grid", None)
+        r.pop("grid_cell_measures", None)
         if set(r.get("pipelines") or []) & swapped_pls:
             if inject_ocean_ref(r):
                 n_refs += 1

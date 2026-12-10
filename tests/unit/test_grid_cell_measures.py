@@ -58,3 +58,37 @@ def test_grid_without_published_measures_writes_neither_attribute():
     ds = saved("area: areacello volume: volcello", grid_label="g238", grid_cell_measures={})
     assert "cell_measures" not in ds["tas"].attrs
     assert "external_variables" not in ds.attrs
+
+
+def test_element_areacello_comes_from_elem_area_on_the_elem_dim(tmp_path):
+    import pytest
+
+    from pycmor.std_lib.cell_measures import compute_areacello_elements
+
+    diag = tmp_path / "fesom.mesh.diag.nc"
+    xr.Dataset({"elem_area": ("elem", np.array([1.0e6, 2.0e6, 3.0e6]))}).to_netcdf(diag)
+    mesh = xr.Dataset({"triag_nodes": (("ntriags", "Three"), np.ones((3, 3), dtype="int32"))})
+    rule = StubRule("", elem_area_file=str(diag))
+    rule.model_variable = "areacello"
+    area = compute_areacello_elements(mesh, rule)
+    assert area.dims == ("elem",) and area.name == "areacello"
+    assert area.attrs["units"] == "m2" and area.attrs["standard_name"] == "cell_area"
+    np.testing.assert_array_equal(area.values, [1.0e6, 2.0e6, 3.0e6])
+    # the areas must belong to this mesh
+    with pytest.raises(ValueError, match="4 triangles"):
+        compute_areacello_elements(mesh.isel(ntriags=[0, 1, 2, 2]), rule)
+
+
+def test_hr_element_grid_rules_point_at_the_element_areacello():
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[2] / "awi-esm3-veg-hr-variables"
+    on_g132, fx = [], []
+    for tier in root.glob("*/cmip7_awiesm3-veg-hr_*.yaml"):
+        for r in yaml.safe_load(tier.read_text()).get("rules") or []:
+            if r.get("grid_label") == "g132":
+                (fx if r["compound_name"].startswith("ocean.areacello.") else on_g132).append(r)
+    assert len(fx) == 1 and fx[0]["elem_area_file"].endswith("fesom.mesh.diag.nc")
+    assert on_g132 and all(r.get("grid_cell_measures") == {"area": "areacello"} for r in on_g132)

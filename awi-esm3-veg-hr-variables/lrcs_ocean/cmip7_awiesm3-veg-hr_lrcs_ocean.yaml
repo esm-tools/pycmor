@@ -1033,7 +1033,7 @@ rules:
   # difmxylo — momentum XY Laplacian diffusivity (Av from namelist.io)
   - name: difmxylo
     grid_label: g132
-    grid_cell_measures: {}  # nothing is published on the element grid
+    grid_cell_measures: {area: areacello}  # areacello_elem in core_ocean; no volcello on g132
     grid: "FESOM 2.7 DARS unstructured mesh, element (triangle) centres (6229020 elements)"
     inputs:
       - path: *dp
@@ -1085,7 +1085,7 @@ rules:
     pipelines:
       - decadal_pipeline
     grid_label: g132
-    grid_cell_measures: {}  # nothing is published on the element grid
+    grid_cell_measures: {area: areacello}  # areacello_elem in core_ocean; no volcello on g132
     grid: "FESOM 2.7 DARS unstructured mesh, element (triangle) centres (6229020 elements)"
     inputs:
       - path: *dp
@@ -1103,7 +1103,7 @@ rules:
     pipelines:
       - decadal_pipeline
     grid_label: g132
-    grid_cell_measures: {}  # nothing is published on the element grid
+    grid_cell_measures: {area: areacello}  # areacello_elem in core_ocean; no volcello on g132
     grid: "FESOM 2.7 DARS unstructured mesh, element (triangle) centres (6229020 elements)"
     inputs:
       - path: *dp

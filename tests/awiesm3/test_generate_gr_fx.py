@@ -87,6 +87,7 @@ rules:
   - name: tauuo
     grid_label: g132
     grid: FESOM element centres
+    grid_cell_measures: {{}}
     inputs:
       - path: {data}
         pattern: tx_sur\\.fesom\\.1850\\.nc
@@ -102,6 +103,8 @@ rules:
     rule = out["rules"][0]
     assert rule["name"] == "tauuo"
     assert "grid_label" not in rule and "grid" not in rule
+    # g131 has areacello: the native grid's empty measures must not follow the rule there
+    assert "grid_cell_measures" not in rule
     assert out["inherit"]["grid_label"] == "g131"
 
 
