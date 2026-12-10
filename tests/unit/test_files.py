@@ -154,6 +154,49 @@ def test_split_data_timespan_uses_time_bounds():
     assert len(chunks) == 1 and chunks[0].time.size == 12
 
 
+def _xios_rule():
+    rule = Mock()
+    rule.data_request_variable.table_header.approx_interval = "30"
+    rule.adjust_timestamp = None
+    rule.get = Mock(return_value=False)
+    return rule
+
+
+@pytest.mark.parametrize("use_cftime", [True, False])
+def test_split_data_timespan_two_nov_oct_files(use_cftime):
+    rule = _xios_rule()
+    starts = xr.cftime_range("2020-11-01", periods=25, freq="MS", calendar="standard")
+    if not use_cftime:
+        starts = starts.to_datetimeindex(time_unit="ns")
+    bnds = np.stack([starts.values[:-1], starts.values[1:]], axis=1)
+    mid = [a + (b - a) / 2 for a, b in bnds]
+    ds = xr.Dataset(
+        {"tas": (("time",), np.arange(24.0)), "time_bnds": (("time", "bnds"), bnds)},
+        coords={"time": ("time", mid, {"bounds": "time_bnds"})},
+    )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        files = [f"{tmpdir}/x_2020-2021.nc", f"{tmpdir}/x_2021-2022.nc"]
+        ds.isel(time=slice(0, 12)).to_netcdf(files[0])
+        ds.isel(time=slice(12, 24)).to_netcdf(files[1])
+        rule.inputs = [Mock(files=files)]
+        chunks = split_data_timespan(ds[["tas"]], rule)
+    assert [c.time.size for c in chunks] == [12, 12]
+    assert [int(c.time.dt.month[0]) for c in chunks] == [11, 11]
+    assert [int(c.time.dt.month[-1]) for c in chunks] == [10, 10]
+    assert [int(c.time.dt.year[0]) for c in chunks] == [2020, 2021]
+
+
+def test_split_data_timespan_unsorted_single_chunk():
+    rule = _xios_rule()
+    times = xr.cftime_range("2020-01-15", periods=4, freq="MS", calendar="standard").values[[3, 0, 1, 2]]
+    ds = xr.Dataset({"tas": (("time",), np.arange(4.0))}, coords={"time": times})
+    with tempfile.TemporaryDirectory() as tmpdir:
+        ds.to_netcdf(f"{tmpdir}/x_2020-2020.nc")
+        rule.inputs = [Mock(files=[f"{tmpdir}/x_2020-2020.nc"])]
+        chunks = split_data_timespan(ds, rule)
+    assert len(chunks) == 1 and chunks[0].time.size == 4
+
+
 def test_save_dataset(mocker):
     # Create a mock for _pycmor_cfg that returns required values
     mock_cfg = mocker.Mock()

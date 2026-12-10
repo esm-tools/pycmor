@@ -3064,6 +3064,9 @@ def split_data_timespan(ds, rule):
     time_cuts = file_timespan_tail(rule)
     ncuts = len(time_cuts)
     resampled_times = ds[time_label].values
+    if np.issubdtype(resampled_times.dtype, np.datetime64):
+        # The sources are decoded with cftime: compare the cuts in the data's numpy type.
+        time_cuts = [c if isinstance(c, np.datetime64) else np.datetime64(c.isoformat()) for c in time_cuts]
     ref = pd.DataFrame(resampled_times, columns=["dateindex"])
     ref["mark"] = ncuts
     retain_endpoint = bool(rule.get("retain_year_end_point", False))
@@ -3072,16 +3075,22 @@ def split_data_timespan(ds, rule):
         # point in the corresponding chunk, not create a one-record spill.
         belongs = ref.dateindex <= timecut if retain_endpoint else ref.dateindex < timecut
         ref.loc[belongs, "mark"] = ncuts - ind
-    result = []
-    for _, grp in ref.groupby("mark"):
-        result.append((grp.dateindex.iloc[0], grp.dateindex.iloc[-1]))
+    marks = ref["mark"].values
+    if (np.diff(marks) < 0).any():
+        logger.warning(f"split_data_timespan: {time_label} is not sorted; writing one file, no split")
+        return [ds]
     data_chunks = []
-    for timespan in result:
-        da = ds.sel({time_label: slice(timespan[0], timespan[-1])})
-        data_chunks.append(da)
+    for mark in np.unique(marks):
+        idx = np.flatnonzero(marks == mark)
+        data_chunks.append(ds.isel({time_label: slice(int(idx[0]), int(idx[-1]) + 1)}))
     if not data_chunks:
         data_chunks.append(ds)
     return data_chunks
+
+
+def _log_saved(rule, paths):
+    names = ", ".join(os.path.basename(str(p)) for p in paths)
+    logger.info(f"saved {len(paths)} file(s) for {getattr(rule, 'name', '?')}: {names}")
 
 
 def _save_dataset_with_native_timespan(
@@ -3232,6 +3241,7 @@ def _save_dataset_with_native_timespan(
     # manifest reports every time-axis variable as missing (cli122).
     for _p in paths:
         _record_written_file(rule, str(_p))
+    _log_saved(rule, paths)
     return da
 
 
@@ -3775,6 +3785,7 @@ def _save_dataset_impl(da: xr.DataArray, rule):
             rule=rule,
             **extra_kwargs,
         )
+        _log_saved(rule, [filepath])
         return da
 
     default_file_timespan = rule._pycmor_cfg("file_timespan")
@@ -3935,4 +3946,5 @@ def _save_dataset_impl(da: xr.DataArray, rule):
             _save_mfdataset_worker_or_sync(datasets, paths, final_encoding, extra_kwargs, is_dask, _write_sched)
             for _p in paths:
                 _record_written_file(rule, str(_p))
+            _log_saved(rule, paths)
             return da
