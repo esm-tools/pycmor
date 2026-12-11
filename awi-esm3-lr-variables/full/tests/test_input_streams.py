@@ -397,6 +397,64 @@ class HeaderCacheTests(unittest.TestCase):
         self.assertFalse(self.cache.exists())
         self.assertEqual(self.streams.stream_header(good[1]), self.streams._read_header(str(good[1])))
 
+    def test_prefetch_to_disk_only_keeps_nothing_in_memory(self):
+        good, _ = self.files()
+        with self.assertRaisesRegex(ValueError, 'input_header_cache'):
+            self.streams.prefetch_headers(good, workers=2, keep_in_memory=False)
+        self.streams.configure_header_cache(self.cache)
+        self.assertEqual(self.streams.prefetch_headers(good, workers=2, keep_in_memory=False), 3)
+        self.assertEqual(self.streams._PRELOADED, {})
+        self.assertEqual(len(list(self.cache.rglob('*.pkl'))), 6)
+        self.assertEqual(self.streams.prefetch_headers(good, workers=2), 0)
+
+    def test_prefetch_only_fills_the_cache_the_planner_reads(self):
+        # --prefetch-only ahead of time, then the planner's own prefetch of the
+        # same leg finds every file on disk.
+        experiment = self.base/'experiment'
+        (experiment/'outdata'/'oifs').mkdir(parents=True)
+        (experiment/'outdata'/'fesom').mkdir(parents=True)
+        for n in ('swvl1', 'sd'):
+            write(experiment/'outdata'/'oifs'/f'atmos_day_land_{n}_2001-2001.nc', name=n)
+        write(experiment/'outdata'/'oifs'/'atmos_day_land_swvl1_2005-2005.nc', name='swvl1')
+        config = dict(input_header_cache=str(self.cache), prefetch_workers=2)
+        with self.assertRaisesRegex(ValueError, 'YYYYMMDD-YYYYMMDD'):
+            f.prefetch_only(experiment, 'latest', config)
+        self.assertEqual(f.prefetch_only(experiment, '20010101-20011231', config), 0)
+        self.assertEqual(self.streams._PRELOADED, {})
+        # Two files of the leg, stream header and facts each; 2005 is outside it.
+        self.assertEqual(len(list(self.cache.rglob('*.pkl'))), 4)
+        self.streams.configure_header_cache(None)
+        original = self.streams._read_header, self.streams._read_facts
+        self.streams._read_header = lambda path: self.fail(f'read {path} again')
+        self.streams._read_facts = lambda path: self.fail(f'read {path} again')
+        try:
+            index = f.input_source_index(experiment, '20010101-20011231')
+            f.prefetch_input_headers(index, range(2001, 2002), '20010101-20011231', config)
+            for path in index['oifs'][:2]:
+                self.assertIn('time_counter', self.streams.file_facts(path)['times'])
+        finally:
+            self.streams._read_header, self.streams._read_facts = original
+
+    def test_prefetch_only_fails_on_files_it_cannot_read(self):
+        # A missing HDF5 filter plugin made every compressed file unreadable in
+        # a test job; the job must say so instead of exiting cleanly.
+        experiment = self.base/'experiment'
+        oifs = experiment/'outdata'/'oifs'
+        oifs.mkdir(parents=True)
+        (experiment/'outdata'/'fesom').mkdir()
+        write(oifs/'atmos_day_land_sd_2001-2001.nc', name='sd')
+        with netCDF4.Dataset(oifs/'atmos_fx_static_2001-2001.nc', 'w') as ds:
+            ds.createDimension('cell', 2)
+            ds.createVariable('lat', 'f8', ('cell',))[:] = (1., 2.)
+        config = dict(input_header_cache=str(self.cache), prefetch_workers=2)
+        # No time axis is expected for static files and is left to the planner.
+        self.assertEqual(f.prefetch_only(experiment, '20010101-20011231', config), 0)
+        (oifs/'atmos_day_land_swvl1_2001-2001.nc').write_bytes(b'not a netcdf file')
+        self.assertEqual(f.prefetch_only(experiment, '20010101-20011231', config), 1)
+        errors = self.streams.PREFETCH_ERRORS
+        self.assertEqual(sorted(errors[str(oifs/'atmos_day_land_swvl1_2001-2001.nc')]), ['facts', 'stream'])
+        self.assertIn('MISSING_TIME', errors[str(oifs/'atmos_fx_static_2001-2001.nc')]['stream'])
+
     def test_planner_prefetches_the_years_it_can_use(self):
         names = ['atmos_1h_pt_sp_3149-3149.nc', 'atmos_1h_pt_sp_3150-3150.nc', 'atmos_1h_pt_sp_3159-3159.nc',
                  'atmos_1h_pt_sp_3160-3160.nc', 'a_ice.fesom.3155.nc', 'a_ice.fesom.3148.nc', 'restart.nc']

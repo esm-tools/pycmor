@@ -738,7 +738,7 @@ def install_review_steps(doc, year, experiment, period, full_grid, campaign, con
 FILE_YEARS = re.compile(r'(?<!\d)(\d{4})(?:-(\d{4}))?\.nc$')
 
 
-def prefetch_input_headers(source_index, years, period, config):
+def prefetch_input_headers(source_index, years, period, config, keep_in_memory=True):
     """Read the time axes of every model file the planned years can use, in parallel.
 
     The planner checks each input's full time axis, which on the slow GPFS
@@ -747,6 +747,7 @@ def prefetch_input_headers(source_index, years, period, config):
     on-disk header cache (``input_header_cache``, by default next to the run
     records), so the serial planning that follows, a retry and a later
     replanning of the same files read nothing again. The checks are unchanged.
+    ``--prefetch-only`` runs this alone, ahead of the planner.
     """
     import input_streams
     cache = config.get('input_header_cache')
@@ -767,9 +768,61 @@ def prefetch_input_headers(source_index, years, period, config):
                 if any(begin <= y <= end for y in wanted):
                     paths.append(path)
     start = time.monotonic()
-    read = input_streams.prefetch_headers(paths, int(config.get('prefetch_workers', 16)))
+    workers = int(config.get('prefetch_workers', 16))
+    if keep_in_memory:
+        read = input_streams.prefetch_headers(paths, workers)
+    else:
+        read = input_streams.prefetch_headers(paths, workers, keep_in_memory=False)
     print(f'Input headers: {len(paths)} files for {min(wanted)}-{max(wanted)}, {read} read in '
           f'{time.monotonic() - start:.0f} s, the rest from the cache {cache or "(memory only)"}', flush=True)
+    return prefetch_error_summary(input_streams.PREFETCH_ERRORS)
+
+
+def prefetch_error_summary(errors):
+    """Print what the prefetch could not read, grouped by message; return the count that is not MISSING_TIME.
+
+    Files without a time axis are expected (static fields); the planner raises
+    for them where a product needs one. Anything else, typically a missing
+    HDF5 filter plugin, means the environment differs from the planner's.
+    """
+    groups = Counter()
+    for path, kinds in errors.items():
+        for kind, message in kinds.items():
+            groups[(kind, message.replace(path, '<file>'))] += 1
+    for (kind, message), count in groups.most_common():
+        print(f'  not read ({kind}), {count} files: {message[:200]}', flush=True)
+    return sum(count for (_, message), count in groups.items() if 'MISSING_TIME' not in message)
+
+
+def input_source_index(experiment, period):
+    """The model output the planner indexes: every OIFS and FESOM file, and this leg's LPJ-GUESS output."""
+    index = {c: sorted((experiment/'outdata'/c).glob('*.nc')) for c in ('oifs', 'fesom')}
+    index['lpj_guess'] = sorted((experiment/'outdata/lpj_guess'/period).glob('*.out'))
+    return index
+
+
+def prefetch_only(experiment, period, config):
+    """Fill the input header cache for a leg without planning it.
+
+    Meant to run in a cheap job while earlier decades convert, so the planner
+    of this leg later finds its time axes on disk instead of reading them from
+    the slow pool. It reads the same files as the planner's own prefetch and
+    nothing else: no leg verification, no run directory, no records. Run it
+    from the checkout the planner will use; the cache entries are keyed by the
+    reader code, so a different revision reads the files again.
+    """
+    if not PERIOD.fullmatch(period):
+        raise ValueError('--prefetch-only needs --leg YYYYMMDD-YYYYMMDD')
+    if not config.get('input_header_cache') and not config.get('results'):
+        raise ValueError('--prefetch-only needs input_header_cache or results in the config')
+    experiment = experiment.resolve(strict=True)
+    unreadable = prefetch_input_headers(input_source_index(experiment, period), catalog_years(period, config),
+                                        period, config, keep_in_memory=False)
+    if unreadable:
+        print(f'ERROR: {unreadable} reads failed; check HDF5_PLUGIN_PATH and the netCDF library '
+              f'against the planner environment', file=sys.stderr, flush=True)
+        return 1
+    return 0
 
 
 def catalog_years(period, config):
@@ -809,8 +862,7 @@ def build_catalog(config, experiment, period, identity, campaign):
         return raw.recom_namelist_source(pin)
 
     # Index each archive once, rather than stat'ing decades of files per rule.
-    source_index={c:sorted((experiment/'outdata'/c).glob('*.nc')) for c in ('oifs','fesom')}
-    source_index['lpj_guess']=sorted((experiment/'outdata/lpj_guess'/period).glob('*.out'))
+    source_index = input_source_index(experiment, period)
     prefetch_input_headers(source_index, years, period, config)
     named_index = {c: [(p.name, p) for p in paths] for c, paths in source_index.items()}
     @lru_cache(maxsize=64)
@@ -1917,6 +1969,8 @@ def main():
     mode.add_argument('--check',action='store_true',help='Prepare full inventory; no conversion and no submission')
     mode.add_argument('--run',action='store_true',help='Synchronous execution inside an allocated postprocessing job')
     mode.add_argument('--submit',action='store_true',help='Submit planning and conversion jobs (default)')
+    mode.add_argument('--prefetch-only',action='store_true',
+                      help='Fill the input header cache for --leg ahead of planning; nothing else')
     p.add_argument('--dependency',help='Slurm dependency for planner, e.g. afterok:MERGE_JOB_ID')
     p.add_argument('--plan-and-submit',action='store_true',help=argparse.SUPPRESS)
     p.add_argument('--worker',type=Path,help=argparse.SUPPRESS)
@@ -1941,6 +1995,8 @@ def main():
     output = Path(config['results'])
     if output == REPO or REPO in output.parents or output in REPO.parents:
         raise ValueError('Results must be outside the source repository and not its ancestor')
+    if a.prefetch_only:
+        return prefetch_only(a.experiment, a.leg, config)
     if a.check or a.run or a.plan_and_submit:
         if a.run and not os.environ.get('SLURM_JOB_ID'):
             raise ValueError('--run requires a Slurm allocation; use default submission on a login node')

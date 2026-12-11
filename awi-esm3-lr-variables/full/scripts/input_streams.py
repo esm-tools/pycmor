@@ -103,6 +103,8 @@ def _read_facts(path):
 HEADER_CACHE = None
 _READERS = {'stream': '_read_header', 'facts': '_read_facts'}
 _PRELOADED = {}
+# What the last prefetch_headers call could not read: {path: {kind: "Type: message"}}.
+PREFETCH_ERRORS = {}
 
 
 def _version(kind):
@@ -178,23 +180,29 @@ def file_facts(path):
 
 
 def _read_for_prefetch(path, kinds):
-    found = {}
+    found, errors = {}, {}
     for kind in kinds:
         try:
             found[kind] = globals()[_READERS[kind]](path)
-        except Exception:
+        except Exception as error:
             # Not a stream file, or unreadable: the serial planner reads it
             # again and raises its error where the product is planned.
             found[kind] = None
-    return path, found
+            errors[kind] = f'{type(error).__name__}: {error}'
+    return path, found, errors
 
 
-def prefetch_headers(paths, workers=16):
+def prefetch_headers(paths, workers=16, keep_in_memory=True):
     """Read what the planner will need from ``paths``, ``workers`` files at a time.
 
     Entries already in memory or on disk are skipped. Returns the number of
-    files read.
+    files read. ``keep_in_memory=False`` only writes the disk cache, for a
+    separate job that fills it ahead of the planner (a decade's entries take
+    a few hundred MB that such a job has no use for).
     """
+    if not keep_in_memory and HEADER_CACHE is None:
+        raise ValueError('prefetching only to disk needs input_header_cache')
+    PREFETCH_ERRORS.clear()
     todo = []
     for path in sorted(set(map(str, paths))):
         try:
@@ -219,11 +227,14 @@ def prefetch_headers(paths, workers=16):
         warnings.filterwarnings('ignore', message=r'.*use of fork\(\) may lead to deadlocks',
                                 category=DeprecationWarning)
         with ProcessPoolExecutor(max(1, workers), mp_context=multiprocessing.get_context('fork')) as pool:
-            for path, found in pool.map(_read_for_prefetch, [p for p, _, _ in todo], [m for _, m, _ in todo],
-                                        chunksize=1):
+            for path, found, errors in pool.map(_read_for_prefetch, [p for p, _, _ in todo],
+                                                [m for _, m, _ in todo], chunksize=1):
+                if errors:
+                    PREFETCH_ERRORS[path] = errors
                 for kind, value in found.items():
                     if value is not None:
-                        _PRELOADED[keys[path][kind]] = value
+                        if keep_in_memory:
+                            _PRELOADED[keys[path][kind]] = value
                         _to_disk(keys[path][kind], value)
     return len(todo)
 
