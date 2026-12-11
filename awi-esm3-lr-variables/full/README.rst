@@ -425,3 +425,29 @@ accumulator or its Levante default path. Missing years/months are errors.
 
 The report separates realm product counts, short-name counts, task states and
 validated physical NetCDF files. A fully blocked request remains in scope.
+
+Repair files written before the DKRZ QA fixes
+---------------------------------------------
+
+DKRZ's QA of esm-piControl 3150-3179 found what the workflow now writes
+differently: no areacello on g238 and g150 (so no ``cell_measures`` on their
+products), a ``history`` attribute on the first-year dcw, dslw, dsn,
+sistressave and sistressmax variables, the o3 near-surface comment written
+twice, and the 30S-90S sos mean on g010 instead of g015. Files converted with
+older code are repaired in place, without converting them again::
+
+    python full/scripts/repair_published.py \
+      /results/<campaign>/MIP-DRS7/CMIP7/CMIP/AWI/<source_id>/<experiment_id>/<variant_label> \
+      --dreq <metadata of the config json> \
+      --mesh-diag <mesh_dir>/fesom.mesh.diag.nc \
+      --repack <venv>/bin/cmip7repack --jobs 8
+
+lists what it would do; ``--apply`` does it. Changed files get a new
+tracking_id. Running it again changes nothing, so run it on every tree before
+transfer. Exit status 2 means files wait for an areacello the tree does not
+have yet (no g236 areacello to copy the attributes from, or no
+``--mesh-diag``).
+
+New conversions need ``fesom.mesh.diag.nc`` in ``mesh_dir``: areacello on g238
+is FESOM's ``elem_area``. Without it areacello is BLOCKED on all grids
+(``MISSING_MEASURE_GRID``) rather than written without the element grid.
