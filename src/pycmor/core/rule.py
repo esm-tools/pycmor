@@ -329,6 +329,7 @@ class Rule:
             "release_year",
             "title",
             "history",
+            "history_note",
             # Parent experiment
             "parent_experiment_id",
             "parent_source_id",

@@ -42,15 +42,19 @@ from pycmor.std_lib.basins import basin_flag_mapping, canonical_basin_ids
 # areacellr is published there, with the g235 cell areas, and g235 lists both;
 # a variable keeps the one it requests. Where the grid has a published measure
 # of the same kind, the reference points to it; where it has none, the pair
-# is dropped rather than left pointing at another grid's file.
+# is dropped rather than left pointing at another grid's file. g238 and g150
+# publish their own areacello (core_ocean: elem_area of the mesh diagnostics,
+# spherical cell areas of the 1x1 degree grid), as DKRZ requires the area
+# measure (ATTR001); neither has a volcello.
 LR_GRIDS = {
     'g235': dict(nominal_resolution='100 km', cell_measures={'area': ['areacella', 'areacellr']}),
     'g271': dict(nominal_resolution='100 km', cell_measures={'area': 'areacella'}),
     'g236': dict(nominal_resolution='100 km', cell_measures={'area': 'areacello', 'volume': 'volcello'}),
-    'g238': dict(nominal_resolution='100 km', cell_measures={}),
-    'g150': dict(nominal_resolution='100 km', cell_measures={}),
+    'g238': dict(nominal_resolution='100 km', cell_measures={'area': 'areacello'}),
+    'g150': dict(nominal_resolution='100 km', cell_measures={'area': 'areacello'}),
     'g131': dict(nominal_resolution='50 km', cell_measures={}),
     'g010': dict(nominal_resolution='100 km', cell_measures={}),
+    'g015': dict(nominal_resolution='100 km', cell_measures={}),
     'g011': dict(nominal_resolution='100 km', cell_measures={}),
     'g012': dict(nominal_resolution='100 km', cell_measures={}),
     'g239': dict(nominal_resolution='100 km', cell_measures={}),

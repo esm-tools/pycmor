@@ -968,7 +968,13 @@ class CMIP7GlobalAttributes(GlobalAttributes):
         user = self.rule_dict.get("history")
         if user:
             return user
-        return f"{self.rule_dict.get('creation_date','')}: pycmor CMIP7 rewrite"
+        history = f"{self.rule_dict.get('creation_date','')}: pycmor CMIP7 rewrite"
+        # A note on this one file, e.g. a first record its source could not
+        # give. history is the attribute that may differ between the files of
+        # a dataset; a variable attribute (comment) may not, and CF allows
+        # history only as a global attribute.
+        note = self.rule_dict.get("history_note")
+        return f"{history}. {note}" if note else history
 
     def get_product(self):
         """Get product type"""

@@ -75,6 +75,27 @@ def remap_wave_to_g150(data, rule):
     return out.rename(data.name)
 
 
+def g150_cell_area(data, rule):
+    """areacello of g150: the spherical areas of the 1x1 degree cells.
+
+    No model grid lies under g150 (WAM's sea points are remapped onto it), so
+    the measure is the area of the regular cells themselves, on every cell:
+    the products carry their own land mask. Earth radius 6371 km, as
+    pycmor.std_lib.cell_measures.compute_areacella and repair_published.py.
+    """
+    radius = 6371000.0
+    lat = np.radians(G150_LAT)
+    half = np.radians(0.5)
+    band = np.abs(np.sin(lat + half) - np.sin(lat - half))
+    area = radius**2 * np.radians(1.0) * np.repeat(band[:, None], G150_LON.size, axis=1)
+    return xr.DataArray(
+        area, dims=('lat', 'lon'), name=rule.model_variable,
+        coords=dict(lat=('lat', G150_LAT, {'units': 'degrees_north', 'standard_name': 'latitude'}),
+                    lon=('lon', G150_LON, {'units': 'degrees_east', 'standard_name': 'longitude'})),
+        attrs={'units': 'm2', 'standard_name': 'cell_area', 'long_name': 'Ocean Grid-Cell Area',
+               'cell_methods': 'area: sum'})
+
+
 def select_wave_variable(data, rule):
     """One WAM field, checked against the campaign WAM grid; no averaging here.
 

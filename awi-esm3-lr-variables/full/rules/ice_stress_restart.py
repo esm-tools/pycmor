@@ -21,8 +21,9 @@ def configure(doc, config, year):
     if not mesh.is_file() or not all(Path(path).is_file() for path in files.values()):
         raise ValueError(f'MISSING_INITIAL_ICE_STRESS: {restart} or {mesh}')
     rule.update(ice_stress_restart=files, ice_stress_triangles=str(mesh))
-    rule.setdefault('variable_attributes', {})['history'] = (
-        f'The January {year} sea-ice stress and ice mask use the FESOM branch restart.')
+    # The global history of this year's file, not a variable history (CF
+    # Appendix A), nor the comment that every file of the dataset shares.
+    rule['history_note'] = f'The January {year} sea-ice stress and ice mask use the FESOM branch restart.'
     doc['pipelines'] = copy.deepcopy(doc['pipelines'])
     steps = next(p['steps'] for p in doc['pipelines'] if p['name'] == rule['pipelines'][0])
     select = next(i for i, step in enumerate(steps) if step.endswith(':select_monthly_point_samples'))

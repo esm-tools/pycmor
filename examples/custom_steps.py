@@ -8655,6 +8655,10 @@ def apply_variable_attributes(data, rule):
     Runs after ``attributes.set_variable``, which writes the data-request
     attributes. A ``comment`` is appended to the data-request comment, other
     keys replace the attribute.
+
+    set_variable applies ``variable_attributes`` itself now, the comment
+    included, so the comment can already be there: it is not added twice
+    (esm-piControl 3150-3179 o3 had "X X").
     """
     extra = dict(rule.get("variable_attributes") or {})
     if not extra:
@@ -8665,8 +8669,9 @@ def apply_variable_attributes(data, rule):
         name = getattr(rule, "cmor_variable", None)
         da = data[name if name in data else rule.model_variable]
     comment = extra.pop("comment", None)
-    if comment:
-        da.attrs["comment"] = " ".join(filter(None, [da.attrs.get("comment"), comment]))
+    present = da.attrs.get("comment") or ""
+    if comment and not (present == comment or present.endswith(" " + comment)):
+        da.attrs["comment"] = " ".join(filter(None, [present, comment]))
     da.attrs.update(extra)
     return data
 

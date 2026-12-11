@@ -11,6 +11,10 @@ import yaml
 
 REGION = "30S-90S"
 SALINITY_MEAN = "ocean.sos.tavg-u-hm-sea.mon.30S-90S"
+# Registered 30S-90S grid of a global grid, for products computed on their
+# own rather than cut from a global file: the 30S-90S mean is one cell, g015,
+# not g010 (one global cell, which COORD011 flags for region 30S-90S).
+REGIONAL_GRID = {"g010": "g015"}
 
 
 def add_tasks(tasks, rows, campaign, digest):
@@ -32,6 +36,8 @@ def add_tasks(tasks, rows, campaign, digest):
             rule["compound_name"] = compound
             if compound == SALINITY_MEAN:
                 rule["south30_surface_mean"] = True
+                label = rule.get("grid_label", doc["inherit"].get("grid_label"))
+                rule["grid_label"] = REGIONAL_GRID.get(label, label)
         target.write_text(yaml.safe_dump(doc, sort_keys=False))
         task = dict(source, key=key, compound=compound, regional_source_key=source_key,
                     route="southern_surface_mean" if compound == SALINITY_MEAN else "southern_subset",

@@ -286,7 +286,10 @@ class GridMetadataTests(unittest.TestCase):
         # areacella on each atmosphere grid; areacellr where the river flux is.
         self.assertEqual(measures['g235'], {'area': ['areacella', 'areacellr']})
         self.assertEqual(measures['g271'], {'area': 'areacella'})
-        for label in ('g150', 'g238', 'g010', 'g011', 'g012', 'g239'):
+        # areacello of their own on the element and wave grids (DKRZ QA, ATTR001).
+        self.assertEqual(measures['g238'], {'area': 'areacello'})
+        self.assertEqual(measures['g150'], {'area': 'areacello'})
+        for label in ('g010', 'g011', 'g012', 'g015', 'g239'):
             self.assertEqual(measures[label], {}, label)
 
     def test_rules_get_their_own_copy_of_the_measures(self):

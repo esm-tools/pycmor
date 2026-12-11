@@ -570,7 +570,10 @@ def dependencies(doc, year, repointer, config=None):
                 if not branch_year or name not in ('dcw', 'dsn', 'dslw'):
                     raise ValueError(f'MISSING_PREVIOUS_DAY: December 31 {year-1}: {absent[0]}')
                 r['missing_initial_storage_day'] = year
-                r.setdefault('variable_attributes', {})['history'] = (
+                # A note on this year's file only: the global history may
+                # differ between the files of a dataset, a variable attribute
+                # may not, and CF allows history only as a global attribute.
+                r['history_note'] = (
                     f'The {year}-01-01 change is missing because the previous daily mean storage was unavailable.')
             else:
                 r['land_boundary_records'] = validate_previous_day(sorted(primary_files), previous, year, required)
@@ -1174,6 +1177,9 @@ def build_catalog(config, experiment, period, identity, campaign):
                 continue
             routes = candidates.get((compound,year),[])
             good = next((r for r in routes if r['status']=='READY'),None)
+            gap = measure_grid_gap(compound, good, routes) if good else None
+            if gap:
+                good = None
             exclusion = (support_module('data_request_coverage').conditional_exclusion(
                 compound, metadata, identity, config) if config.get('data_request_file') else None)
             if exclusion:
@@ -1181,7 +1187,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                                  reason=exclusion, alternatives=[], selection=compound in selection))
                 continue
             row = dict(compound=compound,year=year, status='READY' if good else 'BLOCKED',
-                       reason='' if good else ' | '.join(dict.fromkeys(r['reason'] for r in routes)) or policy.UNMAPPED,
+                       reason='' if good else gap or ' | '.join(dict.fromkeys(r['reason'] for r in routes)) or policy.UNMAPPED,
                        alternatives=[{k:v for k,v in r.items() if k not in ('doc','inputs')} for r in routes],
                        selection=compound in selection)
             if not good:
@@ -1517,6 +1523,31 @@ def add_grid_routes(good, routes):
     inputs = list(dict.fromkeys(good['inputs'] + [i for r in extra for i in r['inputs']]))
     return dict(good, doc=doc, inputs=inputs, grid_routes=[dict(tier=r['tier'], source=r['source'],
                                                                grid_label=label(r['doc'])) for r in extra])
+
+
+AREACELLO = 'ocean.areacello.ti-u-hxy-u.fx.glb'
+
+
+def measure_grid_gap(compound, good, routes):
+    """Why areacello cannot be delivered on every grid that publishes it, else None.
+
+    grid_auxiliary.LR_GRIDS points the products of g236, g238 and g150 at the
+    areacello of their own grid. If one of those routes is blocked (no
+    fesom.mesh.diag.nc in mesh_dir, say), delivering the others would leave
+    that grid's cell_measures pointing at a file that does not exist, so the
+    product is blocked as a whole, with the reason.
+    """
+    if compound != AREACELLO:
+        return None
+    grids = support_module('grid_auxiliary').LR_GRIDS
+    wanted = {label for label, grid in grids.items() if grid['cell_measures'].get('area') == 'areacello'}
+    merged = add_grid_routes(good, routes)
+    have = {rule.get('grid_label', merged['doc']['inherit'].get('grid_label')) for rule in merged['doc']['rules']}
+    missing = sorted(wanted - have)
+    if not missing:
+        return None
+    why = ' | '.join(dict.fromkeys(r['reason'] for r in routes if r['status'] != 'READY'))
+    return f'MISSING_MEASURE_GRID: areacello not READY on {", ".join(missing)}' + (f': {why}' if why else '')
 
 
 def cli_recipes(recipe, path):

@@ -126,6 +126,35 @@ pipelines:
   - name: fx_extract_pipeline
     uses: pycmor.core.pipeline.AreacelloFxPipeline
 
+  # areacello on the element grid g238 and on g150 (the 1x1 degree grid of
+  # the wave products), next to the node one above: the products on those
+  # grids need their own area measure (DKRZ QA ATTR001, esm-piControl
+  # 3150-3179). The element areas are FESOM's own, elem_area of
+  # fesom.mesh.diag.nc; save_dataset puts the centres and vertices of the
+  # mesh on them, as on every other element field. g150 has no model grid
+  # under it: its cells' spherical areas.
+  - name: fx_areacello_elem_pipeline
+    steps:
+      - pycmor.std_lib.cell_measures.load_gridfile
+      - pycmor.std_lib.cell_measures.compute_areacello_elements
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
+  - name: fx_areacello_g150_pipeline
+    steps:
+      - script://$PYCMOR_HOME/awi-esm3-lr-variables/full/rules/wave_steps.py:g150_cell_area
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
+  # Ofx pipeline: compute bathymetry from mesh depth_lev
   # Ofx pipeline: compute bathymetry from mesh depth_lev
   - name: fx_deptho_pipeline
     steps:
@@ -631,6 +660,31 @@ rules:
     model_variable: cell_area
     pipelines:
       - fx_extract_pipeline
+
+  # The same compound on the other two ocean grids; the planner delivers
+  # all three in one task (full_cmorization.add_grid_routes).
+  - name: areacello_elem
+    grid_label: __LR_GRID_OCEAN_ELEM__
+    grid: "FESOM 2.8 CORE3 unstructured mesh, element (triangle) centres (426403 elements)"
+    inputs:
+      - path: *mp
+        pattern: fesom\.mesh\.diag\.nc
+    compound_name: ocean.areacello.ti-u-hxy-u.fx.glb
+    model_variable: areacello
+    elem_area_file: /work/ab0246/a270092/input/fesom2/core3/fesom.mesh.diag.nc
+    pipelines:
+      - fx_areacello_elem_pipeline
+
+  - name: areacello_g150
+    grid_label: g150
+    grid: "Regular 1 x 1 degree grid g150 that the WAM wave products are delivered on"
+    inputs:
+      - path: *mp
+        pattern: mesh.nc
+    compound_name: ocean.areacello.ti-u-hxy-u.fx.glb
+    model_variable: areacello
+    pipelines:
+      - fx_areacello_g150_pipeline
 
   - name: deptho
     inputs:
