@@ -92,6 +92,13 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Unknown requested_products'):
             self.catalog_without_metadata(requested_products=['typo'])
 
+    def test_30s_subsets_are_not_applicable_and_not_expanded(self):
+        target = 'atmos.clt.tavg-u-hxy-u.1hr.30S-90S'
+        rows = self.catalog_without_metadata(requested_products=[target], explicit_south30=True)
+        self.assertTrue(rows and all(r['status'] == 'NOT_APPLICABLE' for r in rows if r['compound'] == target))
+        self.assertTrue(all(r['reason'].startswith('NOT_DELIVERED_REGIONAL_SUBSET')
+                            for r in rows if r['compound'] == target))
+
     def test_areacella_is_delivered_on_each_grid_a_recipe_route_converts(self):
         name = 'atmos.areacella.ti-u-hxy-u.fx.glb'
         pipe = dict(name='areacella_pipeline', uses='pycmor.core.pipeline.AreacellaFxPipeline')

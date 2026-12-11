@@ -228,6 +228,13 @@ class FixTests(unittest.TestCase):
                               'MISSING_INPUT: core3/fesom\\.mesh\\.diag\\.nc')
         self.assertIsNone(f.measure_grid_gap('atmos.areacella.ti-u-hxy-u.fx.glb', routes[0], routes))
 
+    def test_30s_subsets_are_not_delivered_but_the_area_mean_is(self):
+        self.assertTrue(f.regional_subset('atmos.clt.tavg-u-hxy-u.1hr.30S-90S'))
+        self.assertTrue(f.regional_subset('ocnBgchem.intdic.tavg-u-hxy-sea.mon.30S-90S'))
+        self.assertTrue(f.regional_subset('land.orog.ti-u-hxy-u.fx.30S-90S'))
+        self.assertFalse(f.regional_subset('ocean.sos.tavg-u-hm-sea.mon.30S-90S'))
+        self.assertFalse(f.regional_subset('atmos.clt.tavg-u-hxy-u.mon.glb'))
+
     def test_southern_salinity_mean_is_written_on_g015(self):
         with tempfile.TemporaryDirectory() as tmp:
             campaign = Path(tmp)

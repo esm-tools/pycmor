@@ -986,6 +986,8 @@ def build_catalog(config, experiment, period, identity, campaign):
     # A stand-alone year cannot represent the leg's multi-year products.
     outside_window = {name for name in scope if config.get('processing_year') is not None
                       and (name.split('.')[2].startswith('tclm-') or name.split('.')[-2] == 'dec')}
+    # No 30S-90S cut of a model grid is delivered (see regional_subset).
+    outside_window |= {name for name in scope if regional_subset(name)}
     # HR rotation-aware pipelines are the audited equivalents of the LR rules.
     vectors = {}
     for p in (repo/'awi-esm3-veg-hr-variables').glob('*/cmip7_awiesm3-veg-hr*.yaml'):
@@ -1171,9 +1173,10 @@ def build_catalog(config, experiment, period, identity, campaign):
                       [years.stop-1] if frequency=='dec' else years)
         for year in task_years:
             if compound in outside_window:
+                reason = (REGIONAL_SUBSET if regional_subset(compound) else
+                          'OUTSIDE_PROCESSING_YEAR: requires a multi-year window')
                 rows.append(dict(compound=compound, year=year, status='NOT_APPLICABLE',
-                                 reason='OUTSIDE_PROCESSING_YEAR: requires a multi-year window',
-                                 alternatives=[], selection=compound in selection))
+                                 reason=reason, alternatives=[], selection=compound in selection))
                 continue
             routes = candidates.get((compound,year),[])
             good = next((r for r in routes if r['status']=='READY'),None)
@@ -1526,6 +1529,24 @@ def add_grid_routes(good, routes):
 
 
 AREACELLO = 'ocean.areacello.ti-u-hxy-u.fx.glb'
+REGIONAL_SUBSET = ('NOT_DELIVERED_REGIONAL_SUBSET: a 30S-90S cut of a model grid has neither the cell count '
+                   'nor the region of its grid label, and no subset grid is registered (decided 2026-12-11); '
+                   'the global product is delivered where the request has one')
+
+
+def regional_subset(compound):
+    """True for a 30S-90S product on a cut of a model grid (``-hxy-``).
+
+    DKRZ's QA (COORD011) rejects such a cut under its global grid label, and
+    no 30S-90S part of a model grid is registered in EMD, nor will we register
+    one. The DReq asks to omit the regional version where the global one is
+    produced; the few without a global version (clt 1hr, the column integrals
+    intdic, intdoc, intpbfe, intpbn, intpbsi, intpcalcite, intpoc) are not
+    delivered either. Area means over the region (``-hm-``, the sos mean on
+    the registered single 30S-90S cell g015) stay.
+    """
+    parts = compound.split('.')
+    return len(parts) == 5 and parts[-1] == '30S-90S' and '-hxy-' in parts[2]
 
 
 def measure_grid_gap(compound, good, routes):
