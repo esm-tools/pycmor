@@ -115,24 +115,6 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
-  # Southern hemisphere subset (30S-90S)
-  - name: southern_hemisphere_pipeline
-    steps:
-      - pycmor.core.gather_inputs.load_mfdataset
-      - pycmor.std_lib.generic.get_variable
-      - script://$PYCMOR_HOME/examples/custom_steps.py:select_southern_hemisphere
-      - pycmor.std_lib.timeaverage.timeavg
-      - pycmor.std_lib.set_time_bounds
-      - pycmor.std_lib.attributes.set_global
-      - pycmor.std_lib.attributes.set_variable
-      - pycmor.std_lib.attributes.set_coordinates
-      - pycmor.std_lib.dimensions.map_dimensions
-      - pycmor.core.caching.manual_checkpoint
-      - pycmor.std_lib.generic.trigger_compute
-      - pycmor.std_lib.generic.show_data
-      - pycmor.std_lib.files.save_dataset
-      - pycmor.std_lib.qc.run_compliance_checker
-
 inherit:
   # Write-perf defaults rolled out from HR atm core bench:
   netcdf_write_scheduler: synchronous
@@ -221,14 +203,10 @@ rules:
     pipelines:
       - hurs_pipeline
 
-  - name: clt_1hr_south30
-    inputs:
-      - path: *dp
-        pattern: atmos_1h_sfc_clt_.*\.nc
-    compound_name: atmos.clt.tavg-u-hxy-u.1hr.30S-90S
-    model_variable: clt
-    pipelines:
-      - southern_hemisphere_pipeline
+  # clt 1hr.30S-90S is not delivered (decided 2026-12-11): a 30S-90S cut of
+  # g122 has neither the cell count nor the region of g122, which DKRZ's QA
+  # rejects (COORD011), and no subset grid is registered in EMD. CMIP7 has no
+  # global hourly clt.
 
   # hurs, pr, ps, rlds, rsds and sfcWind at 1hr.30S-90S are not requested
   # since DReq v1.2.2.5: biodiv_microclim_hourly was asked for south of 30S
