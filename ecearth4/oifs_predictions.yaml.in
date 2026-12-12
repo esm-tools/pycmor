@@ -2,7 +2,7 @@
 # run.sh run oifs_predictions <exp>; input <exp output>/<leg>/oifs/<exp>_atm_cmip6_1m_*.nc
 # and _1d_*.nc, all legs found. Rendered by run.sh; @...@ from its environment.
 # mon tas, pr, psl, tasmax, tasmin; day tas, tasmax, tasmin. Day tas assumes
-# daily means in the 1d file.
+# daily means in the 1d file. tasmax/tasmin are XIOS daily max/min (1d file only).
 general:
   name: "ecearth4-@EXP@-oifs-core"
   cmor_version: "CMIP7"
@@ -27,22 +27,6 @@ pipelines:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
       - script://@SRC@/examples/custom_steps.py:reduced_to_regular
-      - pycmor.std_lib.add_vertical_bounds
-      - pycmor.std_lib.timeaverage.timeavg
-      - pycmor.std_lib.set_time_bounds
-      - pycmor.std_lib.units.handle_unit_conversion
-      - pycmor.std_lib.attributes.set_global
-      - pycmor.std_lib.attributes.set_variable
-      - pycmor.std_lib.attributes.set_coordinates
-      - pycmor.std_lib.dimensions.map_dimensions
-      - pycmor.std_lib.generic.trigger_compute
-      - pycmor.std_lib.files.save_dataset
-  - name: oifs_reduced_daily_stat
-    steps:
-      - pycmor.core.gather_inputs.load_mfdataset
-      - pycmor.std_lib.generic.get_variable
-      - script://@SRC@/examples/custom_steps.py:reduced_to_regular
-      - script://@SRC@/examples/custom_steps.py:daily_statistic_time
       - pycmor.std_lib.add_vertical_bounds
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
@@ -97,19 +81,18 @@ rules:
     compound_name: atmos.psl.tavg-u-hxy-u.mon.glb
     model_variable: psl
     pipelines: [oifs_reduced]
-  # Monthly mean of the daily extremes OIFS computes (XIOS average of a
-  # value sent once a day).
+  # Monthly mean of the XIOS daily max/min in the 1d file.
   - name: tasmax_mon
     inputs:
       - path: "@OUTPUT@"
-        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1m_*.nc"
+        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1d_*.nc"
     compound_name: atmos.tas.tmaxavg-h2m-hxy-u.mon.glb
     model_variable: tasmax
     pipelines: [oifs_reduced]
   - name: tasmin_mon
     inputs:
       - path: "@OUTPUT@"
-        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1m_*.nc"
+        pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1d_*.nc"
     compound_name: atmos.tas.tminavg-h2m-hxy-u.mon.glb
     model_variable: tasmin
     pipelines: [oifs_reduced]
@@ -120,20 +103,18 @@ rules:
     compound_name: atmos.tas.tavg-h2m-hxy-u.day.glb
     model_variable: tas
     pipelines: [oifs_reduced]
-  # Daily extremes computed by OIFS, written once a day as XIOS instant.
+  # XIOS daily max/min (operation maximum/minimum, time at mid-day).
   - name: tasmax_day
     inputs:
       - path: "@OUTPUT@"
         pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1d_*.nc"
     compound_name: atmos.tas.tmax-h2m-hxy-u.day.glb
     model_variable: tasmax
-    daily_statistic: true
-    pipelines: [oifs_reduced_daily_stat]
+    pipelines: [oifs_reduced]
   - name: tasmin_day
     inputs:
       - path: "@OUTPUT@"
         pattern: "@LEG@/oifs/@EXP@_atm_cmip6_1d_*.nc"
     compound_name: atmos.tas.tmin-h2m-hxy-u.day.glb
     model_variable: tasmin
-    daily_statistic: true
-    pipelines: [oifs_reduced_daily_stat]
+    pipelines: [oifs_reduced]
