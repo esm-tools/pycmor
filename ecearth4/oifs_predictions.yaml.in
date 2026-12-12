@@ -4,7 +4,7 @@
 # mon tas, pr, psl, tasmax, tasmin; day tas, tasmax, tasmin. Day tas assumes
 # daily means in the 1d file. tasmax/tasmin are XIOS daily max/min (1d file only).
 general:
-  name: "ecearth4-@EXP@-oifs-core"
+  name: "ecearth4-@EXP@-oifs-prediction"
   cmor_version: "CMIP7"
   mip: "CMIP"
   CMIP7_DReq_metadata: "@METADATA@"
