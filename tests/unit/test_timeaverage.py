@@ -262,3 +262,20 @@ def test__days_in_year_fallback_agrees_with_xarray(calendar):
     if not hasattr(time.dt, "days_in_year"):
         pytest.skip("xarray without dt.days_in_year")
     assert _days_in_year(SimpleNamespace(dt=object()), start) == _days_in_year(time, start)
+
+
+@pytest.mark.parametrize(
+    "cell_methods, expected",
+    [
+        ("area: mean time: maximum", "max"),
+        ("area: mean time: maximum within days time: mean over days", "mean"),
+        ("area: mean time: minimum within days time: mean over days", "mean"),
+    ],
+)
+def test_daily_extreme_cell_methods(sample_data, sample_rule, cell_methods, expected):
+    """tmax gives the period maximum; tmaxavg/tminavg give the mean of the daily extremes."""
+    rule = sample_rule("Amon", "30")
+    rule.data_request_variable.cell_methods = cell_methods
+    result = timeavg(sample_data, rule)
+    jan = sample_data.sel(time="2023-01")
+    assert float(result[0]) == pytest.approx(float(getattr(jan, expected)()))

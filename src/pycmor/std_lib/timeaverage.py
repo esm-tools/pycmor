@@ -412,6 +412,10 @@ def _timeavg_impl(da: xr.DataArray, rule):
     # model timestep, but with output_step_freq=1h XIOS only ever sees
     # hourly samples anyway, and for LR the model timestep *is* hourly so
     # the two coincide.)
+    elif "within days" in cm and "mean over days" in cm:
+        # tmaxavg/tminavg ("time: maximum within days time: mean over days"): the input holds
+        # the daily extremes, so the period value is their mean, not a max/min over the period.
+        pass
     elif "time: maximum" in cm and time_method != "MAXIMUM":
         logger.info(f"  cell_methods has 'time: maximum'; overriding time_method ({time_method} -> MAXIMUM)")
         time_method = "MAXIMUM"
