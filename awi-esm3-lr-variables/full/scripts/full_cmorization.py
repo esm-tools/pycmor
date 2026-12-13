@@ -294,13 +294,13 @@ def select_leg(experiment, requested):
 
 def identify(experiment, period, config):
     """Reject a different grid, not just a similar experiment directory name."""
-    files = support_module('leg_files')
+    staged = support_module('leg_files')
     archived = support_module('archived_context').load_context(experiment, period, config)
-    gridlist = files.leg_file(experiment, period, 'ece_gridlist_TCO95.txt')
+    gridlist = staged.leg_file(experiment, period, 'ece_gridlist_TCO95.txt')
     if not gridlist.is_file() and archived is None:
         raise ValueError(f'Missing staged TCO95 gridlist: {gridlist}; no guessed grid')
     if archived is None:
-        with netCDF4.Dataset(files.leg_file(experiment, period, 'grids.nc')) as ds:
+        with netCDF4.Dataset(staged.leg_file(experiment, period, 'grids.nc')) as ds:
             if 'TCO95-land.lon' not in ds.variables:
                 raise ValueError('This command supports TCO95-land / CORE3, not HR or another mask')
     frame = config['vector_frame']
@@ -327,7 +327,7 @@ def identify(experiment, period, config):
             temperature = 'potential'
         elif 'conservative temperature' in description or 'sea_water_conservative_temperature' in description:
             temperature = 'conservative'
-    namelist = files.leg_file(experiment, period, 'fort.4')  # identity says unknown if absent
+    namelist = staged.leg_file(experiment, period, 'fort.4')  # identity says unknown if absent
     return dict(grid='TCO95-land / CORE3', vector_frame=frame, fesom_sha256=sha,
                 ocean_temperature=temperature, **support_module('oifs_namelist').identity(namelist))
 
