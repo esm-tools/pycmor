@@ -29,7 +29,8 @@ def configure(doc, experiment, period, config, inputs):
     if original['compound_name'] not in PRODUCTS:
         return
     root = Path(experiment)
-    weights = root / f'run_{period}' / 'work/xios_interpolation_weights_fesom_nod2_nodes_reg.nc'
+    from leg_files import leg_file  # also without the leg's run directory
+    weights = leg_file(root, period, 'xios_interpolation_weights_fesom_nod2_nodes_reg.nc')
     regular = root / 'outdata/fesom' / f'fw.fesom.gr.{doc["inherit"]["year_start"]}.nc'
     native = Path(original.get('grid_file') or doc['inherit']['grid_file'])
     for path in (weights, regular, native):

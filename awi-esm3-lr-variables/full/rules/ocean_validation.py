@@ -114,7 +114,8 @@ def prepare(rule, primary_files, paths, config):
         # With varying thickness, weighted monthly means cannot in general
         # recover the timestep mean of the integrated inventory.
         if config and config.get('experiment') and config.get('leg'):
-            nml = Path(config['experiment'])/f'run_{config["leg"]}'/'work'/'namelist.config'
+            from leg_files import leg_file  # the leg's namelist, also without its run directory
+            nml = leg_file(config['experiment'], config['leg'], 'namelist.config')
             if not nml.is_file() or not re.search(r"(?im)^\s*which_ale\s*=\s*['\"]linfs['\"]",
                                                    nml.read_text()):
                 raise ValueError('Need the verified linear-free-surface run to derive exact monthly column statistics')

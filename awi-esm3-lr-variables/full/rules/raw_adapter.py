@@ -70,11 +70,12 @@ def grids():
         import shutil
         shutil.copy2(ARCHIVED_FILES['lpj_grid.nc'], land)
     if not land.exists():
-        work = EXP/f'run_{PERIOD}'/'work'
+        from leg_files import leg_file  # the leg's staged files, also without its run directory
+        gridlist, grids, areas = (leg_file(EXP, PERIOD, n) for n in ('ece_gridlist_TCO95.txt', 'grids.nc', 'areas.nc'))
         # Geometry can be prepared while the archive merge is queued. The
         # staged gridlist is this leg's actual LPJG cell set, not another run.
-        cells = pd.read_csv(work/'ece_gridlist_TCO95.txt',sep=r'\s+',header=None,usecols=[0,1],names=['Lon','Lat']).sort_values(['Lat','Lon'],ascending=[False,True])
-        with netCDF4.Dataset(work/'grids.nc') as g, netCDF4.Dataset(work/'areas.nc') as a:
+        cells = pd.read_csv(gridlist,sep=r'\s+',header=None,usecols=[0,1],names=['Lon','Lat']).sort_values(['Lat','Lon'],ascending=[False,True])
+        with netCDF4.Dataset(grids) as g, netCDF4.Dataset(areas) as a:
             lon = np.asarray(g['TCO95-land.lon'][:]).ravel()
             lat = np.asarray(g['TCO95-land.lat'][:]).ravel()
             from scipy.spatial import cKDTree
@@ -88,7 +89,7 @@ def grids():
                 'lon_bnds':(('ncells','vertices'),np.asarray(g['TCO95-land.clo'][:]).reshape(4,-1).T[idx]),
                 'lat_bnds':(('ncells','vertices'),np.asarray(g['TCO95-land.cla'][:]).reshape(4,-1).T[idx])})
             ds.cell_area.attrs['units']='m2'
-            ds.attrs['provenance']=str(work/'grids.nc')+'; areas.nc; coordinates ordered exactly as native LPJG outputs'
+            ds.attrs['provenance']=f'{grids}; {areas}; coordinates ordered exactly as native LPJG outputs'
             ds.to_netcdf(land)
     result={'core3':str(core),'lpj':str(land)}
     wam=target/'wam_grid.nc'
@@ -397,6 +398,14 @@ def recom_namelist_source(pin=Path):
             if checksums != {hashlib.md5(checked.read_bytes(), usedforsecurity=False).hexdigest()}:
                 raise ValueError(f'Experiment REcoM namelist differs from the checksum for {PERIOD}: {shared}')
             return checked
+    if not leg.exists() and shared.is_file():
+        # The run directory is gone and no dated copy or checksum exists: the
+        # experiment copy stands in only if every leg that still has its staged
+        # namelist.recom has the same bytes (leg_files.STATIC).
+        from leg_files import leg_file
+        static = leg_file(EXP, PERIOD, 'namelist.recom')
+        if static.is_file():
+            return pin(static)
     if outside:
         raise ValueError(f'Net REcoM production namelist points outside the requested leg: {outside}')
     raise ValueError(f'Net REcoM production requires actual leg namelist for {PERIOD}: {candidates[0]}')

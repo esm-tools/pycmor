@@ -19,8 +19,13 @@ def _flag(value):
 
 
 def identity(work):
-    """ozone: prognostic/climatological/unknown; pextra_budget: per_step/run_accumulated/unknown."""
-    path = Path(work) / 'fort.4'
+    """ozone: prognostic/climatological/unknown; pextra_budget: per_step/run_accumulated/unknown.
+
+    ``work`` is the leg's work directory or its fort.4 (also an archived copy).
+    """
+    path = Path(work)
+    if path.is_dir():
+        path = path / 'fort.4'
     if not path.is_file():
         return dict(ozone='unknown', pextra_budget='unknown', oifs_tstep=None)
     text = path.read_text(errors='replace')

@@ -14,7 +14,8 @@ def configure(doc, config, year):
     leg = config['leg']
     if not leg.startswith(f'{year}0101-') or Path(rule['inputs'][0]['path']) != experiment/'outdata/fesom':
         raise ValueError('Ice restart must belong to the first leg of this experiment')
-    restart = experiment/f'run_{leg}'/'work'/f'fesom.{year}-01-01.ice.restart'
+    from leg_files import leg_file  # the restart the leg started from, also without its run directory
+    restart = leg_file(experiment, leg, 'fesom.{year}-01-01.ice.restart', year=year)
     components = ['sigma11', 'sigma22'] + (['sigma12'] if product == 'sistressmax' else [])
     files = {name: str(restart/(name+'.nc')) for name in ['area', *components]}
     mesh = Path(config['mesh_dir'])/'elem2d.out'

@@ -244,6 +244,13 @@ class LegInputs:
                 bound.append(name)
                 continue
             parts = path.relative_to(self.leg.parent).parts
+            if len(parts) >= 2 and parts[0] in ('config', 'input', 'restart') and path.is_file():
+                # A leg file from the experiment archive (leg_files): its staged
+                # copy is gone, the archive copy can be replaced by a later leg.
+                pinned = self.pin(path, str(Path('experiment', *parts)))
+                bound.append(str(pinned))
+                directories[str(path)] = str(pinned)
+                continue
             if len(parts) < 2 or not re.fullmatch(r'run_\d{8}-\d{8}', parts[0]):
                 bound.append(name)
                 continue
@@ -287,13 +294,13 @@ def select_leg(experiment, requested):
 
 def identify(experiment, period, config):
     """Reject a different grid, not just a similar experiment directory name."""
-    work = experiment/f'run_{period}'/'work'
-    gridlist = work/'ece_gridlist_TCO95.txt'
+    files = support_module('leg_files')
     archived = support_module('archived_context').load_context(experiment, period, config)
+    gridlist = files.leg_file(experiment, period, 'ece_gridlist_TCO95.txt')
     if not gridlist.is_file() and archived is None:
         raise ValueError(f'Missing staged TCO95 gridlist: {gridlist}; no guessed grid')
     if archived is None:
-        with netCDF4.Dataset(work/'grids.nc') as ds:
+        with netCDF4.Dataset(files.leg_file(experiment, period, 'grids.nc')) as ds:
             if 'TCO95-land.lon' not in ds.variables:
                 raise ValueError('This command supports TCO95-land / CORE3, not HR or another mask')
     frame = config['vector_frame']
@@ -320,8 +327,9 @@ def identify(experiment, period, config):
             temperature = 'potential'
         elif 'conservative temperature' in description or 'sea_water_conservative_temperature' in description:
             temperature = 'conservative'
+    namelist = files.leg_file(experiment, period, 'fort.4')  # identity says unknown if absent
     return dict(grid='TCO95-land / CORE3', vector_frame=frame, fesom_sha256=sha,
-                ocean_temperature=temperature, **support_module('oifs_namelist').identity(work))
+                ocean_temperature=temperature, **support_module('oifs_namelist').identity(namelist))
 
 
 # libyaml writes the 7672 recipes of a decade about ten times faster than the
@@ -701,14 +709,14 @@ def install_review_steps(doc, year, experiment, period, full_grid, campaign, con
             rule['land_mask_file'] = land._check_file(source/f'atm_remapped_1m_lsm_{year}-{year}.nc')
             files.append(rule['land_mask_file'])
         else:
-            work = Path(experiment)/f'run_{period}'/'work'
             log = land._check_file(Path(experiment)/'log/oifs'/f'NODE.001_01_{period}')
             if not land._run_flag(log, 'LEFLAKE'):
                 raise ValueError('This native land/lake mask requires OpenIFS LEFLAKE=T')
             program = shutil.which(config.get('grib_get_data', 'grib_get_data'))
             if not program:
                 raise ValueError('Missing ecCodes grib_get_data; load ecCodes or set grib_get_data in the campaign config')
-            rule.update(land_grib_program=land._check_file(program), land_grib_file=land._check_file(work/'ICMGGawi3INIT'),
+            rule.update(land_grib_program=land._check_file(program), land_grib_file=land._check_file(
+                            support_module('leg_files').leg_file(experiment, period, 'ICMGGawi3INIT')),
                         land_grid_file=land._check_file(full_grid))
             files += [log, rule['land_grib_program'], rule['land_grib_file'], rule['land_grid_file']]
         steps.append(f'script://{reproduce/"requested_land.py"}:mask_to_model_land')
@@ -905,7 +913,8 @@ def build_catalog(config, experiment, period, identity, campaign):
         shutil.copy2(archived['files']['full_TCO95_grid.nc']['path'], full_grid)
     if not full_grid.exists():
         import xarray as xr
-        with netCDF4.Dataset(experiment/f'run_{period}'/'work/grids.nc') as g:
+        grids = support_module('leg_files').leg_file(experiment, period, 'grids.nc')
+        with netCDF4.Dataset(grids) as g:
             lon=np.asarray(g['TCO95-land.lon'][:]).ravel()
             lat=np.asarray(g['TCO95-land.lat'][:]).ravel()
             if lon.size!=40320 or lat.size!=40320:
@@ -915,7 +924,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                 'lat_bnds':(('ncells','vertices'),np.asarray(g['TCO95-land.cla'][:]).reshape(4,-1).T)})
             ds.lon.attrs.update(units='degrees_east',bounds='lon_bnds')
             ds.lat.attrs.update(units='degrees_north',bounds='lat_bnds')
-            ds.attrs['provenance']=str(experiment/f'run_{period}'/'work/grids.nc')
+            ds.attrs['provenance']=str(grids)
             ds.to_netcdf(full_grid)
     catalog = sorted((repo/'awi-esm3-lr-variables').glob('*/cmip7xml*.yaml'))
     if len(catalog) != 17:
@@ -999,7 +1008,8 @@ def build_catalog(config, experiment, period, identity, campaign):
         ('/work/ab0246/a270092/input/fesom2/core3', config['mesh_dir']),
         ('/work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg', config['ghg_dir']),
         # The radiation gas climatology: the copy this leg staged and read.
-        ('/work/ab0246/a270092/input/oifs-48r1/ifsdata', str(experiment/f'run_{period}'/'work/ifsdata')),
+        ('/work/ab0246/a270092/input/oifs-48r1/ifsdata',
+         str(support_module('leg_files').leg_file(experiment, period, 'ifsdata'))),
         ('/work/ab0246/a270092/software/pycmor', str(repo)),
         ('$PYCMOR_HOME', str(repo)),
         (str(experiment/'outdata/lpj_guess'), str(experiment/'outdata/lpj_guess'/period)),
@@ -1242,6 +1252,9 @@ def plan(args, config):
         raise ValueError('Checkout contains changes; review/commit them, or explicitly set allow_dirty=true for a fingerprinted development test')
     experiment = args.experiment.resolve(strict=True)
     result_root = Path(config['results']).resolve()
+    # A leg without its run directory compares the experiment's copies of
+    # static files; their digests are kept once per results root.
+    support_module('leg_files').configure(result_root/'leg_file_digests.json')
     if result_root == repo or repo in result_root.parents or result_root in repo.parents:
         raise ValueError('Results must be outside the source repository and not its ancestor')
     if result_root == experiment or experiment in result_root.parents or result_root in experiment.parents:

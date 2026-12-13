@@ -155,16 +155,20 @@ def linfs_static_years(rule, files, first, last):
         raise ValueError('DECADAL_STATIC_FILL: no archived year to take the static geometry from')
     experiment = Path(rule['inputs'][0]['path']).parents[1]
     evidence = []
-    for leg in sorted(experiment.glob('run_*')):
-        period = re.fullmatch(r'run_(\d{4})\d{4}-(\d{4})\d{4}', leg.name)
+    from leg_files import leg_file  # also legs whose run directory is gone
+    legs = {p.name[4:] for p in experiment.glob('run_*')}
+    legs |= {p.name.rsplit('_', 1)[1] for p in (experiment/'config/fesom').glob('namelist.config_*')}
+    for name in sorted(legs):
+        period = re.fullmatch(r'(\d{4})\d{4}-(\d{4})\d{4}', name)
         if not period or int(period[2]) < first or int(period[1]) > last:
             continue
-        namelist = leg / 'work/namelist.config'
+        namelist = leg_file(experiment, name, 'namelist.config')
         text = namelist.read_text() if namelist.is_file() else ''
         if not re.search(r"^\s*which_ale\s*=\s*'linfs'", text, re.M | re.I):
             raise ValueError(f'DECADAL_STATIC_FILL: cannot verify which_ale=linfs in {namelist}')
         evidence.append(namelist)
-    covered = {y for p in evidence for y in range(int(p.parts[-3][4:8]), int(p.parts[-3][13:17]) + 1)}
+    covered = {y for p in evidence for leg in [re.search(r'(\d{8})-(\d{8})', str(p))]
+               for y in range(int(leg[1][:4]), int(leg[2][:4]) + 1)}
     if not set(range(first, last + 1)) <= covered:
         raise ValueError(f'DECADAL_STATIC_FILL: no leg namelist for {sorted(set(range(first, last + 1)) - covered)}')
     return missing, evidence

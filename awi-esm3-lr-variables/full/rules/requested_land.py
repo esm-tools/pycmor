@@ -94,12 +94,12 @@ def materialize(original, raw, grids, full_grid, config):
     rule = dict(original)
     name = rule['model_variable']
     year, = raw.YEARS
-    work = raw.EXP / f'run_{raw.PERIOD}' / 'work'
+    from leg_files import leg_file  # the leg's staged files, also without its run directory
     grid = _check_file(full_grid)
     rule.update(grid_file=grid, bounds_reference_file=grid, lr_land_year=year)
     aux = [grid]
     if name in LPJG:
-        rule['land_gridlist_file'] = _check_file(work / 'ece_gridlist_TCO95.txt')
+        rule['land_gridlist_file'] = _check_file(leg_file(raw.EXP, raw.PERIOD, 'ece_gridlist_TCO95.txt'))
         aux.append(rule['land_gridlist_file'])
         paths = [_check_file(raw.EXP / 'outdata/lpj_guess' / raw.PERIOD / fn) for fn in LPJG[name]]
         if name == 'vegFrac':
@@ -125,7 +125,7 @@ def materialize(original, raw, grids, full_grid, config):
             program = shutil.which(config.get('grib_get_data', 'grib_get_data'))
             if not program:
                 raise ValueError('Missing ecCodes grib_get_data; load ecCodes or set grib_get_data in the campaign config')
-            rule.update(land_grib_program=_check_file(program), land_grib_file=_check_file(work / 'ICMGGawi3INIT'))
+            rule.update(land_grib_program=_check_file(program), land_grib_file=_check_file(leg_file(raw.EXP, raw.PERIOD, 'ICMGGawi3INIT')))
             aux.extend([rule['land_grib_program'], rule['land_grib_file']])
             lat, lon = _grid(grid)
             _geography(rule['land_grib_program'], rule['land_grib_file'], grid)

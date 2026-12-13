@@ -43,10 +43,9 @@ def time_axis(ds):
     return t, netCDF4.num2date(t[:],t.units,getattr(t,'calendar','standard'))
 
 
-def xml_streams(work):
+def xml_streams(files):
     rows=[]
-    for filename in ('file_def_fesom.xml','file_def.xml'):
-        path=work/filename
+    for filename,path in files.items():
         if not path.exists(): continue
         def visit(el,inherit):
             attrs=dict(inherit,**el.attrib)
@@ -61,8 +60,9 @@ def xml_streams(work):
 
 
 def static_audit(exp,period,config,repo):
+    from leg_files import leg_file  # the leg's XIOS file definitions, also without its run directory
     work=exp/f'run_{period}'/'work'
-    xml=xml_streams(work)
+    xml=xml_streams({name: leg_file(exp,period,name) for name in ('file_def_fesom.xml','file_def.xml')})
     by_ref=defaultdict(set)
     for r in xml:
         if r['component']=='fesom': by_ref[r['field_ref']].add(r['freq_op'])
