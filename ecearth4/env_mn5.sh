@@ -7,7 +7,7 @@ set -euo pipefail
 PIXI_VERSION=${PIXI_VERSION:-0.81.0}
 # sha256 of the 0.81.0 musl tarball; set both when changing the version.
 PIXI_SHA256=${PIXI_SHA256:-7aa3ec39aecceff9062fa2ed4d42cbaa0bdc25ddea727d048e061cf188d434f6}
-DREQ_VERSION=${DREQ_VERSION:-v1.2.2.4}
+DREQ_VERSION=${DREQ_VERSION:-v1.2.2.6}
 DREQ_API_VERSION=${DREQ_API_VERSION:-1.5.1}
 # remap_conservative (remap_method pycdo): pycdo in the env, cdo from conda-forge (pixi global).
 PYCDO_VERSION=${PYCDO_VERSION:-0.2.1}

@@ -20,7 +20,7 @@ Cases: `nemo_core`, `oifs_predictions` (core variables), `nemo_repro`, `oifs_rep
    the submodules and the DReq API):
    `ecearth4/env_mn5.sh install`
    It installs the locked env (`pixi install --frozen`), pycdo, cdo, and exports
-   the DReq `metadata.json` for `DREQ_VERSION` (default v1.2.2.4). It ends by running `check`.
+   the DReq `metadata.json` for `DREQ_VERSION` (default v1.2.2.6). It ends by running `check`.
 4. Check any time, offline: `ecearth4/env_mn5.sh check`. Every module must say `ok`, and
    none `OUTSIDE ENV`. Rerun `install` if it reports a missing
    pycdo or cdo.

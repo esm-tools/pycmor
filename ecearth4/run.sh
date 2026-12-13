@@ -38,7 +38,7 @@ OUTPUT=${EXP_OUTPUT:-$ROOT/$EXP/output}
 [ -z "${EXP_OUTPUT:-}" ] && [ ! -d "$OUTPUT" ] && [ -d "$SAMPLES/$EXP/output" ] && OUTPUT=$SAMPLES/$EXP/output
 # NEMO domain file (cases using @NEMO_DOMAIN@): <samples>/<exp>/domain_cfg.nc unless NEMO_DOMAIN is set.
 NEMO_DOMAIN=${NEMO_DOMAIN:-$SAMPLES/$EXP/domain_cfg.nc}
-DREQ_VERSION=${DREQ_VERSION:-v1.2.2.4}
+DREQ_VERSION=${DREQ_VERSION:-v1.2.2.6}
 METADATA=$WORK/cmip7_metadata/$DREQ_VERSION/metadata.json
 # cdo for remap_conservative (remap_method pycdo; env_mn5.sh install).
 export PATH=$WORK/pixi-global/bin:$PATH
