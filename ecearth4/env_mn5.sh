@@ -81,8 +81,12 @@ install() {
     "$PIXI" global install "cdo==$CDO_VERSION"
     # optional (remap_method earthkit): a failure must not break the env; the dry run shows what would change.
     PYRUN=("$PIXI" run --frozen --manifest-path "$SRC/pyproject.toml" python)
-    "${PYRUN[@]}" -m pip install --dry-run "earthkit-geo==$EARTHKIT_GEO_VERSION" || echo "earthkit-geo dry run failed (optional)"
-    "${PYRUN[@]}" -m pip install -q "earthkit-geo==$EARTHKIT_GEO_VERSION" || echo "earthkit-geo not installed (optional)"
+    # Constraints: the packages of the lock keep their versions; pip may only add new ones (mir-python, eckit, ...).
+    cons=$(mktemp)
+    "${PYRUN[@]}" -m pip list --format=freeze > "$cons"
+    "${PYRUN[@]}" -m pip install --dry-run -c "$cons" "earthkit-geo==$EARTHKIT_GEO_VERSION" || echo "earthkit-geo dry run failed (optional)"
+    "${PYRUN[@]}" -m pip install -q -c "$cons" "earthkit-geo==$EARTHKIT_GEO_VERSION" || echo "earthkit-geo not installed (optional)"
+    rm -f "$cons"
     "${PYRUN[@]}" -m pip check || echo "pip check reports conflicts (see above)"
     if [ ! -s "$METADATA" ]; then
         tmp=$(mktemp -d)
