@@ -11,7 +11,11 @@
 #SBATCH --error=logs/%x_%j.err
 set -uo pipefail
 HERE=${SLURM_SUBMIT_DIR:?run from the repo root with hpc submit}/ecearth4
-W=${PYCMOR_WORK:-/gpfs/projects/bsc32/$USER/work/pycmor}
+# <root>: ECE4_SAMPLES_ROOT, from the environment or the settings file (as run.sh).
+SETTINGS=${ECEARTH4_SETTINGS:-$HERE/ecearth4.env}
+# shortcut: plain NAME=value line only (no quotes); run.sh reads the full file.
+W=${ECE4_SAMPLES_ROOT:-$(sed -n 's/^ECE4_SAMPLES_ROOT=//p' "$SETTINGS" 2>/dev/null | tail -1)}
+: "${W:?set ECE4_SAMPLES_ROOT in $SETTINGS}"
 export EXP_OUTPUT=${1:-$W/samples/ac9c/20201101/fc00/output}
 export LEG=${2:-001} VARIANT_LABEL=${3:-r1i202011p1f1}
 export OUT_DIR=$W/pycmor-out/ac9c-dcpp LOG_DIR=$W/logs/ac9c-dcpp
