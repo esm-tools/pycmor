@@ -37,8 +37,41 @@ def job_status(log):
     rows = [line.split('|') for line in result.stdout.splitlines()]
     row = next((r for r in rows if r[0] == job), None)
     if row is None:
-        raise RuntimeError(f'No accounting record for job {job}; cannot certify completion')
+        # The experiment ran on another machine (esm-hist ran on albedo and
+        # was converted on Levante): its accounting is not here, the logs that
+        # came with the experiment are.
+        evidence = log_evidence(log, job)
+        if evidence is None:
+            raise RuntimeError(f'No accounting record for job {job} and no completion in its logs; '
+                               'cannot certify completion')
+        return dict(job=job, state='COMPLETED', exit_code='0:0', end=evidence['end'], log=str(log),
+                    certified_by=evidence['source'])
     return dict(job=job, state=row[1], exit_code=row[2], end=row[3], log=str(log))
+
+
+def log_evidence(log, job):
+    """Completion of ``job`` as its own logs record it, for a job no accounting knows.
+
+    A compute job needs the esm-tools progress line ``observe_compute ... <job>
+    - done`` in the experiment log, which esm-tools writes only after the
+    model finished; the LPJG merge needs its success marker followed by Done.
+    """
+    log = Path(log)
+    if '_compute_' in log.name:
+        done = re.compile(rf'^\s*(\S+ \S+) \| PROGRESS \| observe_compute \d+ \S+ {job} - done\s*$', re.M)
+        for progress in sorted(log.parent.glob('*_awiesm3.log')):
+            match = done.search(progress.read_text(errors='replace'))
+            if match:
+                return dict(end=match[1], source=f'{progress.name}: observe_compute {job} done')
+        return None
+    if '_Combine_LPJG_' in log.name:
+        text = tail(log)
+        marker = text.rfind('Successfully converted LPJ-GUESS output to nc')
+        if marker >= 0 and re.search(r':: Done\s*$', text[marker:], re.M):
+            return dict(end=datetime.fromtimestamp(log.stat().st_mtime).isoformat(timespec='seconds'),
+                        source=f'{log.name}: LPJ-GUESS conversion done')
+        return None
+    return None
 
 
 def successful(status):

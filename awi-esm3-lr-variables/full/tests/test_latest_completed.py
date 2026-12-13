@@ -118,3 +118,46 @@ class CurrentArchiveTests(LatestLegTests):
             ds.createVariable('sst','f4',('time',))[:]=1
         result=check_archive(self.exp,discover_latest(self.exp,self.state),self.state)
         self.assertEqual(result['component_counts']['fesom']['monthly_series'],1)
+
+
+class OtherMachineTests(unittest.TestCase):
+    """A job the local Slurm accounting does not know is certified by its logs."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='cmor-elsewhere-test-')
+        self.addCleanup(self.temp.cleanup)
+        self.log = Path(self.temp.name)/'log'
+        self.log.mkdir()
+
+    def test_compute_needs_the_observer_done_line_of_that_job(self):
+        from unittest.mock import patch
+        import subprocess
+        import select_latest_completed as s
+        compute = self.log/'exp_awiesm3_compute_18500101-18541231_50442856.log'
+        compute.write_text('model output\n')
+        progress = self.log/'exp_awiesm3.log'
+        progress.write_text(' 2026-12-01 13:50:00.023 | PROGRESS | observe_compute 1 1850-01-01T00:00:00 50442856 - start\n')
+        empty = subprocess.CompletedProcess([], 0, stdout='', stderr='')
+        with patch.object(s.subprocess, 'run', return_value=empty):
+            with self.assertRaisesRegex(RuntimeError, 'no completion in its logs'):
+                s.job_status(compute)
+            with progress.open('a') as stream:
+                stream.write(' 2026-12-01 16:46:06.946 | PROGRESS | observe_compute 1 1850-01-01T00:00:00 50442856 - done\n')
+            status = s.job_status(compute)
+        self.assertTrue(s.successful(status))
+        self.assertIn('observe_compute 50442856 done', status['certified_by'])
+        self.assertEqual(status['end'], '2026-12-01 16:46:06.946')
+
+    def test_merge_needs_the_conversion_marker_and_done(self):
+        from unittest.mock import patch
+        import subprocess
+        import select_latest_completed as s
+        merge = self.log/'exp_awiesm3_Combine_LPJG_18500101-18541231_50461748.log'
+        merge.write_text('0: converting\n')
+        empty = subprocess.CompletedProcess([], 0, stdout='', stderr='')
+        with patch.object(s.subprocess, 'run', return_value=empty):
+            with self.assertRaisesRegex(RuntimeError, 'no completion in its logs'):
+                s.job_status(merge)
+            merge.write_text('0: Tue Dec  1 17:04:06 CET 2026:: Successfully converted LPJ-GUESS output to nc\n'
+                             '0: Tue Dec  1 17:04:06 CET 2026:: Done\n')
+            self.assertTrue(s.successful(s.job_status(merge)))
