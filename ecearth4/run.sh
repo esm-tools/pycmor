@@ -23,8 +23,13 @@ EXP=${3:-${CASE%%_*}}
 # ECEARTH4_SETTINGS. Lines NAME=value; variables already set win.
 SETTINGS=${ECEARTH4_SETTINGS:-$SRC/ecearth4/ecearth4.env}
 if [ -f "$SETTINGS" ]; then
-    # shortcut: needs shell syntax (quote values with spaces); variables exported before win.
-    _env=$(export -p); set -a; source "$SETTINGS"; set +a; eval "$_env"
+    # Lines NAME=value (shell quoting); a variable already set and not empty wins. No export -p round trip:
+    # it fails on readonly variables (TMOUT) and lets an empty exported variable hide the file's value.
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        [[ $_line =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
+        _name=${_line%%=*}
+        [ -n "${!_name:-}" ] || eval "export $_line"
+    done < "$SETTINGS"
 fi
 WORK=${PYCMOR_WORK:?set PYCMOR_WORK in $SETTINGS}
 ROOT=${ECE4_SAMPLES_ROOT:?set ECE4_SAMPLES_ROOT in $SETTINGS}
