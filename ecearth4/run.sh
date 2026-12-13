@@ -44,7 +44,8 @@ METADATA=$WORK/cmip7_metadata/$DREQ_VERSION/metadata.json
 export PATH=$WORK/pixi-global/bin:$PATH
 # MIR matrix cache of remap_method earthkit (never the shared /tmp/cache).
 export MIR_CACHE_PATH=${MIR_CACHE_PATH:-$WORK/cache/mir}
-mkdir -p "$MIR_CACHE_PATH"
+# Only earthkit uses the MIR cache; plan mode and a shared read-only $WORK must not need it.
+if [ "${REMAP_METHOD:-pycdo}" = earthkit ] && [ "$MODE" = run ]; then mkdir -p "$MIR_CACHE_PATH"; fi
 TS=$(date +%Y%m%d_%H%M%S)
 OUT=${OUT_DIR:-$ROOT/pycmor-out/$EXP}
 LOGS=${LOG_DIR:-$ROOT/logs/$EXP}
