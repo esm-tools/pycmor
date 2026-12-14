@@ -1733,6 +1733,16 @@
         "oce_ale_tracer.F90, oce_modules.F90, MOD_ICE.F90 and io_meandata.F90 match the sha256 recorded in the reviewed geothermal evidence.",
         "Same library size (52670584 bytes) and the same REcoM, transit and sea-ice field ids as the reviewed build; ran the January 2850 gap-fill test month."
       ]
+    },
+    "awiesm3-v3.5.2-cc-31e67a7b": {
+      "fesom_sha256": "31e67a7b315e77b4602e1a712307bbeedb659d352da0e6a4a5e7ead882a58b89",
+      "source_revision": "8a1af1c67c05dadef601d092b23de8a8c89523a2",
+      "vector_frame": "geographic",
+      "evidence": [
+        "Compile of the esm-hist and esm-flat10 runs (cdanek esm/awiesm3-v3.5.2-cc/fesom-2.8, both runs use this binary): libfesom.so carries git SHA 8a1af1c6 (fesom_version_info) and the esm-hist compute log prints 'FESOM2 git SHA: 8a1af1c6', the revision reviewed for awiesm3-v3.5.2-cc-94377dfc and -fec1cda3.",
+        "Library size 52666488 bytes, exactly one 4096-byte page smaller than the reviewed builds (52670584), as a different build path gives; no code-size difference.",
+        "Not verified: whether that checkout had uncommitted changes (the version string has no dirty flag) and the REcoM submodule revision; accepted on the compiled revision (Jan, 2026-12-14)."
+      ]
     }
   }
 }
