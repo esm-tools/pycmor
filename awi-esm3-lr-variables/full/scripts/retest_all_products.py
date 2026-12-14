@@ -356,7 +356,7 @@ def submit(campaign, compounds=None, full_after_pass=False):
         command = shlex.join([config['python'], str(driver),
                               'gate', str(campaign)])
         gate_job = f.batch(config, command, dest / 'logs/gate-%j.log', 'cmor-validation-gate',
-                           [f'--dependency=afterany:{job}'])
+                           [f'--dependency=afterany:{job}'], **f.light_job(config))
         submission['gate'] = gate_job
         f.write(marker, submission)
         print(json.dumps(submission, indent=2), flush=True)

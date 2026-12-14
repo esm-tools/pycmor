@@ -80,14 +80,16 @@ def guide_pages(config, config_path):
                   "or job submission. Missing streams and rules are reported, not reconstructed. "
                   "If the latest compute leg is not merged, it stops rather than choosing an older leg."),
             ("h", "3. Run the validation gate before a full conversion"),
-            ("code", 'LEG=26100101-26141231\n'
+            ("code", 'YEARS=2610-2619\n'
                      'FULL=pycmor/awi-esm3-lr-variables/full\n'
-                     '"$PYCMOR_PYTHON" "$FULL/scripts/start_verified_leg.py" "$EXP" \\\n  --leg "$LEG" --config "$CMOR_CONFIG"'),
-            ("p", "Run step 3 inside a postprocessing Slurm allocation. The example leg was "
-                  "verified on 5 November 2026; recheck before a new campaign. This performs a "
-                  "fresh source audit, freezes a plan and tests every READY representative. "
-                  "A failed audit or test blocks the remaining product-years. "
-                  "Ordinary cmorize submission does not recreate this gate."),
+                     'sbatch --account=ACCOUNT --output=plan-%j.log "$FULL/scripts/start_span.sbatch" \\\n'
+                     '  "$EXP" "$YEARS" "$CMOR_CONFIG"'),
+            ("p", "The span is any run of whole years and may cover several model legs. The "
+                  "launcher asks for 4 cores and 12G; planning a decade peaks near 6 GB, and on a "
+                  "shared partition a larger request holds cores the conversion workers need. "
+                  "This performs a fresh source audit per leg, freezes a plan and tests every "
+                  "READY representative. A failed audit or test blocks the remaining "
+                  "product-years. Ordinary cmorize submission does not recreate this gate."),
         ]),
         ("Configuration, rules and results", [
             ("h", "4. One source tree, local settings outside Git"),

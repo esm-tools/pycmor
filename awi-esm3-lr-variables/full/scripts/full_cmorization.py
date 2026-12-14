@@ -79,6 +79,11 @@ def load_config(path):
     defaults = dict(repo=str(REPO), python=sys.executable, commit=None,
         allow_dirty=False, vector_frame='auto', known_rotated_fesom_sha256=[],
         walltime='12:00:00', memory='48G', shards=24, concurrency=2,
+        # Planner, validation gate and report: planning a decade peaks near 6 GB
+        # (esm-hist 1850-1859, 2026-12-14). On a shared partition the memory
+        # request sets the cores held, and every core counts against the
+        # per-user cap that the conversion workers need.
+        planner_memory='12G', planner_cpus=4,
         product_timeout_seconds=7200, validation_timeout_seconds=1800,
         metadata_overrides={}, publication_ready=False, leg='latest',
         batch_products=1, batch_target_seconds=300, batch_cost_history=[],
@@ -122,8 +127,10 @@ def load_config(path):
         raise ValueError('results must be outside the source repository and not its ancestor')
     if config['vector_frame'] not in ('auto', 'rotated', 'geographic'):
         raise ValueError('vector_frame must be auto, rotated or geographic')
+    if not isinstance(config['planner_memory'], str) or not re.fullmatch(r'\d+[KMGT]?', config['planner_memory']):
+        raise ValueError('planner_memory must be a Slurm memory size such as 12G')
     for key in ('shards', 'concurrency', 'product_timeout_seconds', 'validation_timeout_seconds',
-                'batch_products', 'batch_target_seconds'):
+                'batch_products', 'batch_target_seconds', 'planner_cpus'):
         if not isinstance(config[key], int) or isinstance(config[key], bool) or config[key] < 1:
             raise ValueError(f'{key} must be a positive integer')
     workers = config.get('prefetch_workers', 16)
@@ -2128,7 +2135,13 @@ def report(campaign):
     return 0 if conversion_state=='COMPLETE' else (1 if counts.get('FAILED') or counts.get('PENDING') else 3)
 
 
-def batch(config, command, logfile, name, extra=()):
+def light_job(config):
+    """Slurm size of the planner, validation gate and report jobs."""
+    return dict(memory=config.get('planner_memory', '12G'), cpus=config.get('planner_cpus', 4))
+
+
+def batch(config, command, logfile, name, extra=(), memory=None, cpus=1):
+    """Submit one job (or array); ``memory`` and ``cpus`` default to a conversion worker."""
     account = os.environ.get('ESM_ACCOUNT') or config.get('account')
     if not account or not config.get('partition'):
         raise ValueError('Set account (or ESM_ACCOUNT) and partition in the site configuration before submission')
@@ -2144,7 +2157,7 @@ def batch(config, command, logfile, name, extra=()):
     command=shlex.join(['env',*[f'{k}={v}' for k,v in environment.items()]])+' '+command
     argv=['sbatch','--parsable',f"--account={os.environ.get('ESM_ACCOUNT') or config['account']}",
           f"--partition={config['partition']}",
-          '--nodes=1','--ntasks=1','--cpus-per-task=1',f"--mem={config['memory']}",
+          '--nodes=1','--ntasks=1',f'--cpus-per-task={cpus}',f"--mem={memory or config['memory']}",
           f"--time={config['walltime']}",f'--job-name={name}',f'--output={logfile}',
           *([f"--qos={config['qos']}"] if config.get('qos') else []),
           *([f"--comment={config['slurm_comment']}"] if config.get('slurm_comment') else []),
@@ -2178,7 +2191,8 @@ def submit_workers(campaign, config):
         # Record the worker submission even if report-job submission fails.
         write(marker,dict(workers=job,report=None,submitted=stamp()))
         cmd=shlex.join([config['python'],str(driver),'--report',str(campaign)])
-        rep=batch(config,cmd,campaign/'logs/report-%j.log','cmor-report',[f'--dependency=afterany:{job}'])
+        rep=batch(config,cmd,campaign/'logs/report-%j.log','cmor-report',[f'--dependency=afterany:{job}'],
+                  **light_job(config))
         write(marker,dict(workers=job,report=rep,submitted=stamp()))
         print(f'Workers {job}; report {rep}; results {campaign}',flush=True)
 
@@ -2238,7 +2252,7 @@ def main():
          '--leg',a.leg,'--config',str(a.config.resolve()),'--plan-and-submit']
     if a.output_root:cmd += ['--output-root',str(a.output_root.resolve())]
     extra=[f'--dependency={a.dependency}'] if a.dependency else []
-    job=batch(config,shlex.join(cmd),logs/'plan-%j.log','cmor-plan',extra)
+    job=batch(config,shlex.join(cmd),logs/'plan-%j.log','cmor-plan',extra,**light_job(config))
     print(f'Planner job {job}; log {logs}/plan-{job}.log. Submission is not completion.')
     return 0
 

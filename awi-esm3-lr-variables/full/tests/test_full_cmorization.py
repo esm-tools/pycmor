@@ -472,6 +472,20 @@ class Tests(unittest.TestCase):
             self.assertTrue(cmd[-1].endswith(' true'))
             self.assertIn('OMP_NUM_THREADS=1',cmd[-1])
 
+    def test_planner_jobs_are_small_and_workers_take_the_configured_size(self):
+        config=dict(account='account',partition='shared',memory='32G',walltime='00:01:00')
+        with patch.object(f.subprocess,'check_output',return_value='123\n') as call:
+            f.batch(config,'true','/tmp/out','worker')
+            worker=call.call_args.args[0]
+            f.batch(config,'true','/tmp/out','plan',**f.light_job(config))
+            planner=call.call_args.args[0]
+            f.batch(dict(config,planner_memory='8G',planner_cpus=2),'true','/tmp/out','plan',
+                    **f.light_job(dict(config,planner_memory='8G',planner_cpus=2)))
+            configured=call.call_args.args[0]
+        self.assertIn('--mem=32G',worker);self.assertIn('--cpus-per-task=1',worker)
+        self.assertIn('--mem=12G',planner);self.assertIn('--cpus-per-task=4',planner)
+        self.assertIn('--mem=8G',configured);self.assertIn('--cpus-per-task=2',configured)
+
     def test_planner_and_workers_receive_the_pinned_native_environment(self):
         config=dict(account='account',partition='smp',memory='1G',walltime='00:01:00',repo='/frozen/repo',
                     native_io=dict(plugin_path='/plugins',hdf5_prefix='/hdf5',netcdf_prefix='/netcdf'))
