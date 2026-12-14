@@ -60,9 +60,15 @@ def compute_temporal_diff_with_boundary(data, rule):
         difference.attrs.update(units='kg m-2')
         return difference.to_dataset(name=model_variable)
     previous = {}
+    # Decode the previous-day slice the way the current year was decoded.
+    # load_mfdataset uses cftime, while a plain open_dataset gives numpy
+    # datetime64 for years inside its range (1678-2262), and the two cannot be
+    # subtracted or concatenated.
+    cftime_axis = not isinstance(first, np.datetime64)
     for name in names:
         entry = records[name]
-        with xr.open_dataset(entry['file']) as source:
+        with xr.open_dataset(entry['file'], decode_times=xr.coders.CFDatetimeCoder(
+                use_cftime=cftime_axis)) as source:
             time_name = next((n for n in ('time', 'time_counter') if n in source.dims), None)
             if time_name is None or name not in source:
                 raise ValueError(f'Missing previous-day stream: {name}')

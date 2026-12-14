@@ -157,6 +157,22 @@ class StreamTests(unittest.TestCase):
             np.testing.assert_allclose(output['total_water'].isel(time=slice(1,None)),0.)
             self.assertEqual(output['total_water'].attrs['units'],'kg m-2')
 
+    def test_cftime_year_in_datetime64_range_reads_boundary_as_cftime(self):
+        # The pipeline loads the current year with cftime; a year such as 1851
+        # also decodes to numpy datetime64 when the boundary file is opened plainly.
+        current=self.files(year=1851); prior=self.files(year=1850,value=.1)
+        names=['swvl1','swvl2','swvl3','swvl4','sd','src']
+        records=validate_previous_day(current,prior,1851,names)
+        step=f.module(f.RULES/'land_steps.py','test_land_cftime_1851')
+        with xr.open_mfdataset(current,decode_times=xr.coders.CFDatetimeCoder(use_cftime=True)) as source:
+            data=source.rename(time_counter='time')
+            output=step.compute_temporal_diff_with_boundary(data,dict(
+                model_variable='total_water',land_boundary_records=records,year_start=1851))
+            self.assertEqual(output.sizes['time'],365)
+            np.testing.assert_array_equal(output.time.values,data.time.values)
+            np.testing.assert_allclose(output.total_water.isel(time=0).compute(),489.)
+            np.testing.assert_allclose(output.total_water.isel(time=slice(1,None)).compute(),0.)
+
     def test_dependencies_records_boundary_and_included_files(self):
         names=['swvl1','swvl2','swvl3','swvl4']
         self.files(names=names); self.files(year=2000,names=names)
