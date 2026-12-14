@@ -150,9 +150,9 @@ def load_config(path):
         if not Path(config.get('aicc_vertical_config', '')).is_file():
             raise ValueError('AICC requires aicc_vertical_config')
     window = config.get('decadal_window')
-    if window is not None and (not isinstance(window, list) or len(window) != 2
+    if window not in (None, 'aligned') and (not isinstance(window, list) or len(window) != 2
             or any(type(y) is not int for y in window) or window[1]-window[0] != 9):
-        raise ValueError('decadal_window must be null or [first_year, last_year] covering exactly ten years')
+        raise ValueError('decadal_window must be null, "aligned" or [first_year, last_year] covering exactly ten years')
     return config
 
 
@@ -767,8 +767,8 @@ def prefetch_input_headers(source_index, years, period, config, keep_in_memory=T
     input_streams.configure_header_cache(cache)
     # The planned years, the year before (previous-day and restart-point
     # checks) and the decadal window, which can reach into an earlier leg.
-    first, last = support_module('decadal_support').window_for_period(period, config.get('decadal_window'))
-    wanted = set(range(years.start - 1, years.stop)) | set(range(first, last + 1))
+    window = support_module('decadal_support').window_for_period(period, config.get('decadal_window'))
+    wanted = set(range(years.start - 1, years.stop)) | (set(range(window[0], window[1] + 1)) if window else set())
     paths = []
     for component in ('oifs', 'fesom'):
         for path in source_index[component]:
@@ -997,6 +997,10 @@ def build_catalog(config, experiment, period, identity, campaign):
                       and (name.split('.')[2].startswith('tclm-') or name.split('.')[-2] == 'dec')}
     # No 30S-90S cut of a model grid is delivered (see regional_subset).
     outside_window |= {name for name in scope if regional_subset(name)}
+    # With aligned decades a leg that does not end a decade plans none.
+    no_decade = support_module('decadal_support').window_for_period(period, config.get('decadal_window')) is None
+    if no_decade:
+        outside_window |= {name for name in scope if name.split('.')[-2] == 'dec'}
     # HR rotation-aware pipelines are the audited equivalents of the LR rules.
     vectors = {}
     for p in (repo/'awi-esm3-veg-hr-variables').glob('*/cmip7_awiesm3-veg-hr*.yaml'):
@@ -1184,6 +1188,8 @@ def build_catalog(config, experiment, period, identity, campaign):
         for year in task_years:
             if compound in outside_window:
                 reason = (REGIONAL_SUBSET if regional_subset(compound) else
+                          'NOT_A_DECADE_END: aligned decades are planned in the leg that ends them'
+                          if no_decade and frequency == 'dec' else
                           'OUTSIDE_PROCESSING_YEAR: requires a multi-year window')
                 rows.append(dict(compound=compound, year=year, status='NOT_APPLICABLE',
                                  reason=reason, alternatives=[], selection=compound in selection))

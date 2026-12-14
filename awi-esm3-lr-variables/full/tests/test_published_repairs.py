@@ -287,3 +287,12 @@ class FixTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class AlignedDecadeTests(unittest.TestCase):
+    def test_only_the_leg_that_ends_a_decade_plans_it(self):
+        import decadal_support
+        self.assertEqual(decadal_support.window_for_period('18550101-18591231', 'aligned'), (1850, 1859))
+        self.assertIsNone(decadal_support.window_for_period('18500101-18541231', 'aligned'))
+        self.assertIsNone(decadal_support.window_for_period('20200101-20211231', 'aligned'))
+        self.assertEqual(decadal_support.window_for_period('31500101-31591231', None), (3150, 3159))

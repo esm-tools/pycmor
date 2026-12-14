@@ -41,9 +41,18 @@ def matching_files(directory, pattern):
 
 
 def window_for_period(period, configured=None):
+    """The ten years a leg's decadal products cover, or None for none.
+
+    ``configured`` None: the ten years ending with the leg (ten-year legs).
+    "aligned": calendar decades (1850-1859, ...), each planned in the leg that
+    ends it; a leg ending in another year has no decadal window, so legs
+    shorter than ten years neither overlap nor write a partial last decade.
+    """
     end = int(period[9:13])
     if configured is None:
         return end - 9, end
+    if configured == 'aligned':
+        return (end - 9, end) if end % 10 == 9 else None
     if (not isinstance(configured, (list, tuple)) or len(configured) != 2
             or any(isinstance(x, bool) or not isinstance(x, int) for x in configured)):
         raise ValueError('decadal_window must be [first_year, last_year]')
