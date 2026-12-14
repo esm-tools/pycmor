@@ -1,9 +1,33 @@
 """Explicit frozen multi-year climatology, without a mutable external accumulator."""
+from functools import lru_cache
+import os
 from pathlib import Path
 import re
 
 import netCDF4
 import numpy as np
+
+
+def file_names(directory):
+    """Names of the regular files in ``directory``, listed once while it is unchanged.
+
+    An outdata directory of a long experiment holds 10^5 files (esm-hist:
+    172 years). Calling is_file() on each Path stats every file on Lustre,
+    for every product; the directory entry already says what it is. A file
+    added or removed changes the directory's mtime, which keys the cache.
+    """
+    return _file_names(str(directory), os.stat(directory).st_mtime_ns)
+
+
+@lru_cache(maxsize=64)
+def _file_names(directory, mtime_ns):
+    with os.scandir(directory) as entries:
+        return tuple(sorted(entry.name for entry in entries if entry.is_file()))
+
+
+def matching_files(directory, pattern):
+    regex = re.compile(pattern)
+    return [Path(directory) / name for name in file_names(str(directory)) if regex.fullmatch(name)]
 
 
 def window_pattern(pattern, years, last):
@@ -22,13 +46,13 @@ def configure(doc, first, last):
         if rule.get('climatology_static_inputs'):
             # A forcing record that does not depend on the model years (the
             # 1850 GHG means of piControl): pin the file, no yearly streams.
-            paths=sorted(p for p in Path(inp['path']).iterdir() if p.is_file() and re.fullmatch(inp['pattern'],p.name))
+            paths=matching_files(inp['path'],inp['pattern'])
             if not paths:raise ValueError('CLIMATOLOGY_MISSING_SOURCE: '+inp['pattern'])
             inp['pattern']='^(?:'+'|'.join(re.escape(p.name) for p in paths)+')$'
             dependencies.update(paths)
             continue
         pattern=window_pattern(inp['pattern'],years,last)
-        paths=sorted(p for p in Path(inp['path']).iterdir() if p.is_file() and re.fullmatch(pattern,p.name))
+        paths=matching_files(inp['path'],pattern)
         if not paths:raise ValueError('CLIMATOLOGY_MISSING_SOURCE: '+pattern)
         if rule.get('climatology_point_stream'):
             # An annual point stream ends at the following January 1, 00 UTC,
@@ -45,8 +69,7 @@ def configure(doc, first, last):
             if path_key not in effective:
                 continue
             pattern=window_pattern(value,years,last)
-            paths = sorted(p for p in Path(effective[path_key]).iterdir()
-                           if p.is_file() and re.fullmatch(pattern,p.name))
+            paths = matching_files(effective[path_key],pattern)
             paths = filter_files_by_year_range(paths,first,last)
             if not paths:
                 raise ValueError('CLIMATOLOGY_MISSING_SECONDARY: '+key)

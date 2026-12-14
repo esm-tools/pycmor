@@ -9,12 +9,35 @@ from __future__ import annotations
 from collections import defaultdict
 from functools import lru_cache
 import hashlib
+import os
 from pathlib import Path
 import re
 
 import cftime
 import netCDF4
 import numpy as np
+
+
+def file_names(directory):
+    """Names of the regular files in ``directory``, listed once while it is unchanged.
+
+    An outdata directory of a long experiment holds 10^5 files (esm-hist:
+    172 years). Calling is_file() on each Path stats every file on Lustre,
+    for every product; the directory entry already says what it is. A file
+    added or removed changes the directory's mtime, which keys the cache.
+    """
+    return _file_names(str(directory), os.stat(directory).st_mtime_ns)
+
+
+@lru_cache(maxsize=64)
+def _file_names(directory, mtime_ns):
+    with os.scandir(directory) as entries:
+        return tuple(sorted(entry.name for entry in entries if entry.is_file()))
+
+
+def matching_files(directory, pattern):
+    regex = re.compile(pattern)
+    return [Path(directory) / name for name in file_names(str(directory)) if regex.fullmatch(name)]
 
 
 def window_for_period(period, configured=None):
@@ -190,7 +213,7 @@ def _resolve(base, pattern, first, last, submitted_year):
     if not directory.is_dir():
         raise ValueError(f'MISSING_INPUT: {base}')
     regex = re.compile(_window_pattern(pattern, first, last, submitted_year))
-    found = sorted(p for p in directory.iterdir() if p.is_file() and regex.fullmatch(p.name))
+    found = matching_files(directory, regex.pattern)
     if not found:
         raise ValueError(f'DECADAL_MISSING_INPUT: {directory}/{regex.pattern}')
     # Exact frozen alternatives prevent later years or remapped siblings
