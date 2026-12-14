@@ -8112,6 +8112,9 @@ def _remap_pycdo(values, full_lat, full_lon, target, na_thres, rule, valid=None)
         ) from e
     if rule.get("remap_target_edges") not in (None, "midpoint"):
         warnings.warn("remap_target_edges does not apply to remap_method pycdo (CDO uses midpoint edges)")
+    # shortcut: REMAP_AREA_MIN is set in os.environ for the whole process (pycdo builds one shell command, so no
+    # env per call). Threads that remap at the same time (parallel: true) can get each other's value. Upgrade with a
+    # module-level threading.Lock around set, cdo call and restore, when rules run in threads.
     old = _os.environ.get("REMAP_AREA_MIN")
     _os.environ["REMAP_AREA_MIN"] = repr(1.0 - na_thres)
     try:
