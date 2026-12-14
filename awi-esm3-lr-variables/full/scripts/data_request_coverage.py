@@ -29,6 +29,13 @@ def conditional_exclusion(compound, metadata, identity, config):
             and identity.get('ozone') == 'prognostic'):
         return ('NOT_APPLICABLE: prognostic ozone (fort.4 YO3_NL%LGP) varies from year to year; the DReq '
                 'processing note asks for the yearly tavg product instead of this climatology.')
+    gas = compound.split('.')[1]
+    if (compound.startswith(('atmosChem.ch4.tclm-', 'atmosChem.n2o.tclm-'))
+            and f'in which the {gas} does not vary from one year to the next' in note
+            and identity.get('ghg_forcing') == 'time_varying'):
+        return (f'NOT_APPLICABLE: {gas.upper()} follows the forcing record year by year (fort.4 NAMECECMIP '
+                'without NCMIPFIXYR); the DReq processing note limits this climatology to runs with constant '
+                f'{gas.upper()}, and the yearly tavg product covers it.')
     return None
 
 

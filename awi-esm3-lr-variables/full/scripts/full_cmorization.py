@@ -997,10 +997,13 @@ def build_catalog(config, experiment, period, identity, campaign):
                       and (name.split('.')[2].startswith('tclm-') or name.split('.')[-2] == 'dec')}
     # No 30S-90S cut of a model grid is delivered (see regional_subset).
     outside_window |= {name for name in scope if regional_subset(name)}
-    # With aligned decades a leg that does not end a decade plans none.
+    # With aligned decades a leg that does not end a decade plans none, and
+    # climatologies follow the same calendar decade: their window must not
+    # depend on how long the model's legs were.
     no_decade = support_module('decadal_support').window_for_period(period, config.get('decadal_window')) is None
     if no_decade:
-        outside_window |= {name for name in scope if name.split('.')[-2] == 'dec'}
+        outside_window |= {name for name in scope
+                           if name.split('.')[-2] == 'dec' or name.split('.')[2].startswith('tclm-')}
     # HR rotation-aware pipelines are the audited equivalents of the LR rules.
     vectors = {}
     for p in (repo/'awi-esm3-veg-hr-variables').glob('*/cmip7_awiesm3-veg-hr*.yaml'):
@@ -1095,8 +1098,11 @@ def build_catalog(config, experiment, period, identity, campaign):
                         raise ValueError('UNRESOLVED_PATH: remaining Levante path in recipe')
                     if compound.split('.')[2].startswith('tclm-'):
                         prune_unused_inherited_basin_mask(one)
-                        sources = support_module('climatology_support').configure(one, years.start, years.stop-1)
-                        item.update(window_start=years.start, window_end=years.stop-1)
+                        start, end = ((years.start, years.stop-1) if config.get('decadal_window') is None else
+                                      support_module('decadal_support').window_for_period(
+                                          period, config.get('decadal_window')))
+                        sources = support_module('climatology_support').configure(one, start, end)
+                        item.update(window_start=start, window_end=end)
                     elif frequency == 'dec':
                         decadal = support_module('decadal_support')
                         start, end = decadal.window_for_period(period, config.get('decadal_window'))
@@ -1189,7 +1195,7 @@ def build_catalog(config, experiment, period, identity, campaign):
             if compound in outside_window:
                 reason = (REGIONAL_SUBSET if regional_subset(compound) else
                           'NOT_A_DECADE_END: aligned decades are planned in the leg that ends them'
-                          if no_decade and frequency == 'dec' else
+                          if no_decade and (frequency == 'dec' or compound.split('.')[2].startswith('tclm-')) else
                           'OUTSIDE_PROCESSING_YEAR: requires a multi-year window')
                 rows.append(dict(compound=compound, year=year, status='NOT_APPLICABLE',
                                  reason=reason, alternatives=[], selection=compound in selection))

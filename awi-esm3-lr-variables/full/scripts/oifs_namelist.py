@@ -27,7 +27,7 @@ def identity(work):
     if path.is_dir():
         path = path / 'fort.4'
     if not path.is_file():
-        return dict(ozone='unknown', pextra_budget='unknown', oifs_tstep=None)
+        return dict(ozone='unknown', pextra_budget='unknown', oifs_tstep=None, ghg_forcing='unknown')
     text = path.read_text(errors='replace')
     ozone = _flag(namelist_value(text, 'NAMGFL', 'YO3_NL%LGP'))
     # sucldp.F90 defaults LCLDBUD_TIMEINT to .TRUE.: the budget fields then
@@ -36,7 +36,22 @@ def identity(work):
     tstep = namelist_value(text, 'NAMRIP', 'TSTEP')
     return dict(ozone={True: 'prognostic', False: 'climatological'}.get(ozone, 'unknown'),
                 pextra_budget='per_step' if timeint is False else 'run_accumulated',
-                oifs_tstep=float(tstep) if tstep else None)
+                oifs_tstep=float(tstep) if tstep else None, ghg_forcing=ghg_forcing(text))
+
+
+def ghg_forcing(text):
+    """fixed/time_varying/unknown: whether the CMIP greenhouse gases follow the model year.
+
+    NAMECECMIP NCMIPFIXYR > 0 holds every gas at that year (piControl, 1pctCO2
+    base year); unset or 0 lets them follow the forcing record year by year.
+    """
+    if not re.search(r'^\s*&NAMECECMIP\b', text, re.M | re.I):
+        return 'unknown'
+    year = namelist_value(text, 'NAMECECMIP', 'NCMIPFIXYR')
+    try:
+        return 'fixed' if year is not None and int(year) > 0 else 'time_varying'
+    except ValueError:
+        return 'unknown'
 
 
 def check_pextra(rule, identity):

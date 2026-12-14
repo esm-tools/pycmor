@@ -56,3 +56,29 @@ class RequestCoverageTests(unittest.TestCase):
         self.assertIsNone(conditional_exclusion(daily,meta,{'ocean_temperature':'potential'},{}))
         self.assertIsNone(conditional_exclusion(monthly,meta,{'ocean_temperature':'unknown'},{}))
         self.assertIsNone(conditional_exclusion(monthly,meta,{'ocean_temperature':'conservative'},{}))
+
+    def test_ghg_climatology_only_for_constant_gases(self):
+        note=('Report only for simulations (e.g., prescribed concentration pi-control run), in which the {} '
+              'does not vary from one year to the next. Report 12 monthly values, starting with January.')
+        for gas in ('CH4','N2O'):
+            clim=f'atmosChem.{gas.lower()}.tclm-u-hm-air.mon.glb'
+            mean=f'atmosChem.{gas.lower()}.tavg-u-hm-air.mon.glb'
+            meta={clim:dict(processing_note=note.format(gas)),mean:dict(processing_note='')}
+            self.assertIn('NOT_APPLICABLE',conditional_exclusion(clim,meta,{'ghg_forcing':'time_varying'},{}))
+            self.assertIsNone(conditional_exclusion(clim,meta,{'ghg_forcing':'fixed'},{}))
+            self.assertIsNone(conditional_exclusion(clim,meta,{'ghg_forcing':'unknown'},{}))
+            self.assertIsNone(conditional_exclusion(mean,meta,{'ghg_forcing':'time_varying'},{}))
+
+    def test_ghg_forcing_read_from_namecemip(self):
+        import oifs_namelist
+        cases={"&NAMECECMIP\n    LCMIP7 = .true.\n    NCMIPFIXYR = 1850\n/\n":'fixed',
+               "&NAMECECMIP\n    LCMIP7 = .true.\n/\n":'time_varying',
+               "&NAMECECMIP\n    NCMIPFIXYR = 0\n/\n":'time_varying',
+               # NAERAD carries its own NCMIPFIXYR in old namelists; only NAMECECMIP counts.
+               "&NAMECECMIP\n    LCMIP7 = .true.\n/\n&NAERAD\n    NCMIPFIXYR = 1850\n/\n":'time_varying',
+               "&NAMRIP\n    TSTEP = 3600\n/\n":'unknown'}
+        with tempfile.TemporaryDirectory() as tmp:
+            for i,(text,expected) in enumerate(cases.items()):
+                path=Path(tmp)/f'fort.4_{i}'
+                path.write_text(text)
+                self.assertEqual(oifs_namelist.identity(path)['ghg_forcing'],expected,text)
