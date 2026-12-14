@@ -56,6 +56,16 @@ a shared partition the memory request sets the cores a job holds, and they
 count against the per-user core cap that the conversion workers (``memory``)
 share, so keep these jobs small.
 
+Most products need under 2 GB, a few far more, and on a shared partition every
+worker holds cores in proportion to its memory. Keep ``memory`` small and give
+the large products their size in ``product_memory``, a map from compound-name
+glob patterns to Slurm memory where the first matching pattern wins, for
+example ``{"ocnBgchem.zooc.tavg-ol-hxy-sea.day.glb": "48G",
+"*.tavg-ol-hxy-sea.day.glb": "24G"}``. The test and conversion arrays are then
+packed per size and submitted as one Slurm array each; a regional subset runs
+with its global product at the larger of the two sizes. Peak memory per product
+is in ``sacct --format=JobID,MaxRSS`` of an earlier test array.
+
 Install a reviewed checkout
 --------------------------
 

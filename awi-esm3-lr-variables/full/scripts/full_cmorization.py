@@ -15,6 +15,7 @@ import copy
 import csv
 from datetime import datetime, timezone
 import fcntl
+import fnmatch
 from functools import lru_cache
 import hashlib
 import importlib.util
@@ -42,6 +43,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REPO = ROOT.parents[1]
 RULES = ROOT / 'rules'
 PERIOD = re.compile(r'\d{8}-\d{8}')
+MEMORY = re.compile(r'\d+[KMGT]?')
 SERIAL = dict(enable_output_subdirs=True, warn_on_no_rule=True, parallel=False,
               pipeline_workflow_orchestrator='native', enable_dask=False)
 
@@ -127,8 +129,13 @@ def load_config(path):
         raise ValueError('results must be outside the source repository and not its ancestor')
     if config['vector_frame'] not in ('auto', 'rotated', 'geographic'):
         raise ValueError('vector_frame must be auto, rotated or geographic')
-    if not isinstance(config['planner_memory'], str) or not re.fullmatch(r'\d+[KMGT]?', config['planner_memory']):
-        raise ValueError('planner_memory must be a Slurm memory size such as 12G')
+    for key in ('memory', 'planner_memory'):
+        if not isinstance(config[key], str) or not MEMORY.fullmatch(config[key]):
+            raise ValueError(f'{key} must be a Slurm memory size such as 12G')
+    product_memory = config.setdefault('product_memory', {})
+    if (not isinstance(product_memory, dict) or not all(
+            isinstance(k, str) and k and isinstance(v, str) and MEMORY.fullmatch(v) for k, v in product_memory.items())):
+        raise ValueError('product_memory must map compound-name patterns to Slurm memory sizes such as 32G')
     for key in ('shards', 'concurrency', 'product_timeout_seconds', 'validation_timeout_seconds',
                 'batch_products', 'batch_target_seconds', 'planner_cpus'):
         if not isinstance(config[key], int) or isinstance(config[key], bool) or config[key] < 1:
@@ -2015,6 +2022,55 @@ def plan_task_batches(tasks, config, history_sources=(), done=()):
     return sorted(groups, key=lambda group: -group[1])
 
 
+def product_memory(compound, config):
+    """Slurm memory of a product: the first ``product_memory`` pattern it matches, else ``memory``."""
+    for pattern, memory in config.get('product_memory', {}).items():
+        if fnmatch.fnmatchcase(compound, pattern):
+            return memory
+    return config.get('memory')
+
+
+def memory_bytes(memory):
+    number, unit = re.fullmatch(r'(\d+)([KMGT]?)', memory).groups()
+    return int(number) * 1024 ** ' KMGT'.index(unit or 'M')
+
+
+def batched_submission(tasks, config):
+    """Array elements are packed groups (worker_batches.json / batches.json), not shards."""
+    return (config.get('batch_products', 1) > 1 or bool(config.get('product_memory'))
+            or any(t.get('regional_source_key') for t in tasks))
+
+
+def packed_arrays(tasks, config, history_sources=(), done=()):
+    """Pack tasks into array groups, one Slurm array per memory size.
+
+    Returns ``(groups, arrays)``: groups as :func:`plan_task_batches` gives them,
+    with indices into ``tasks``, largest memory first; arrays as
+    ``[(memory, first group, last group)]``. A regional subset runs with its
+    global product, so both take the larger of their two sizes.
+    """
+    if not config.get('product_memory'):
+        groups = plan_task_batches(tasks, config, history_sources, done)
+        return groups, [(config.get('memory'), 0, len(groups) - 1)]
+    memory = [product_memory(t['compound'], config) for t in tasks]
+    keys = {t['key']: i for i, t in enumerate(tasks)}
+    for i, task in enumerate(tasks):
+        parent = keys.get(task.get('regional_source_key'))
+        if parent is not None:
+            memory[i] = memory[parent] = max(memory[i], memory[parent], key=memory_bytes)
+    classes = defaultdict(list)
+    for i, size in enumerate(memory):
+        classes[size].append(i)
+    groups, arrays = [], []
+    for size in sorted(classes, key=memory_bytes, reverse=True):
+        indices = classes[size]
+        part = plan_task_batches([tasks[i] for i in indices], config, history_sources, done)
+        first = len(groups)
+        groups += [([indices[j] for j in items], seconds) for items, seconds in part]
+        arrays.append((size, first, len(groups) - 1))
+    return groups, arrays
+
+
 def work(campaign, shard, shards, batched=False):
     config=verify_campaign(campaign)
     tasks=read(campaign/'tasks.json')
@@ -2176,24 +2232,29 @@ def submit_workers(campaign, config):
         if not shards:
             report(campaign);raise ValueError('No supported products; no empty job submitted')
         extra=[]
-        if config.get('batch_products',1)>1 or any(t.get('regional_source_key') for t in tasks):
+        arrays=[(config.get('memory'),0,shards-1)]
+        if batched_submission(tasks,config):
             # Products already converted (e.g. by the validation array) only need their skip check.
             done={t['key'] for t in tasks if (campaign/'status'/f"{t['key']}.json").is_file()
                   and read(campaign/'status'/f"{t['key']}.json").get('status')=='PASS'}
-            groups=plan_task_batches(tasks,config,[campaign],done)
-            write(campaign/'worker_batches.json',support_module('task_batches').describe(groups))
+            groups,arrays=packed_arrays(tasks,config,[campaign],done)
+            write(campaign/'worker_batches.json',dict(support_module('task_batches').describe(groups),
+                  arrays=[dict(memory=m,first=a,last=b) for m,a,b in arrays]))
             shards=len(groups);extra=['--batched']
         driver = (Path(config['repo'])/'awi-esm3-lr-variables/full/scripts/full_cmorization.py'
                   if config.get('use_checkout_code') else campaign/'reproduce/full_cmorization.py')
         cmd=shlex.join([config['python'],str(driver),'--worker',str(campaign),'--shards',str(shards),*extra])
-        job=batch(config,cmd,campaign/'logs/worker-%A_%a.log','cmor-full',
-                  [f'--array=0-{shards-1}%{config["concurrency"]}'])
+        jobs=[batch(config,cmd,campaign/'logs/worker-%A_%a.log','cmor-full',
+                    [f'--array={first}-{last}%{config["concurrency"]}'],memory=memory)
+              for memory,first,last in arrays]
+        job=':'.join(jobs)
         # Record the worker submission even if report-job submission fails.
-        write(marker,dict(workers=job,report=None,submitted=stamp()))
+        write(marker,dict(workers=job,report=None,submitted=stamp(),
+                          worker_arrays=[dict(job=j,memory=m,first=a,last=b) for j,(m,a,b) in zip(jobs,arrays)]))
         cmd=shlex.join([config['python'],str(driver),'--report',str(campaign)])
         rep=batch(config,cmd,campaign/'logs/report-%j.log','cmor-report',[f'--dependency=afterany:{job}'],
                   **light_job(config))
-        write(marker,dict(workers=job,report=rep,submitted=stamp()))
+        write(marker,dict(read(marker),report=rep))
         print(f'Workers {job}; report {rep}; results {campaign}',flush=True)
 
 

@@ -333,21 +333,22 @@ def submit(campaign, compounds=None, full_after_pass=False):
         driver = (Path(config['repo'])/'awi-esm3-lr-variables/full/scripts/retest_all_products.py'
                   if config.get('use_checkout_code') else dest/'retest_all_products.py')
         batches = None
-        if config.get('batch_products', 1) > 1 or any(t.get('regional_source_key') for _, t in selected):
-            # Pack products into array tasks, longest expected group first.
-            groups = f.plan_task_batches([t for _, t in selected], config, [campaign])
+        if f.batched_submission([t for _, t in selected], config):
+            # Pack products into array tasks, longest expected group first, one array per memory size.
+            groups, arrays = f.packed_arrays([t for _, t in selected], config, [campaign])
             batches = f.support_module('task_batches').describe(
                 [([selected[i][0] for i in items], seconds) for items, seconds in groups])
+            batches['arrays'] = [dict(memory=m, first=a, last=b) for m, a, b in arrays]
             f.write(dest / 'batches.json', batches)
             command = shlex.join([config['python'], str(driver),
                                   'batch-worker', str(campaign)])
-            array = f'0-{len(batches["groups"]) - 1}%{config["concurrency"]}'
+            specs = [(m, f'{a}-{b}%{config["concurrency"]}') for m, a, b in arrays]
         else:
             command = shlex.join([config['python'], str(driver),
                                   'worker', str(campaign)])
-            array = ','.join(str(i) for i, _ in selected) + f'%{config["concurrency"]}'
-        job = f.batch(config, command, dest / 'logs/test-%A_%a.log', 'cmor-validate',
-                      [f'--array={array}'])
+            specs = [(config.get('memory'), ','.join(str(i) for i, _ in selected) + f'%{config["concurrency"]}')]
+        job = ':'.join(f.batch(config, command, dest / 'logs/test-%A_%a.log', 'cmor-validate',
+                               [f'--array={spec}'], memory=memory) for memory, spec in specs)
         submission = dict(workers=job, gate=None, full_after_pass=full_after_pass,
                           required=[t['key'] for _, t in selected], submitted=f.stamp())
         if batches is not None:
