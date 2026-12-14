@@ -1087,7 +1087,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                     one = new_doc(one,config,year,compound)
                     support_module('grid_auxiliary').configure_grid_auxiliaries(one, config)
                     # No template's Levante experiment/grid path may survive.
-                    if any('/work/ab' in text or '/home/a/a270' in text for text in strings(one)):
+                    if any(template_path_left(text, config, experiment, campaign) for text in strings(one)):
                         raise ValueError('UNRESOLVED_PATH: remaining Levante path in recipe')
                     if compound.split('.')[2].startswith('tclm-'):
                         prune_unused_inherited_basin_mask(one)
@@ -1539,6 +1539,23 @@ def add_grid_routes(good, routes):
     inputs = list(dict.fromkeys(good['inputs'] + [i for r in extra for i in r['inputs']]))
     return dict(good, doc=doc, inputs=inputs, grid_routes=[dict(tier=r['tier'], source=r['source'],
                                                                grid_label=label(r['doc'])) for r in extra])
+
+
+def template_path_left(text, config, experiment, campaign):
+    """True if ``text`` still holds a path of the Levante recipe templates.
+
+    The templates name Levante inputs (/work/ab..., /home/a/a270...); every one
+    must be remapped to this run's configuration. On Levante the configured
+    inputs live there as well, so the paths the configuration names (and the
+    experiment and campaign) are taken out first; only what remains counts.
+    """
+    if '/work/ab' not in text and '/home/a/a270' not in text:
+        return False
+    roots = {str(experiment), str(campaign)}
+    roots |= {v.rstrip('/') for v in config.values() if isinstance(v, str) and v.startswith('/')}
+    for root in sorted(roots, key=len, reverse=True):
+        text = text.replace(root, '')
+    return '/work/ab' in text or '/home/a/a270' in text
 
 
 AREACELLO = 'ocean.areacello.ti-u-hxy-u.fx.glb'

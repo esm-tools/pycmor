@@ -228,6 +228,14 @@ class FixTests(unittest.TestCase):
                               'MISSING_INPUT: core3/fesom\\.mesh\\.diag\\.nc')
         self.assertIsNone(f.measure_grid_gap('atmos.areacella.ti-u-hxy-u.fx.glb', routes[0], routes))
 
+    def test_configured_levante_inputs_are_not_template_leftovers(self):
+        config = dict(mesh_dir='/work/ab0246/a270092/input/fesom2/core3', drs_version='v20261201')
+        exp, campaign = '/work/bb1469/exp', '/work/bb1469/results/c'
+        self.assertFalse(f.template_path_left('/work/ab0246/a270092/input/fesom2/core3/mesh.nc', config, exp, campaign))
+        self.assertTrue(f.template_path_left('/work/ab0246/a270092/input/fesom2/dars2/mesh.nc', config, exp, campaign))
+        self.assertTrue(f.template_path_left('/home/a/a270092/.cache/x.json', config, exp, campaign))
+        self.assertFalse(f.template_path_left('/albedo/pool/mesh.nc', config, exp, campaign))
+
     def test_30s_subsets_are_not_delivered_but_the_area_mean_is(self):
         self.assertTrue(f.regional_subset('atmos.clt.tavg-u-hxy-u.1hr.30S-90S'))
         self.assertTrue(f.regional_subset('ocnBgchem.intdic.tavg-u-hxy-sea.mon.30S-90S'))
