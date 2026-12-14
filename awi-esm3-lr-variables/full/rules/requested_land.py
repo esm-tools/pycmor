@@ -94,14 +94,15 @@ def materialize(original, raw, grids, full_grid, config):
     rule = dict(original)
     name = rule['model_variable']
     year, = raw.YEARS
+    leg = raw.leg_for(year)
     from leg_files import leg_file  # the leg's staged files, also without its run directory
     grid = _check_file(full_grid)
     rule.update(grid_file=grid, bounds_reference_file=grid, lr_land_year=year)
     aux = [grid]
     if name in LPJG:
-        rule['land_gridlist_file'] = _check_file(leg_file(raw.EXP, raw.PERIOD, 'ece_gridlist_TCO95.txt'))
+        rule['land_gridlist_file'] = _check_file(leg_file(raw.EXP, leg, 'ece_gridlist_TCO95.txt'))
         aux.append(rule['land_gridlist_file'])
-        paths = [_check_file(raw.EXP / 'outdata/lpj_guess' / raw.PERIOD / fn) for fn in LPJG[name]]
+        paths = [_check_file(raw.EXP / 'outdata/lpj_guess' / leg / fn) for fn in LPJG[name]]
         if name == 'vegFrac':
             tables = [_check_file(Path(paths[0]).with_name(group+'_yearly.out')) for group in GROUP_COVER]
             fpc = _check_file(Path(paths[0]).with_name('fpc.out'))
@@ -113,7 +114,7 @@ def materialize(original, raw, grids, full_grid, config):
             aux.extend([*tables, fpc])
             rule.update(land_cover_group_files=tables, land_moss_file=fpc)
     else:
-        log = _check_file(raw.EXP / 'log/oifs' / f'NODE.001_01_{raw.PERIOD}')
+        log = _check_file(raw.EXP / 'log/oifs' / f'NODE.001_01_{leg}')
         aux.append(log)
         if name == 'lithk':
             if config.get('land_ice_representation') != 'orography_and_mask' or _run_flag(log, 'ECE_LANDICE'):
@@ -125,7 +126,7 @@ def materialize(original, raw, grids, full_grid, config):
             program = shutil.which(config.get('grib_get_data', 'grib_get_data'))
             if not program:
                 raise ValueError('Missing ecCodes grib_get_data; load ecCodes or set grib_get_data in the campaign config')
-            rule.update(land_grib_program=_check_file(program), land_grib_file=_check_file(leg_file(raw.EXP, raw.PERIOD, 'ICMGGawi3INIT')))
+            rule.update(land_grib_program=_check_file(program), land_grib_file=_check_file(leg_file(raw.EXP, leg, 'ICMGGawi3INIT')))
             aux.extend([rule['land_grib_program'], rule['land_grib_file']])
             lat, lon = _grid(grid)
             _geography(rule['land_grib_program'], rule['land_grib_file'], grid)

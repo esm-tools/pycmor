@@ -78,7 +78,8 @@ def successful(status):
     return status['state'] == 'COMPLETED' and status['exit_code'] == '0:0'
 
 
-def discover_latest(experiment, status_reader=job_status):
+def leg_periods(experiment):
+    """Every leg the experiment shows: run directories and LPJ-GUESS merge directories."""
     periods = set()
     for parent in (experiment, experiment/'outdata/lpj_guess'):
         if parent.is_dir():
@@ -86,6 +87,11 @@ def discover_latest(experiment, status_reader=job_status):
                 match = PERIOD.fullmatch(p.name)
                 if match and p.is_dir():
                     periods.add(match[1])
+    return periods
+
+
+def discover_latest(experiment, status_reader=job_status):
+    periods = leg_periods(experiment)
     progress = '\n'.join(p.read_text(errors='replace')
                          for p in (experiment/'log').glob('*_awiesm3.log'))
     excluded = []

@@ -20,7 +20,7 @@ class VerifiedStartTests(TestCase):
             config=dict(results=str(root/'results'),python='python')
             with patch.dict(os.environ, {'SLURM_JOB_ID':'fixture'}), \
                  patch.object(s.f,'load_config',return_value=config), \
-                 patch.object(s.f,'select_leg'), \
+                 patch.object(s.f,'select_leg',return_value=dict(legs=['26100101-26141231'])), \
                  patch.object(s.subprocess,'run',side_effect=subprocess.CalledProcessError(1,'audit')), \
                  patch.object(s.f,'plan') as plan, patch.object(s.r,'submit') as submit:
                 with self.assertRaises(subprocess.CalledProcessError):
@@ -35,7 +35,7 @@ class VerifiedStartTests(TestCase):
             config=dict(results=str(root/'results'),python='python')
             with patch.dict(os.environ, {'SLURM_JOB_ID':'fixture'}), \
                  patch.object(s.f,'load_config',return_value=config), \
-                 patch.object(s.f,'select_leg') as select, \
+                 patch.object(s.f,'select_leg',return_value=dict(legs=['26100101-26141231'])) as select, \
                  patch.object(s.subprocess,'run') as audit, \
                  patch.object(s.f,'plan',return_value=campaign) as plan, \
                  patch.object(s.r,'prepare') as prepare, patch.object(s.r,'submit') as submit:

@@ -98,7 +98,7 @@ class TestRequestedLand(unittest.TestCase):
     def test_staged_source_missing_and_ice_condition(self):
         with TemporaryDirectory() as tmp:
             p=Path(tmp);grid=p/'grid.nc';grid.write_text('grid')
-            raw=Rule(EXP=p,PERIOD='20000101-20041231',YEARS=[2000])
+            raw=Rule(EXP=p,PERIOD='20000101-20041231',YEARS=[2000],leg_for=lambda year:'20000101-20041231')
             rule=next(r for r in land.rules() if r['model_variable']=='lithk')
             log=p/'log/oifs'/f'NODE.001_01_{raw.PERIOD}'; log.parent.mkdir(parents=True);log.write_text(' ECE_LANDICE = F,\n')
             with self.assertRaisesRegex(ValueError,'UNREVIEWED_ICE_SHEET'):

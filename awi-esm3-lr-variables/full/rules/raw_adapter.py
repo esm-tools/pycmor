@@ -25,12 +25,17 @@ CARBON_CONTEXT = {}
 ARCHIVED_FILES = {}
 GEOTHERMAL_CONTEXT = None
 MODEL_LEVEL_TABLE = None
+LEGS = []
 
 
-def configure(root, repo, experiment, period, config):
+def configure(root, repo, experiment, period, config, legs=None):
+    """``period``: the years to convert. ``legs``: the model legs holding them
+    (default: ``period`` is one leg). Files staged once per run (grids, REcoM
+    settings) come from the first leg; the planner checks the legs agree."""
     global ROOT, REPO, EXP, PERIOD, YEARS, META, PROFILE, MESH, CARBON_CONTEXT, ARCHIVED_FILES, GEOTHERMAL_CONTEXT, VERIFIED_FESOM_SHA256
-    global MODEL_LEVEL_TABLE
-    ROOT, REPO, EXP, PERIOD = Path(root), Path(repo), Path(experiment), period
+    global MODEL_LEVEL_TABLE, LEGS
+    LEGS = list(legs or [period])
+    ROOT, REPO, EXP, PERIOD = Path(root), Path(repo), Path(experiment), LEGS[0]
     MODEL_LEVEL_TABLE = config.get('model_level_table')
     YEARS = list(range(int(period[:4]), int(period[9:13]) + 1))
     META = json.loads(Path(config['metadata']).read_text())['Compound Name']
@@ -43,6 +48,11 @@ def configure(root, repo, experiment, period, config):
     ARCHIVED_FILES = dict(config.get('_archived_files', {}))
     GEOTHERMAL_CONTEXT = copy.deepcopy(config.get('geothermal_context'))
     VERIFIED_FESOM_SHA256 = config.get('_verified_fesom_sha256')
+
+
+def leg_for(year):
+    """The leg that computed ``year``."""
+    return next(leg for leg in LEGS if int(leg[:4]) <= year <= int(leg[9:13]))
 
 
 def dump(path, value):
@@ -132,7 +142,9 @@ def wam_grid(source, target):
 def inputs(component, pattern):
     base=EXP/'outdata'/component
     if component=='lpj_guess':
-        return sorted(p for p in (base/PERIOD).glob('*.out') if re.fullmatch(pattern,p.name))
+        # One table per leg, holding all its years: the legs of the planned years.
+        legs=[leg for leg in LEGS if any(int(leg[:4])<=y<=int(leg[9:13]) for y in YEARS)]
+        return sorted(p for leg in legs for p in (base/leg).glob('*.out') if re.fullmatch(pattern,p.name))
     return sorted(p for p in base.glob('*.nc') if re.fullmatch(pattern,p.name)
                   and any(str(y) in p.name for y in YEARS))
 

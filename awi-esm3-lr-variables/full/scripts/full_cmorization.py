@@ -264,30 +264,93 @@ class LegInputs:
         return doc, bound
 
 
+def span_period(requested):
+    """``YYYY-YYYY`` or ``YYYY0101-YYYY1231``: the whole calendar years to convert, as a period."""
+    if match := re.fullmatch(r'(\d{4})-(\d{4})', requested):
+        requested = f'{match[1]}0101-{match[2]}1231'
+    if not PERIOD.fullmatch(requested):
+        raise ValueError('--years must be YYYY-YYYY or YYYYMMDD-YYYYMMDD')
+    if requested[4:8] != '0101' or requested[13:] != '1231':
+        raise ValueError('Only complete calendar years are supported')
+    if int(requested[9:13]) < int(requested[:4]):
+        raise ValueError(f'{requested}: the last year comes before the first')
+    return requested
+
+
+def leg_years(leg):
+    return range(int(leg[:4]), int(leg[9:13]) + 1)
+
+
+def span_legs(experiment, period, complete=True):
+    """The model legs that hold the years of ``period``, in order.
+
+    The span need not start or end with a leg: every product is written per
+    year, and each year is read from the leg that computed it. The legs must
+    follow one another without a gap or an overlap across the span
+    (``complete`` False: whatever legs exist, for the header prefetch).
+    """
+    selector = module(ROOT/'scripts/select_latest_completed.py', 'full_selector')
+    years = leg_years(period)
+    legs = sorted(leg for leg in selector.leg_periods(experiment)
+                  if leg_years(leg).start <= years[-1] and leg_years(leg)[-1] >= years[0])
+    if not complete:
+        return legs
+    for leg in legs:
+        if leg[4:8] != '0101' or leg[13:] != '1231':
+            raise ValueError(f'{leg}: only complete calendar-year legs are supported')
+    covered = [y for leg in legs for y in leg_years(leg)]
+    if len(covered) != len(set(covered)):
+        raise ValueError(f'Overlapping legs in {period}: {legs}')
+    if missing := sorted(set(years) - set(covered)):
+        raise ValueError(f'No leg holds years {missing[0]}-{missing[-1]} of {period}; legs found: {legs}')
+    return legs
+
+
+def leg_of(legs, year):
+    return next(leg for leg in legs if year in leg_years(leg))
+
+
+def verify_leg(selector, experiment, leg):
+    """The leg's compute job and its LPJ-GUESS merge both finished."""
+    log = selector.last_attempt(experiment, leg, 'compute')
+    if log is None or not selector.successful(state := selector.job_status(log)):
+        raise ValueError(f'{leg}: latest compute attempt is not verified successful')
+    date = f'{leg[:4]}-{leg[4:6]}-{leg[6:8]}'
+    progress = '\n'.join(p.read_text(errors='replace') for p in (experiment/'log').glob('*_awiesm3.log'))
+    if not re.search(r'\|\s*observe_compute\s+\d+\s+'+date+r'T\S+\s+\d+\s+-\s+done\s*$', progress, re.M):
+        raise ValueError(f'{leg}: no completed compute observer')
+    return state, verify_merge(selector, experiment, leg)
+
+
+def verify_merge(selector, experiment, leg):
+    if leg[4:8] != '0101' or leg[13:] != '1231':
+        raise ValueError('Only complete calendar-year legs are supported')
+    log = selector.last_attempt(experiment, leg, 'Combine_LPJG')
+    if log is None or not selector.successful(merge := selector.job_status(log)):
+        raise ValueError(f'{leg}: LPJG merge has not completed; wait, do not use an older leg')
+    if 'Successfully converted LPJ-GUESS output to nc' not in selector.tail(log):
+        raise ValueError(f'{leg}: LPJG merge completion marker missing')
+    return merge
+
+
 def select_leg(experiment, requested):
+    """Freeze the years to convert: the latest completed leg, or any span of whole years.
+
+    A span is checked leg by leg; every leg it touches must have finished its
+    compute job and its LPJ-GUESS merge.
+    """
     selector = module(ROOT/'scripts/select_latest_completed.py', 'full_selector')
     if requested == 'latest':
         result = selector.discover_latest(experiment)
+        result['legs'] = [result['period']]
+        result['merge'] = verify_merge(selector, experiment, result['period'])
     else:
-        if not PERIOD.fullmatch(requested):
-            raise ValueError('--leg must be YYYYMMDD-YYYYMMDD or latest')
-        log = selector.last_attempt(experiment, requested, 'compute')
-        if log is None or not selector.successful(state := selector.job_status(log)):
-            raise ValueError(f'{requested}: latest compute attempt is not verified successful')
-        date = f'{requested[:4]}-{requested[4:6]}-{requested[6:8]}'
-        progress = '\n'.join(p.read_text(errors='replace') for p in (experiment/'log').glob('*_awiesm3.log'))
-        if not re.search(r'\|\s*observe_compute\s+\d+\s+'+date+r'T\S+\s+\d+\s+-\s+done\s*$', progress, re.M):
-            raise ValueError('No completed compute observer for selected leg')
-        result = dict(period=requested, compute=state)
-    period = result['period']
-    if period[4:8] != '0101' or period[13:] != '1231':
-        raise ValueError('Only complete calendar-year legs are supported')
-    log = selector.last_attempt(experiment, period, 'Combine_LPJG')
-    if log is None or not selector.successful(merge := selector.job_status(log)):
-        raise ValueError(f'{period}: LPJG merge has not completed; wait, do not use an older leg')
-    if 'Successfully converted LPJ-GUESS output to nc' not in selector.tail(log):
-        raise ValueError('LPJG merge completion marker missing')
-    result['merge'] = merge
+        period = span_period(requested)
+        legs = span_legs(experiment, period)
+        checked = {leg: verify_leg(selector, experiment, leg) for leg in legs}
+        result = dict(period=period, legs=legs,
+                      compute={leg: state for leg, (state, _) in checked.items()},
+                      merge={leg: merge for leg, (_, merge) in checked.items()})
     result['selected_at_utc'] = stamp()
     return result
 
@@ -330,6 +393,39 @@ def identify(experiment, period, config):
     namelist = staged.leg_file(experiment, period, 'fort.4')  # identity says unknown if absent
     return dict(grid='TCO95-land / CORE3', vector_frame=frame, fesom_sha256=sha,
                 ocean_temperature=temperature, **support_module('oifs_namelist').identity(namelist))
+
+
+# Read once for the whole span (grids, the LPJ-GUESS cell set, REcoM settings),
+# so every leg of the span must have staged the same content.
+SPAN_INVARIANT_FILES = ('ece_gridlist_TCO95.txt', 'grids.nc', 'areas.nc', 'namelist.recom')
+
+
+def identify_span(experiment, legs, config):
+    """One run identity for every leg of a span; legs that ran differently stop the planning."""
+    if len(legs) > 1:
+        archived = [leg for leg in legs
+                    if support_module('archived_context').load_context(experiment, leg, config) is not None]
+        if archived:
+            raise ValueError(f'Archived leg contexts are only supported one leg at a time: {archived}')
+    identities = {leg: identify(experiment, leg, config) for leg in legs}
+    first = identities[legs[0]]
+    for leg, identity in identities.items():
+        if identity != first:
+            differ = sorted(k for k in first.keys() | identity.keys() if first.get(k) != identity.get(k))
+            raise ValueError(f'SPAN_IDENTITY: {leg} ran differently from {legs[0]} in {differ}; '
+                             'convert them as separate spans')
+    if len(legs) > 1:
+        staged = support_module('leg_files')
+        for name in SPAN_INVARIANT_FILES:
+            digests = {}
+            for leg in legs:
+                path = staged.leg_file(experiment, leg, name)
+                if path.exists():
+                    digests[leg] = staged._digest(path)
+            if len(set(digests.values())) > 1:
+                raise ValueError(f'SPAN_IDENTITY: the legs staged different {name}: {digests}; '
+                                 'convert them as separate spans')
+    return first
 
 
 # libyaml writes the 7672 recipes of a decade about ten times faster than the
@@ -766,9 +862,10 @@ def prefetch_input_headers(source_index, years, period, config, keep_in_memory=T
         cache = str(Path(config['results'])/'.input_header_cache')
     input_streams.configure_header_cache(cache)
     # The planned years, the year before (previous-day and restart-point
-    # checks) and the decadal window, which can reach into an earlier leg.
-    window = support_module('decadal_support').window_for_period(period, config.get('decadal_window'))
-    wanted = set(range(years.start - 1, years.stop)) | (set(range(window[0], window[1] + 1)) if window else set())
+    # checks) and the decadal windows, which can reach back before the span.
+    wanted = set(range(years.start - 1, years.stop))
+    for first, last in decadal_windows(period, years, config.get('decadal_window')).values():
+        wanted |= set(range(first, last + 1))
     paths = []
     for component in ('oifs', 'fesom'):
         for path in source_index[component]:
@@ -805,10 +902,10 @@ def prefetch_error_summary(errors):
     return sum(count for (_, message), count in groups.items() if 'MISSING_TIME' not in message)
 
 
-def input_source_index(experiment, period):
-    """The model output the planner indexes: every OIFS and FESOM file, and this leg's LPJ-GUESS output."""
+def input_source_index(experiment, legs):
+    """The model output the planner indexes: every OIFS and FESOM file, and the LPJ-GUESS output of the legs."""
     index = {c: sorted((experiment/'outdata'/c).glob('*.nc')) for c in ('oifs', 'fesom')}
-    index['lpj_guess'] = sorted((experiment/'outdata/lpj_guess'/period).glob('*.out'))
+    index['lpj_guess'] = sorted(p for leg in legs for p in (experiment/'outdata/lpj_guess'/leg).glob('*.out'))
     return index
 
 
@@ -822,12 +919,14 @@ def prefetch_only(experiment, period, config):
     from the checkout the planner will use; the cache entries are keyed by the
     reader code, so a different revision reads the files again.
     """
-    if not PERIOD.fullmatch(period):
-        raise ValueError('--prefetch-only needs --leg YYYYMMDD-YYYYMMDD')
+    if period == 'latest':
+        raise ValueError('--prefetch-only needs --years YYYY-YYYY or --leg YYYYMMDD-YYYYMMDD')
+    period = span_period(period)
     if not config.get('input_header_cache') and not config.get('results'):
         raise ValueError('--prefetch-only needs input_header_cache or results in the config')
     experiment = experiment.resolve(strict=True)
-    unreadable = prefetch_input_headers(input_source_index(experiment, period), catalog_years(period, config),
+    unreadable = prefetch_input_headers(input_source_index(experiment, span_legs(experiment, period, complete=False)),
+                                        catalog_years(period, config),
                                         period, config, keep_in_memory=False)
     if unreadable:
         print(f'ERROR: {unreadable} reads failed; check HDF5_PLUGIN_PATH and the netCDF library '
@@ -847,8 +946,32 @@ def catalog_years(period, config):
     return range(year, year + 1)
 
 
-def build_catalog(config, experiment, period, identity, campaign):
-    """All 17 full tiers + all raw fallbacks + REcoM/tracer + unimplemented lists."""
+def decadal_windows(period, years, configured):
+    """{planning year: (first, last)} of the decadal products a span writes.
+
+    ``configured`` "aligned": every calendar decade whose last year lies in the
+    span, planned in that year; the window may reach back before the span.
+    Otherwise the one window of ``decadal_support.window_for_period``, planned
+    in the span's last year (None: the ten years ending with the span).
+    """
+    if configured == 'aligned':
+        return {year: (year - 9, year) for year in years if year % 10 == 9}
+    window = support_module('decadal_support').window_for_period(period, configured)
+    return {years.stop - 1: window} if window else {}
+
+
+def climatology_window(windows, year, years, configured):
+    """Without a configured decadal window a climatology covers the whole span."""
+    return (years.start, years.stop - 1) if configured is None else windows[year]
+
+
+def build_catalog(config, experiment, period, identity, campaign, legs=None):
+    """All 17 full tiers + all raw fallbacks + REcoM/tracer + unimplemented lists.
+
+    ``legs`` are the model legs holding the years of ``period`` (default: the
+    period is one leg). Anything a leg staged is read from the leg of the year.
+    """
+    legs = list(legs or [period])
     years = catalog_years(period, config)
     repo = Path(config['repo'])
     rep = module(repo/'examples/repoint_hr_year.py', 'full_repointer')
@@ -858,7 +981,7 @@ def build_catalog(config, experiment, period, identity, campaign):
     raw_config['_verified_fesom_sha256'] = identity.get('fesom_sha256')
     if archived is not None:
         raw_config['_archived_files'] = {k:v['path'] for k,v in archived['files'].items()}
-    raw.configure(campaign, repo, experiment, period, raw_config)
+    raw.configure(campaign, repo, experiment, period, raw_config, legs=legs)
     leg_inputs = LegInputs(campaign, experiment / f'run_{period}')
 
     @lru_cache(maxsize=1)
@@ -873,15 +996,18 @@ def build_catalog(config, experiment, period, identity, campaign):
         return raw.recom_namelist_source(pin)
 
     # Index each archive once, rather than stat'ing decades of files per rule.
-    source_index = input_source_index(experiment, period)
+    source_index = input_source_index(experiment, legs)
     prefetch_input_headers(source_index, years, period, config)
     named_index = {c: [(p.name, p) for p in paths] for c, paths in source_index.items()}
     @lru_cache(maxsize=64)
     def year_files(component, years_key):
         # The year test of raw_inputs, done once per component and year instead
         # of after a regex over every file of every year of the experiment.
-        return tuple((n, p) for n, p in named_index[component]
-                     if component == 'lpj_guess' or any(str(y) in n for y in years_key))
+        # LPJ-GUESS writes one table per leg: take the legs holding the years.
+        if component == 'lpj_guess':
+            return tuple((n, p) for n, p in named_index[component]
+                         if any(y in leg_years(p.parent.name) for y in years_key))
+        return tuple((n, p) for n, p in named_index[component] if any(str(y) in n for y in years_key))
     def raw_inputs(component, pattern):
         regex = re.compile(pattern)
         return [p for n, p in year_files(component, tuple(raw.YEARS)) if regex.fullmatch(n)]
@@ -913,7 +1039,7 @@ def build_catalog(config, experiment, period, identity, campaign):
         shutil.copy2(archived['files']['full_TCO95_grid.nc']['path'], full_grid)
     if not full_grid.exists():
         import xarray as xr
-        grids = support_module('leg_files').leg_file(experiment, period, 'grids.nc')
+        grids = support_module('leg_files').leg_file(experiment, legs[0], 'grids.nc')
         with netCDF4.Dataset(grids) as g:
             lon=np.asarray(g['TCO95-land.lon'][:]).ravel()
             lat=np.asarray(g['TCO95-land.lat'][:]).ravel()
@@ -1000,7 +1126,8 @@ def build_catalog(config, experiment, period, identity, campaign):
     # With aligned decades a leg that does not end a decade plans none, and
     # climatologies follow the same calendar decade: their window must not
     # depend on how long the model's legs were.
-    no_decade = support_module('decadal_support').window_for_period(period, config.get('decadal_window')) is None
+    windows = decadal_windows(period, years, config.get('decadal_window'))
+    no_decade = not windows
     if no_decade:
         outside_window |= {name for name in scope
                            if name.split('.')[-2] == 'dec' or name.split('.')[2].startswith('tclm-')}
@@ -1011,16 +1138,18 @@ def build_catalog(config, experiment, period, identity, campaign):
         for r in d['rules']:
             if r.get('vector_partner_pattern'):
                 vectors[r['compound_name']] = (r, d)
-    replacements = [
-        ('/work/ab0246/a270092/input/fesom2/core3', config['mesh_dir']),
-        ('/work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg', config['ghg_dir']),
-        # The radiation gas climatology: the copy this leg staged and read.
-        ('/work/ab0246/a270092/input/oifs-48r1/ifsdata',
-         str(support_module('leg_files').leg_file(experiment, period, 'ifsdata'))),
-        ('/work/ab0246/a270092/software/pycmor', str(repo)),
-        ('$PYCMOR_HOME', str(repo)),
-        (str(experiment/'outdata/lpj_guess'), str(experiment/'outdata/lpj_guess'/period)),
-    ]
+    @lru_cache(maxsize=None)
+    def leg_replacements(leg):
+        return [
+            ('/work/ab0246/a270092/input/fesom2/core3', config['mesh_dir']),
+            ('/work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg', config['ghg_dir']),
+            # The radiation gas climatology: the copy this leg staged and read.
+            ('/work/ab0246/a270092/input/oifs-48r1/ifsdata',
+             str(support_module('leg_files').leg_file(experiment, leg, 'ifsdata'))),
+            ('/work/ab0246/a270092/software/pycmor', str(repo)),
+            ('$PYCMOR_HOME', str(repo)),
+            (str(experiment/'outdata/lpj_guess'), str(experiment/'outdata/lpj_guess'/leg)),
+        ]
     # Audited REcoM additions need the same two surface pipelines as before.
     for original, name, step in [('lr_monthly','recom_surface','transform_and_surface'),
                                  ('lr_linear','recom_surface_linear','surface_only')]:
@@ -1044,6 +1173,8 @@ def build_catalog(config, experiment, period, identity, campaign):
     iceberg.install_pipeline(raw.PROFILE, campaign/'reproduce')
     for year in years:
         print(f'Planning full catalog: {year}', flush=True)
+        leg = leg_of(legs, year)
+        replacements = leg_replacements(leg)
         for path in catalog:
             doc = yaml.safe_load(rep.repoint_yaml(path,str(experiment),str(year),model='lr'))
             doc = remap_strings(doc, replacements)
@@ -1054,11 +1185,11 @@ def build_catalog(config, experiment, period, identity, campaign):
                 if compound not in scope or compound in outside_window:
                     continue
                 frequency = compound.split('.')[-2]
-                if compound.split('.')[2].startswith('tclm-') and year != years.stop-1:
+                if compound.split('.')[2].startswith('tclm-') and year not in windows:
                     continue
                 if frequency == 'fx' and year != years.start:
                     continue
-                if frequency == 'dec' and year != years.stop-1:
+                if frequency == 'dec' and year not in windows:
                     continue
                 item = dict(route='cmip7xml', tier=path.parent.name, source=str(path),
                             compound=compound, year=year)
@@ -1090,7 +1221,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                             lp = {p['name']:p for p in one.get('pipelines',[])}
                             lp.update({n:hp[n] for n in r['pipelines'] if n in hp})
                             one['pipelines'] = remap_strings(list(lp.values()),replacements)
-                    one = support_module('scientific_review').review_document(one, dict(identity,period=period), config)
+                    one = support_module('scientific_review').review_document(one, dict(identity,period=leg), config)
                     one = new_doc(one,config,year,compound)
                     support_module('grid_auxiliary').configure_grid_auxiliaries(one, config)
                     # No template's Levante experiment/grid path may survive.
@@ -1098,29 +1229,27 @@ def build_catalog(config, experiment, period, identity, campaign):
                         raise ValueError('UNRESOLVED_PATH: remaining Levante path in recipe')
                     if compound.split('.')[2].startswith('tclm-'):
                         prune_unused_inherited_basin_mask(one)
-                        start, end = ((years.start, years.stop-1) if config.get('decadal_window') is None else
-                                      support_module('decadal_support').window_for_period(
-                                          period, config.get('decadal_window')))
+                        start, end = climatology_window(windows, year, years, config.get('decadal_window'))
                         sources = support_module('climatology_support').configure(one, start, end)
                         item.update(window_start=start, window_end=end)
                     elif frequency == 'dec':
                         decadal = support_module('decadal_support')
-                        start, end = decadal.window_for_period(period, config.get('decadal_window'))
+                        start, end = windows[year]
                         prune_unused_inherited_basin_mask(one)
                         sources = decadal.configure_decadal_doc(one, start, end, rep)
                         item.update(window_start=start, window_end=end)
                     else:
-                        sources = dependencies(one, year, rep, dict(raw_config, experiment=str(experiment), leg=period))
+                        sources = dependencies(one, year, rep, dict(raw_config, experiment=str(experiment), leg=leg))
                         if rule.get('ocean_physics_operation'):
                             if 'grid_label' not in one['rules'][0]:
                                 one['rules'][0]['grid_label'] = one['inherit']['grid_label']
                             spherical = module(RULES/'ocean_spherical.py', 'lr_ocean_spherical')
                             sources = set(sources)
-                            spherical.configure(one, experiment, period, config, sources)
+                            spherical.configure(one, experiment, leg, config, sources)
                     support_module('oifs_namelist').check_pextra(one['rules'][0], identity)
                     support_module('grid_auxiliary').apply_grid_metadata(one)
                     inputs = list(map(str, sources))
-                    inputs += [p for p in install_review_steps(one, year, experiment, period, full_grid, campaign,
+                    inputs += [p for p in install_review_steps(one, year, experiment, leg, full_grid, campaign,
                                                                config, requested_land) if p not in inputs]
                     item.update(doc=one, inputs=inputs, status='READY')
                 except (ValueError,KeyError,OSError) as e:
@@ -1158,7 +1287,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                 doc = {'general': {'name': 'full-lr', 'cmor_version':'CMIP7','mip':'CMIP'},
                        'inherit':dict(raw.PROFILE['defaults']), 'rules':[r],
                        'pipelines': [copy.deepcopy(p) for p in raw.PROFILE['pipelines'] if p['name'] in r['pipelines']]}
-                doc = support_module('scientific_review').review_document(doc, dict(identity,period=period), config)
+                doc = support_module('scientific_review').review_document(doc, dict(identity,period=leg), config)
                 doc = new_doc(doc,config,year,compound)
                 # Raw adapters use the same physical grids as the XML routes.
                 # A global LPJG land subset must be expanded onto full TCO95.
@@ -1179,7 +1308,7 @@ def build_catalog(config, experiment, period, identity, campaign):
                 if r.get('grid_file'):
                     sources.add(r['grid_file'])
                 support_module('grid_auxiliary').apply_grid_metadata(doc)
-                sources.update(install_review_steps(doc, year, experiment, period, full_grid, campaign, config,
+                sources.update(install_review_steps(doc, year, experiment, leg, full_grid, campaign, config,
                                                     requested_land))
                 item.update(tier=group,doc=doc,inputs=sorted(sources),status='READY')
             except (ValueError,KeyError,OSError) as e:
@@ -1188,13 +1317,13 @@ def build_catalog(config, experiment, period, identity, campaign):
     rows, tasks = [], []
     for compound in sorted(scope):
         frequency = compound.split('.')[-2]
-        task_years = ([years.stop-1] if compound.split('.')[2].startswith('tclm-') else
+        task_years = (sorted(windows) or [years.stop-1] if compound.split('.')[2].startswith('tclm-') else
                       [years.start] if frequency=='fx' else
-                      [years.stop-1] if frequency=='dec' else years)
+                      sorted(windows) or [years.stop-1] if frequency=='dec' else years)
         for year in task_years:
             if compound in outside_window:
                 reason = (REGIONAL_SUBSET if regional_subset(compound) else
-                          'NOT_A_DECADE_END: aligned decades are planned in the leg that ends them'
+                          'NOT_A_DECADE_END: an aligned decade is planned with the span that holds its last year'
                           if no_decade and (frequency == 'dec' or compound.split('.')[2].startswith('tclm-')) else
                           'OUTSIDE_PROCESSING_YEAR: requires a multi-year window')
                 rows.append(dict(compound=compound, year=year, status='NOT_APPLICABLE',
@@ -1278,7 +1407,8 @@ def plan(args, config):
                 raise ValueError('The separate NetCDF root must be outside inputs, code and run records')
     selection = select_leg(experiment,args.leg)
     period = selection['period']
-    identity = identify(experiment,period,config)
+    legs = selection['legs']
+    identity = identify_span(experiment,legs,config)
     expkey = re.sub('[^a-zA-Z0-9_.-]','_',experiment.name)+'__'+hashlib.sha256(str(experiment).encode()).hexdigest()[:8]
     campaign = Path(config['results'])/expkey/period
     campaign.mkdir(parents=True,exist_ok=True)
@@ -1320,7 +1450,7 @@ def plan(args, config):
                 metadata_paths.extend(sorted(Path(config[key]).rglob('*.active.json')))
         for path in config.get('native_io', {}).get('libraries', []):
             metadata_paths.append(Path(path))
-        signature = dict(config=config, experiment=str(experiment), period=period,
+        signature = dict(config=config, experiment=str(experiment), period=period, legs=legs,
                          source_files=code_manifest(repo),
                          metadata_files={str(p):digest(p) for p in metadata_paths},
                          driver_sha256=digest(__file__),identity=identity,
@@ -1353,7 +1483,7 @@ def plan(args, config):
                 link.symlink_to(final, target_is_directory=True)
             if link.resolve() != final.resolve():
                 raise ValueError(f'Run record points to another NetCDF destination: {link}')
-        tasks, coverage, full_count = build_catalog(config,experiment,period,identity,campaign)
+        tasks, coverage, full_count = build_catalog(config,experiment,period,identity,campaign,legs)
         write(campaign/'tasks.json',tasks)
         write(campaign/'coverage.json',coverage)
         for p in (Path(__file__), Path(args.config), ROOT/'scripts/select_latest_completed.py', RULES/'native_cli.py',RULES/'extra_steps.py',RULES/'validate_product.py', RULES/'raw_adapter.py', RULES/'recom.yaml', RULES/'co2.yaml', RULES/'transit.yaml', RULES/'wave.yaml', RULES/'iceberg.yaml', RULES/'iceberg_steps.py', RULES/'iceberg_validation.py',
@@ -2056,7 +2186,9 @@ def submit_workers(campaign, config):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('experiment',type=Path,nargs='?')
-    p.add_argument('--leg',help='latest or YYYYMMDD-YYYYMMDD (defaults to config.leg, then latest)')
+    p.add_argument('--years','--leg',dest='leg',
+                   help='latest, or any span of whole years: YYYY-YYYY or YYYY0101-YYYY1231, one leg or several '
+                        '(defaults to config.leg, then latest)')
     p.add_argument('--config',type=Path,default=os.environ.get('PYCMOR_LR_CONFIG'))
     p.add_argument('--output-root',type=Path)
     mode=p.add_mutually_exclusive_group()
@@ -2064,7 +2196,7 @@ def main():
     mode.add_argument('--run',action='store_true',help='Synchronous execution inside an allocated postprocessing job')
     mode.add_argument('--submit',action='store_true',help='Submit planning and conversion jobs (default)')
     mode.add_argument('--prefetch-only',action='store_true',
-                      help='Fill the input header cache for --leg ahead of planning; nothing else')
+                      help='Fill the input header cache for --years ahead of planning; nothing else')
     p.add_argument('--dependency',help='Slurm dependency for planner, e.g. afterok:MERGE_JOB_ID')
     p.add_argument('--plan-and-submit',action='store_true',help=argparse.SUPPRESS)
     p.add_argument('--worker',type=Path,help=argparse.SUPPRESS)
