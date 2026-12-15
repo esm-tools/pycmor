@@ -192,3 +192,19 @@ def test_max_files_makes_more_calls_than_processes(tmp_path, checker, monkeypatc
     assert len(made) == 3 and all(len(c["files"]) == 4 for c in made)
     assert not list((tmp_path / "pending").glob("*.json"))
     assert len(list((tmp_path / "out").glob("*/qc_*.json"))) == 6
+
+
+def test_the_same_rule_for_several_years_keeps_every_note(tmp_path, checker, monkeypatch):
+    # One worker converts the same product for several years, each into its own
+    # attempt directory. Every year must be checked, not only the last one.
+    monkeypatch.setenv(qc.DEFER_ENV, str(tmp_path / "pending"))
+    years = [tmp_path / "attempts" / f"{year}__tas" for year in (1851, 1852, 1853)]
+    for out in years:
+        qc.run_compliance_checker(None, _rule(out, "tas", checker))
+    assert len(list((tmp_path / "pending").glob("*.json"))) == 3
+    qc.run_compliance_checker(None, _rule(years[0], "tas", checker))
+    assert len(list((tmp_path / "pending").glob("*.json"))) == 3, "a rerun replaces its own note"
+    assert qc.flush(tmp_path / "pending", local_root=str(tmp_path)) == 0
+    for out in years:
+        assert len(list(out.glob("qc_*.json"))) == 1
+    assert not list((tmp_path / "pending").glob("*.json"))

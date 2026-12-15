@@ -68,6 +68,7 @@ rule is the same as before.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -539,8 +540,11 @@ def run_compliance_checker(data, rule):
     defer_dir = os.environ.get(DEFER_ENV)
     if defer_dir:
         Path(defer_dir).mkdir(parents=True, exist_ok=True)
-        # One note per rule. A rule that runs again replaces its note.
-        _write_atomic(Path(defer_dir) / f"{out_json.stem}.json", json.dumps(job, indent=2) + "\n")
+        # One note per report. A rule that runs again replaces its note, while
+        # the same rule writing another report (the same product for another
+        # year, in its own attempt directory) gets a note of its own.
+        tag = hashlib.sha1(os.path.abspath(out_json).encode()).hexdigest()[:12]
+        _write_atomic(Path(defer_dir) / f"{out_json.stem}_{tag}.json", json.dumps(job, indent=2) + "\n")
         logger.info(f"qc[{cmor_var}/{table_id}]: {len(files)} file(s) left for the batched check in {defer_dir}")
         return data
 
