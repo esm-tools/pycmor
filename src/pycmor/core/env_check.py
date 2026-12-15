@@ -88,10 +88,9 @@ def run_env_check(verbose: bool = True) -> dict:
     """
     summary: dict = {"ok": True}
     try:
-        import h5py
         import netCDF4
     except ImportError as e:
-        logger.error(f"env_check: netCDF4/h5py import failed: {e}")
+        logger.error(f"env_check: netCDF4 import failed: {e}")
         summary.update(ok=False, error=str(e))
         return summary
 
@@ -101,7 +100,7 @@ def run_env_check(verbose: bool = True) -> dict:
     summary.update(
         netcdf4=netCDF4.__version__,
         libnetcdf=netCDF4.__netcdf4libversion__,
-        hdf5=h5py.version.hdf5_version,
+        hdf5=netCDF4.__hdf5libversion__,
         threadsafe=threadsafe,
         codecs=codecs,
     )
