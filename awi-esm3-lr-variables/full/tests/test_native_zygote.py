@@ -121,6 +121,42 @@ class ForkLauncherTests(unittest.TestCase):
             state = json.loads((scratch / "log").read_text().splitlines()[-1])
             self.assertEqual(state["mark"], "other")
 
+    def test_fork_with_threads_and_loguru_warnings_does_not_hang(self):
+        # pycmor routes warnings to loguru and the preloaded interpreter has a
+        # second thread. On Python 3.12 the fork warning then blocked the
+        # launcher on loguru's handler lock and the child was never reaped.
+        try:
+            import loguru  # noqa: F401
+        except ImportError:
+            self.skipTest("loguru not installed")
+        preload = self.base / "bin/threaded.py"
+        preload.write_text(textwrap.dedent("""
+            import sys, threading, time, warnings
+            from loguru import logger
+            logger.remove()
+            logger.add(sys.stderr)
+            warnings.showwarning = lambda message, *args, **kwargs: logger.warning(str(message))
+            threading.Thread(target=time.sleep, args=(3600,), daemon=True).start()
+            if __name__ == '__main__':
+                print('converted', flush=True)
+        """))
+        scratch, env = self.env("threaded")
+        request = dict(argv=[sys.executable, str(preload), "process"], env=env, cwd=str(scratch),
+                       log=str(scratch / "log"))
+        zygote = subprocess.Popen([sys.executable, z.__file__, str(preload)], env=env, cwd=scratch,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            out, _ = zygote.communicate(json.dumps(request).encode() + b"\n", timeout=60)
+        except subprocess.TimeoutExpired:
+            zygote.kill()
+            zygote.communicate()
+            self.fail("preloaded launcher hung after fork")
+        lines = out.decode().splitlines()
+        self.assertEqual(lines[0], "ready")
+        pid = lines[1].split()[1]
+        self.assertEqual(lines[2], f"exit {pid} 0")
+        self.assertIn("converted", (scratch / "log").read_text())
+
     def test_unloadable_launcher_falls_back_to_subprocess(self):
         broken = self.base / "bin/broken.py"
         broken.write_text("raise SystemExit('cannot preload')\nprint('direct')\n")

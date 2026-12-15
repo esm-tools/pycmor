@@ -32,6 +32,7 @@ import subprocess
 import sys
 import threading
 import time
+import warnings
 
 # Environment entries that name the attempt's own scratch space. Every other
 # entry must be the same for all products served by one preloaded interpreter.
@@ -223,7 +224,17 @@ def serve(launcher):
         request = json.loads(line)
         if request["argv"][1] != launcher:
             raise ValueError(f'Preloaded {launcher}, asked to run {request["argv"][1]}')
-        pid = os.fork()
+        with warnings.catch_warnings():
+            # Python 3.12 warns about fork() in a process with more than one
+            # thread (here jemalloc's background thread) after the fork but
+            # before the at-fork hooks release their locks. pycmor sends
+            # warnings to loguru, whose at-fork hook still holds the handler
+            # lock at that point, so the warning blocked this process forever
+            # and the finished child was never reaped.
+            warnings.filterwarnings(
+                "ignore", message=r".*use of fork\(\) may lead to deadlocks", category=DeprecationWarning
+            )
+            pid = os.fork()
         if pid == 0:
             return _child(launcher, request, reply)
         reply.write(f"started {pid}\n")
