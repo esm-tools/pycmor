@@ -87,7 +87,8 @@ class SubmissionTests(unittest.TestCase):
             with self.subTest(size=size):
                 (self.campaign / "submission.json").unlink(missing_ok=True)
                 config = dict(self.config, batch_products=size)
-                with patch.object(f, "batch", side_effect=["101", "102"]) as submit:
+                with patch.object(f, "batch", side_effect=["101", "102"]) as submit, \
+                        patch.object(f, "queued_elements", return_value=0), patch.dict(os.environ, ESM_ACCOUNT="a1"):
                     f.submit_workers(self.campaign, config)
                 _, command, _, _, extra = submit.call_args_list[0].args
                 self.assertTrue(command.endswith(" ".join(expected)))

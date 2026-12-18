@@ -14,6 +14,7 @@
   "drs_version": "v20261201",
   "grib_get_data": "/path/to/eccodes/bin/grib_get_data",
   "account": "YOUR_SLURM_ACCOUNT",
+  "accounts": [],
   "partition": "YOUR_SLURM_PARTITION",
   "qos": null,
   "slurm_comment": null,

@@ -132,6 +132,9 @@ def load_config(path):
     for key in ('memory', 'planner_memory'):
         if not isinstance(config[key], str) or not MEMORY.fullmatch(config[key]):
             raise ValueError(f'{key} must be a Slurm memory size such as 12G')
+    accounts = config.setdefault('accounts', [])
+    if not isinstance(accounts, list) or not all(isinstance(a, str) and a for a in accounts):
+        raise ValueError('accounts must be a list of Slurm account names')
     product_memory = config.setdefault('product_memory', {})
     if (not isinstance(product_memory, dict) or not all(
             isinstance(k, str) and k and isinstance(v, str) and MEMORY.fullmatch(v) for k, v in product_memory.items())):
@@ -2196,9 +2199,12 @@ def light_job(config):
     return dict(memory=config.get('planner_memory', '12G'), cpus=config.get('planner_cpus', 4))
 
 
-def batch(config, command, logfile, name, extra=(), memory=None, cpus=1):
-    """Submit one job (or array); ``memory`` and ``cpus`` default to a conversion worker."""
-    account = os.environ.get('ESM_ACCOUNT') or config.get('account')
+def batch(config, command, logfile, name, extra=(), memory=None, cpus=1, account=None):
+    """Submit one job (or array); ``memory`` and ``cpus`` default to a conversion worker.
+
+    ``account`` defaults to ESM_ACCOUNT, then to the configured account.
+    """
+    account = account or os.environ.get('ESM_ACCOUNT') or config.get('account')
     if not account or not config.get('partition'):
         raise ValueError('Set account (or ESM_ACCOUNT) and partition in the site configuration before submission')
     environment={key:'1' for key in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS',
@@ -2211,7 +2217,7 @@ def batch(config, command, logfile, name, extra=(), memory=None, cpus=1):
         environment['LD_LIBRARY_PATH']=':'.join([str(Path(native['hdf5_prefix'])/'lib'),
             str(Path(native['netcdf_prefix'])/'lib'),os.environ.get('LD_LIBRARY_PATH','')])
     command=shlex.join(['env',*[f'{k}={v}' for k,v in environment.items()]])+' '+command
-    argv=['sbatch','--parsable',f"--account={os.environ.get('ESM_ACCOUNT') or config['account']}",
+    argv=['sbatch','--parsable',f'--account={account}',
           f"--partition={config['partition']}",
           '--nodes=1','--ntasks=1',f'--cpus-per-task={cpus}',f"--mem={memory or config['memory']}",
           f"--time={config['walltime']}",f'--job-name={name}',f'--output={logfile}',
@@ -2221,11 +2227,63 @@ def batch(config, command, logfile, name, extra=(), memory=None, cpus=1):
     return subprocess.check_output(argv,text=True).strip().split(';')[0]
 
 
-def submit_workers(campaign, config):
+# Levante: at most 1000 queued or running jobs per user and account
+# (AssocMaxSubmitJobLimit), every array element counting as one job.
+SUBMIT_LIMIT = 1000
+# Room kept free for planners, tests and gates other spans submit meanwhile.
+SUBMIT_MARGIN = 10
+
+
+def queued_elements(account):
+    """Jobs and array elements this user has queued or running on ``account``."""
+    command = ['squeue', '-h', '-r', '-u', os.environ.get('USER', ''), '-A', account, '-o', '%i']
+    for attempt in range(3):
+        try:
+            return len(subprocess.run(command, capture_output=True, text=True, check=True).stdout.split())
+        except subprocess.CalledProcessError:
+            if attempt == 2:
+                raise
+            time.sleep(30)
+
+
+def place_jobs(sizes, config):
+    """Choose an account for each job of ``sizes`` (array elements), or None if one does not fit.
+
+    ESM_ACCOUNT (or ``account``) is tried first, then ``accounts`` in order.
+    Returns ``(placement, room)`` with the room each account had before.
+    """
+    first = os.environ.get('ESM_ACCOUNT') or config.get('account')
+    accounts = list(dict.fromkeys([first, *config.get('accounts', [])]))
+    limit = config.get('submit_limit', SUBMIT_LIMIT) - SUBMIT_MARGIN
+    if max(sizes) > limit:
+        raise ValueError(f'An array of {max(sizes)} elements exceeds the per-account submit limit; '
+                         'raise batch_products so fewer, longer array tasks hold the work')
+    room = {account: limit - queued_elements(account) for account in accounts}
+    left, placement = dict(room), []
+    for size in sizes:
+        account = next((a for a in accounts if left[a] >= size), None)
+        if account is None:
+            return None, room
+        left[account] -= size
+        placement.append(account)
+    return placement, room
+
+
+def submit_workers(campaign, config, retry=False):
+    """Submit the conversion arrays and their report job, all of them or none.
+
+    Every array and the report job get an account with room before the first
+    is submitted: an array rejected after its siblings went in used to leave
+    the span half submitted with no marker. Without room on any account a
+    small job tries again ``submit_retry_minutes`` later (default 30).
+    """
     marker=campaign/'submission.json'
     with (campaign/'.submit.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if marker.exists():
+            if retry:
+                print(f'Already submitted: {marker}',flush=True)
+                return 0
             raise ValueError(f'Already submitted: {marker}; use --run to resume serially after checking jobs have finished')
         tasks=read(campaign/'tasks.json')
         shards=min(config['shards'],len(tasks))
@@ -2243,19 +2301,36 @@ def submit_workers(campaign, config):
             shards=len(groups);extra=['--batched']
         driver = (Path(config['repo'])/'awi-esm3-lr-variables/full/scripts/full_cmorization.py'
                   if config.get('use_checkout_code') else campaign/'reproduce/full_cmorization.py')
+        sizes=[last-first+1 for _,first,last in arrays]+[1]
+        placement,room=place_jobs(sizes,config)
+        if placement is None:
+            account=next((a for a,n in room.items() if n>=1),None)
+            if account is None:
+                raise ValueError(f'No account has room for {sum(sizes)} jobs or a retry: {room}')
+            minutes=config.get('submit_retry_minutes',30)
+            cmd=shlex.join([config['python'],str(driver),'--submit-workers',str(campaign)])
+            job=batch(config,cmd,campaign/'logs/submit-%j.log','cmor-submit',[f'--begin=now+{minutes}minutes'],
+                      account=account,**light_job(config))
+            write(campaign/'submission_wait.json',dict(retry=job,account=account,arrays=sizes[:-1],
+                                                      room=room,checked=stamp()))
+            print(f'No account has room for arrays of {sizes[:-1]} elements ({room}); retry job {job} in {minutes} min',
+                  flush=True)
+            return 0
         cmd=shlex.join([config['python'],str(driver),'--worker',str(campaign),'--shards',str(shards),*extra])
         jobs=[batch(config,cmd,campaign/'logs/worker-%A_%a.log','cmor-full',
-                    [f'--array={first}-{last}%{config["concurrency"]}'],memory=memory)
-              for memory,first,last in arrays]
+                    [f'--array={first}-{last}%{config["concurrency"]}'],memory=memory,account=account)
+              for (memory,first,last),account in zip(arrays,placement)]
         job=':'.join(jobs)
         # Record the worker submission even if report-job submission fails.
         write(marker,dict(workers=job,report=None,submitted=stamp(),
-                          worker_arrays=[dict(job=j,memory=m,first=a,last=b) for j,(m,a,b) in zip(jobs,arrays)]))
+                          worker_arrays=[dict(job=j,memory=m,first=a,last=b,account=acc)
+                                         for j,(m,a,b),acc in zip(jobs,arrays,placement)]))
         cmd=shlex.join([config['python'],str(driver),'--report',str(campaign)])
         rep=batch(config,cmd,campaign/'logs/report-%j.log','cmor-report',[f'--dependency=afterany:{job}'],
-                  **light_job(config))
+                  account=placement[-1],**light_job(config))
         write(marker,dict(read(marker),report=rep))
         print(f'Workers {job}; report {rep}; results {campaign}',flush=True)
+        return 0
 
 
 def main():
@@ -2276,6 +2351,7 @@ def main():
     p.add_argument('--plan-and-submit',action='store_true',help=argparse.SUPPRESS)
     p.add_argument('--worker',type=Path,help=argparse.SUPPRESS)
     p.add_argument('--report',type=Path,help=argparse.SUPPRESS)
+    p.add_argument('--submit-workers',type=Path,help=argparse.SUPPRESS)
     p.add_argument('--shards',type=int,default=1,help=argparse.SUPPRESS)
     p.add_argument('--batched',action='store_true',help=argparse.SUPPRESS)
     a=p.parse_args()
@@ -2283,6 +2359,8 @@ def main():
         return work(a.worker,int(os.environ.get('SLURM_ARRAY_TASK_ID',0)),a.shards,a.batched)
     if a.report:
         return report(a.report)
+    if a.submit_workers:
+        return submit_workers(a.submit_workers,verify_campaign(a.submit_workers),retry=True)
     config=load_config(a.config)
     a.config=Path(a.config).expanduser().resolve()
     if not a.experiment:

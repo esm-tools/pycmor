@@ -66,6 +66,16 @@ packed per size and submitted as one Slurm array each; a regional subset runs
 with its global product at the larger of the two sizes. Peak memory per product
 is in ``sacct --format=JobID,MaxRSS`` of an earlier test array.
 
+Slurm on Levante takes at most 1000 queued or running jobs per user and
+account, each array element counting as one (``submit_limit``). Before the
+gate submits the conversion it gives every array and the report job an
+account with room, trying the launch account first and then ``accounts`` in
+order, so a span is never half submitted. When none has room, a small
+``cmor-submit`` job tries again after ``submit_retry_minutes`` (default 30)
+and ``submission_wait.json`` records the room it found. Several decades in
+flight at once need either more accounts or fewer, longer array tasks
+(``batch_products``).
+
 Install a reviewed checkout
 --------------------------
 

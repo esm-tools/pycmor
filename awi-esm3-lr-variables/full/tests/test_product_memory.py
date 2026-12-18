@@ -66,11 +66,12 @@ class ProductMemoryTests(TestCase):
             campaign = Path(tmp)
             (campaign / 'tasks.json').write_text(json.dumps(TASKS))
             calls = []
-            def batch(config, command, logfile, name, extra=(), memory=None, cpus=1):
+            def batch(config, command, logfile, name, extra=(), memory=None, cpus=1, account=None):
                 calls.append((name, memory, list(extra)))
                 return str(100 + len(calls))
             with patch.object(f, 'batch', side_effect=batch), patch.object(f, 'plan_task_batches',
-                    side_effect=lambda tasks, *a, **k: [([i], 1.0) for i in range(len(tasks))]):
+                    side_effect=lambda tasks, *a, **k: [([i], 1.0) for i in range(len(tasks))]), \
+                    patch.object(f, 'queued_elements', return_value=0), patch.dict('os.environ', ESM_ACCOUNT='a1'):
                 f.submit_workers(campaign, CONFIG)
             workers = [c for c in calls if c[0] == 'cmor-full']
             self.assertEqual([m for _, m, _ in workers], ['48G', '24G', '16G', '8G'])
