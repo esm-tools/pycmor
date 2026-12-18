@@ -194,6 +194,72 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(repair.undoubled('Same. Other.'), None)
 
 
+class ExperimentRepairTests(unittest.TestCase):
+    """The global experiment takes the esgvoc description (ATTR004, ATTR007b)."""
+    WANTED = 'Pre-industrial control simulation with prescribed carbon dioxide emissions.'
+
+    def setUp(self):
+        import sqlite3
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.member = root / MEMBER
+        common = dict(experiment_id='esm-piControl')
+        self.old = write(self.member, 'glb', 'mon', 'tas', 'tavg-h2m-hxy-u', 'g235', '315001-315012',
+                         **dict(common, experiment='DECK: Earth System Model pre-industrial control'))
+        self.right = write(self.member, 'glb', 'mon', 'pr', 'tavg-u-hxy-u', 'g235', '315001-315012',
+                           **dict(common, experiment=self.WANTED))
+        self.dreq = root / 'metadata.json'
+        self.dreq.write_text(json.dumps({'Compound Name': {}}))
+        # an esgvoc home: the newest cmip7 database counts, ids are lower case
+        self.home = root / 'esgvoc'
+        for version, text in (('2.5.8', 'Older text.'), ('2.5.11', self.WANTED)):
+            db = self.home / 'dbs' / 'cmip7' / f'{version}.db'
+            db.parent.mkdir(parents=True, exist_ok=True)
+            with sqlite3.connect(db) as con:
+                con.execute('CREATE TABLE pcollections (pk INTEGER, id TEXT, data_descriptor_id TEXT)')
+                con.execute('CREATE TABLE pterms (pk INTEGER, id TEXT, specs TEXT, collection_pk INTEGER)')
+                con.execute("INSERT INTO pcollections VALUES (1, 'experiment', 'experiment'), (2, 'x', 'activity')")
+                con.execute('INSERT INTO pterms VALUES (1, ?, ?, 1), (2, ?, ?, 2)',
+                            ('esm-picontrol', json.dumps(dict(description=text)),
+                             'esm-picontrol', json.dumps(dict(description='An activity.'))))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_repair(self, *extra):
+        return repair.main([str(self.member), '--dreq', str(self.dreq), '--jobs', '1', *extra])
+
+    def globals(self, path):
+        with netCDF4.Dataset(path) as ds:
+            return {k: ds.getncattr(k) for k in ds.ncattrs()}
+
+    def test_newest_database_and_lower_case_ids(self):
+        self.assertEqual(repair.experiment_descriptions(self.home)['esm-picontrol'], self.WANTED)
+        older = self.home / 'dbs/cmip7/2.5.8.db'
+        self.assertEqual(repair.experiment_descriptions(older)['esm-picontrol'], 'Older text.')
+
+    def test_experiment_is_repaired_only_where_it_differs(self):
+        before = self.globals(self.right)
+        self.assertEqual(self.run_repair('--apply'), 0)
+        self.assertEqual(self.globals(self.old)['experiment'], 'DECK: Earth System Model pre-industrial control')
+        self.assertEqual(self.run_repair('--esgvoc', str(self.home)), 0)
+        self.assertNotEqual(self.globals(self.old)['experiment'], self.WANTED)
+        self.assertEqual(self.run_repair('--esgvoc', str(self.home), '--apply'), 0)
+        g = self.globals(self.old)
+        self.assertEqual(g['experiment'], self.WANTED)
+        self.assertNotEqual(g['tracking_id'], 'hdl:21.14107/old')
+        self.assertIn('global experiment ->', g['history'].splitlines()[0])
+        self.assertEqual(self.globals(self.right), before)
+        after = self.globals(self.old)
+        self.assertEqual(self.run_repair('--esgvoc', str(self.home), '--apply'), 0)
+        self.assertEqual(self.globals(self.old), after)
+
+    def test_an_unknown_experiment_stops_the_run(self):
+        self.member = self.member.parent.parent / 'esm-other' / 'r1i1p1f1'
+        self.member.mkdir(parents=True)
+        self.assertEqual(self.run_repair('--esgvoc', str(self.home)), 1)
+
+
 class FixTests(unittest.TestCase):
     def test_lr_grids_publish_areacello_on_the_element_and_wave_grids(self):
         self.assertEqual(grid_auxiliary.LR_GRIDS['g238']['cell_measures'], {'area': 'areacello'})

@@ -28,6 +28,11 @@ them in files that are already written, so they need not be converted again:
    ("area: areacello"; there is no volcello on g238 or g150), and the global
    external_variables. The new fx files are repacked with cmip7repack, as
    the workflow does, for consolidated internal metadata (FILE004a).
+5. The global ``experiment`` takes the description the esgvoc database has
+   for the file's experiment_id (ATTR004, ATTR007b). pycmor prefers the
+   experiment json in the workflow's cv_dir, and the CMIP7-CVs copy of
+   esm-hist.json still had the old "DECK: Earth System Model historical
+   simulation" text. Checked only with --esgvoc.
 
 Not repaired: depthl (standard_name depth) without ``positive``. CF 4.3 asks
 for it on a vertical coordinate, CF Appendix A forbids it on a data
@@ -42,15 +47,18 @@ Usage::
 
     repair_published.py <member dir> --dreq <metadata.json>
                         [--mesh-diag <fesom.mesh.diag.nc>] [--repack cmip7repack]
-                        [--jobs 8] [--apply]
+                        [--esgvoc <esgvoc home>] [--jobs 8] [--apply]
 
 <member dir> is ``.../MIP-DRS7/CMIP7/<activity>/<institution>/<source_id>/
 <experiment_id>/<variant_label>``. --dreq is the Data Request metadata the
 workflow was configured with (``metadata`` in its config json). --mesh-diag
 is the fesom.mesh.diag.nc of the CORE3 mesh the model ran on; without it the
 g238 areacello is not written and its products wait. --repack names the
-cmip7repack program (the workflow environment has it). Without --apply the
-script only lists what it would do.
+cmip7repack program (the workflow environment has it). --esgvoc is the
+esgvoc home the checkers read (``qc_esgvoc_home`` of the config, else
+``esgvoc_home``); its newest dbs/cmip7/*.db gives the experiment text, and
+every file of the member is then opened. Without --apply the script only
+lists what it would do.
 
 Exit status: 0 all done, 1 a file failed, 2 files wait for a measure.
 """
@@ -62,6 +70,7 @@ import json
 import multiprocessing
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -128,6 +137,23 @@ def undoubled(comment):
     if comment[half] == " " and comment[:half] == comment[half + 1 :]:
         return comment[:half]
     return None
+
+
+def experiment_descriptions(esgvoc):
+    """experiment_id (lower case) -> description, from the newest cmip7 database of an esgvoc home."""
+    path = Path(esgvoc)
+    if path.is_dir():
+        dbs = sorted((path / "dbs" / "cmip7").glob("*.db"),
+                     key=lambda db: tuple(int(x) if x.isdigit() else -1 for x in db.stem.split(".")))
+        if not dbs:
+            raise ValueError(f"no dbs/cmip7/*.db in {path}")
+        path = dbs[-1]
+    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as con:
+        rows = con.execute(
+            "SELECT p.id, p.specs FROM pterms p JOIN pcollections c ON p.collection_pk = c.pk"
+            " WHERE c.data_descriptor_id = 'experiment'"
+        ).fetchall()
+    return {term.lower(): json.loads(specs).get("description") for term, specs in rows}
 
 
 def dreq_cell_measures(path):
@@ -255,8 +281,10 @@ def write_fx(member, grid, template, sibling, mesh_diag, code, stamp, repack):
 # attribute repairs of existing files
 
 
-def candidates(member):
+def candidates(member, experiments=None):
     """The files that may need a repair; everything else is not opened."""
+    if experiments:
+        return sorted(member.glob("*/*/*/*/*/v*/*.nc"))
     found = set()
     for variable in HISTORY_VARIABLES + DOUBLED_COMMENT_VARIABLES:
         found.update(member.glob(f"*/*/{variable}/*/*/v*/*.nc"))
@@ -267,11 +295,17 @@ def candidates(member):
     return sorted(found)
 
 
-def plan_file(path, measures, dreq):
+def plan_file(path, measures, dreq, experiments=None):
     """What to change in ``path``: (global history notes, variable attrs, global attrs, delete, relabel)."""
     notes, var_attrs, glob_attrs, delete = [], {}, {}, []
     with nc.Dataset(path) as ds:
         name = ds.variable_id
+        if experiments:
+            wanted = experiments.get(ds.getncattr("experiment_id").lower())
+            if not wanted:
+                raise ValueError(f"no esgvoc description for experiment_id {ds.getncattr('experiment_id')}")
+            if "experiment" not in ds.ncattrs() or ds.getncattr("experiment") != wanted:
+                glob_attrs["experiment"] = wanted
         var = ds[name]
         attrs = {k: var.getncattr(k) for k in var.ncattrs()}
         if "history" in attrs:
@@ -311,10 +345,10 @@ def relabelled_path(member, path, old, new):
 
 
 def repair_file(args):
-    path, member, measures, dreq, apply, code = args
+    path, member, measures, dreq, apply, code, experiments = args
     path, member = Path(path), Path(member)
     try:
-        notes, var_attrs, glob_attrs, delete, relabel, waiting = plan_file(path, measures, dreq)
+        notes, var_attrs, glob_attrs, delete, relabel, waiting = plan_file(path, measures, dreq, experiments)
         if waiting:
             return f"wait   {waiting} {path}"
         what = [f"{k} -> {v!r}" for k, v in var_attrs.items()] + [f"global {k} -> {v!r}" for k, v in glob_attrs.items()]
@@ -373,6 +407,7 @@ def main(argv=None):
     p.add_argument("--dreq", required=True, type=Path, help="Data Request metadata.json of the workflow config")
     p.add_argument("--mesh-diag", type=Path, help="fesom.mesh.diag.nc of the CORE3 mesh, for areacello on g238")
     p.add_argument("--repack", default="cmip7repack", help="cmip7repack program, for the new fx files")
+    p.add_argument("--esgvoc", type=Path, help="esgvoc home (or cmip7 .db) the checkers read, for the experiment text")
     p.add_argument("--jobs", type=int, default=8)
     p.add_argument("--apply", action="store_true", help="change files; without it, only list what would change")
     args = p.parse_args(argv)
@@ -384,6 +419,17 @@ def main(argv=None):
     code = code_version()
     dreq = dreq_cell_measures(args.dreq)
     failed = 0
+    experiments = None
+    if args.esgvoc:
+        # One experiment per member: hand the workers only its text.
+        experiment = member.parent.name.lower()
+        wanted = experiment_descriptions(args.esgvoc).get(experiment)
+        if not wanted:
+            print(f"# {args.esgvoc}: no description for experiment {member.parent.name}")
+            return 1
+        experiments = {experiment: wanted}
+    else:
+        print("# experiment not checked (pass --esgvoc)")
 
     # areacello first, so the products can point at it in the same run.
     measures = {}
@@ -418,7 +464,8 @@ def main(argv=None):
             print(f"FAILED areacello on {grid}: {type(exc).__name__}: {exc}", flush=True)
             failed += 1
 
-    work = [(str(f), str(member), measures, dreq, args.apply, code) for f in candidates(member)]
+    work = [(str(f), str(member), measures, dreq, args.apply, code, experiments)
+            for f in candidates(member, experiments)]
     done, waiting = 0, {}
     # spawn, not fork: a parent with loguru (pycmor) loaded can deadlock in a
     # forked child when Python warns about fork() with threads.
