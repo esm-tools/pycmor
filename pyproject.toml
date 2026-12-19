@@ -52,7 +52,7 @@ dependencies = [
     "distributed>=2024.8.0",
     "dpath>=2.2.0",
     "everett[yaml]>=3.4.0",
-    "flexparser>=0.3.1,<0.4",  # NOTE(PG): See https://tinyurl.com/ypf99xnh
+    "flexparser>=0.3.1",  # Pint 0.24.4 needs flexparser 0.4
     "flox>=0.9.10",
     "h5netcdf>=1.4.1",
     "imohash>=1.1.0",
@@ -61,6 +61,7 @@ dependencies = [
     "numbagg>=0.8.2,<0.9.0",  # Pin to avoid TypeAlias import issue in Python 3.9
     "numpy>=1.26.4",
     "pendulum>=3.0.0",
+    "pint>=0.24.4",  # Pint 0.24.3 fails on Python 3.13.18 (frozen dataclass)
     "pint-xarray>=0.4,<0.6.0",
     "prefect[dask]>=3.0.3",
     # Python 3.10 stops at Prefect 3.8, which needs FastAPI to still accept min_items.
