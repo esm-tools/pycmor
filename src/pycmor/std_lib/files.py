@@ -2496,6 +2496,10 @@ def _safe_to_netcdf(ds_or_da, *args, scheduler="synchronous", **kwargs):
         )
         if _single[0] is not ds_or_da:
             ds_or_da, kwargs["encoding"] = _single[0], _enc
+        if _is_dask_backed(ds_or_da):
+            (ds_or_da,), _aligned = _align_dask_blocks([ds_or_da], kwargs.get("encoding"))
+            if _aligned:
+                _cache = None
 
     # Identify rule for GRAPH_METRIC log records. Best effort — uses the
     # DataArray's .name attribute, or first data_var for a Dataset.
@@ -3655,6 +3659,63 @@ def _unaligned_write_cache(var, chunks, itemsize):
     return n * int(np.prod(chunks)) * itemsize, n
 
 
+def _align_dask_blocks(datasets, enc):
+    """Rechunk dask-backed variables so that every block holds whole netCDF chunks.
+
+    The netCDF chunks come from the 4 MiB chunk floor and the cmip7repack
+    layout, and are often longer in time than the dask blocks: hourly XIOS
+    input arrives one step per block, written into chunks of 27 steps. Each
+    block then decompresses, updates and recompresses a shared chunk. In the
+    LR benchmark (2026-12-18) a year of hourly rlds spent 68% of its write in
+    deflate and 16% in inflate, and wrote 8.1 GB for a 0.79 GB file; with
+    aligned blocks it took 93 s instead of 470 s and wrote 1.6 GB.
+
+    Only the dimensions whose block edges miss a chunk edge are rechunked, to
+    the chunk length. netCDF-C quantizes each block it is given on its own,
+    alternating from the block's first value, so where blocks merge along
+    time the BitGroom rounding of a time step with an odd number of values
+    differs in the last kept bit from a write of the old blocks.
+    ``PYCMOR_ALIGN_WRITE_BLOCKS=off`` writes the blocks as they come.
+
+    Returns ``(datasets, aligned)``: aligned is True when no variable of any
+    dataset is left with blocks that split a chunk, so no chunk cache is needed.
+    """
+    if os.environ.get("PYCMOR_ALIGN_WRITE_BLOCKS", "on").strip().lower() in ("off", "0", "false", "no"):
+        return datasets, False
+    out = []
+    for ds in datasets:
+        if not isinstance(ds, xr.Dataset):
+            return datasets, False
+        targets = {}
+        for name, var in ds.variables.items():
+            blocks = getattr(var.data, "chunks", None)
+            if blocks is None:
+                continue
+            entry = (enc or {}).get(name)
+            entry = var.encoding if entry is None else entry
+            chunks = entry.get("chunksizes")
+            if not chunks or entry.get("contiguous") or len(chunks) != var.ndim:
+                continue
+            target = {
+                dim: min(int(c), size)
+                for dim, sizes, c, size in zip(var.dims, blocks, chunks, var.shape)
+                if any(edge % int(c) for edge in np.cumsum(sizes)[:-1])
+            }
+            if target:
+                targets[name] = target
+        if targets:
+            ds = ds.copy(deep=False)
+            for name, target in targets.items():
+                var = ds.variables[name]
+                logger.info(f"write blocks: {name} {tuple(max(b) for b in var.chunks)} -> chunks {target} of {var.shape}")
+                if name in ds.coords:
+                    ds = ds.assign_coords({name: var.chunk(target)})
+                else:
+                    ds[name] = var.chunk(target)
+        out.append(ds)
+    return out, True
+
+
 # Largest chunk cache the writer takes on for unaligned dask writes, summed
 # over the files of one save. The LR maximum is 4.6 GiB (a year of 3-hourly
 # tauuo on FESOM elements); an LR product job has 48 GB.
@@ -3676,12 +3737,10 @@ def _data_var_encoding_as_cmip7repack(datasets, enc, unlimited_dims, dask_write=
     keeping the ``coordinates`` key xarray reads from the variable itself. When
     no file needs it, nothing changes.
 
-    The dask blocks stay as they are: netCDF-C quantizes each block it is
-    given on its own, alternating from the block's first value, so merging
-    blocks along time would change the stored values wherever a time step has
-    an odd number of values (FESOM nodes). For a ``dask_write`` the third
-    return value is the chunk cache (``_unaligned_write_cache``) the write
-    needs, or None. If that exceeds ``_CMIP7REPACK_WRITE_CACHE_LIMIT`` the
+    The writers then align the dask blocks to these chunks
+    (``_align_dask_blocks``); the chunk cache is for when that is switched
+    off. For a ``dask_write`` the third return value is the chunk cache
+    (``_unaligned_write_cache``) the write needs, or None. If that exceeds ``_CMIP7REPACK_WRITE_CACHE_LIMIT`` the
     data variable is left to cmip7repack.
     """
     if not datasets:
@@ -3784,6 +3843,10 @@ def _save_mfdataset_worker_or_sync(datasets, paths, enc, extra_kwargs, is_dask, 
     datasets, enc, cache = _data_var_encoding_as_cmip7repack(
         datasets, enc, extra_kwargs.get("unlimited_dims"), dask_write=is_dask
     )
+    if is_dask:
+        datasets, aligned = _align_dask_blocks(datasets, enc)
+        if aligned:
+            cache = None
 
     # Identify the batch for GRAPH_METRIC logging. Use the first dataset's
     # data var name as the rule id, plus the total count of datasets.
