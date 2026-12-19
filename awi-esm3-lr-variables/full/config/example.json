@@ -23,6 +23,7 @@
   "planner_memory": "12G",
   "planner_cpus": 4,
   "product_memory": {},
+  "worker_lanes": 1,
   "shards": 24,
   "concurrency": 2,
   "batch_products": 1,

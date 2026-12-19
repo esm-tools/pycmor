@@ -66,6 +66,21 @@ packed per size and submitted as one Slurm array each; a regional subset runs
 with its global product at the larger of the two sizes. Peak memory per product
 is in ``sacct --format=JobID,MaxRSS`` of an earlier test array.
 
+A product converts on about one core, but on a shared partition a worker holds
+the cores its memory pays for: an 8G worker holds 10 and uses one (esm-hist
+1960s: 1938 core-hours billed, 106 CPU-hours used). ``worker_lanes`` (default
+1) lets each array task of the default size convert that many products at once,
+each lane a worker process of its own with its share of the products; its
+groups then hold that many times ``batch_products`` and
+``batch_target_seconds``. ``memory`` is then the request for all lanes
+together, for example ``"memory": "16G", "worker_lanes": 8``. Thirty esm-hist
+1965 products of the default size, the 1hr, 3hr and 6hr ones among them, took
+15 minutes that way and peaked at 9.1 GB, against about 45 minutes one after
+the other (2026-12-19). Each lane keeps a preloaded interpreter. Sizes from
+``product_memory`` and groups with a
+regional subset keep one product at a time. Lanes need batching
+(``batch_products`` above 1 or ``product_memory``).
+
 Slurm on Levante takes at most 1000 queued or running jobs per user and
 account, each array element counting as one (``submit_limit``). Before the
 gate submits the conversion it gives every array and the report job an

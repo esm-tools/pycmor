@@ -132,6 +132,9 @@ def load_config(path):
     for key in ('memory', 'planner_memory'):
         if not isinstance(config[key], str) or not MEMORY.fullmatch(config[key]):
             raise ValueError(f'{key} must be a Slurm memory size such as 12G')
+    lanes = config.setdefault('worker_lanes', 1)
+    if not isinstance(lanes, int) or isinstance(lanes, bool) or lanes < 1:
+        raise ValueError('worker_lanes must be a whole number of products at once, 1 or more')
     accounts = config.setdefault('accounts', [])
     if not isinstance(accounts, list) or not all(isinstance(a, str) and a for a in accounts):
         raise ValueError('accounts must be a list of Slurm account names')
@@ -2044,16 +2047,26 @@ def batched_submission(tasks, config):
             or any(t.get('regional_source_key') for t in tasks))
 
 
-def packed_arrays(tasks, config, history_sources=(), done=()):
+def lane_config(config, lanes):
+    """Packing for array tasks that convert ``lanes`` products at once: that many times the work."""
+    if lanes <= 1:
+        return config
+    return dict(config, batch_products=config.get('batch_products', 1) * lanes,
+                batch_target_seconds=config.get('batch_target_seconds', 300) * lanes)
+
+
+def packed_arrays(tasks, config, history_sources=(), done=(), lanes=1):
     """Pack tasks into array groups, one Slurm array per memory size.
 
     Returns ``(groups, arrays)``: groups as :func:`plan_task_batches` gives them,
     with indices into ``tasks``, largest memory first; arrays as
     ``[(memory, first group, last group)]``. A regional subset runs with its
-    global product, so both take the larger of their two sizes.
+    global product, so both take the larger of their two sizes. With
+    ``lanes`` above one, the groups of the default size (``memory``) hold that
+    many times the work, for array tasks that convert ``lanes`` products at once.
     """
     if not config.get('product_memory'):
-        groups = plan_task_batches(tasks, config, history_sources, done)
+        groups = plan_task_batches(tasks, lane_config(config, lanes), history_sources, done)
         return groups, [(config.get('memory'), 0, len(groups) - 1)]
     memory = [product_memory(t['compound'], config) for t in tasks]
     keys = {t['key']: i for i, t in enumerate(tasks)}
@@ -2067,24 +2080,61 @@ def packed_arrays(tasks, config, history_sources=(), done=()):
     groups, arrays = [], []
     for size in sorted(classes, key=memory_bytes, reverse=True):
         indices = classes[size]
-        part = plan_task_batches([tasks[i] for i in indices], config, history_sources, done)
+        sized = lane_config(config, lanes) if size == config.get('memory') else config
+        part = plan_task_batches([tasks[i] for i in indices], sized, history_sources, done)
         first = len(groups)
         groups += [([indices[j] for j in items], seconds) for items, seconds in part]
         arrays.append((size, first, len(groups) - 1))
     return groups, arrays
 
 
-def work(campaign, shard, shards, batched=False):
+def task_status(campaign, task):
+    path = campaign/'status'/f"{task['key']}.json"
+    return read(path).get('status') if path.is_file() else 'MISSING'
+
+
+def run_lanes(campaign, shard, shards, lanes, tasks):
+    """Convert the products of one array task in ``lanes`` worker processes at once.
+
+    On a shared partition the memory request decides the cores a job holds,
+    and one product uses about one core: an 8G worker held 10 cores and used
+    one (esm-hist 1960s: 1938 core-hours billed, 106 CPU-hours used). Each
+    lane is a worker of its own (``--lane``) with its share of the products,
+    its own preloaded interpreter and its own QC batch.
+    """
+    command = [sys.executable, str(Path(__file__).resolve()), '--worker', str(campaign),
+               '--shards', str(shards), '--batched']
+    children = [subprocess.Popen([*command, '--lane', str(lane)]) for lane in range(lanes)]
+    for lane, child in enumerate(children):
+        code = child.wait()
+        if code not in (0, 1):
+            print(f'array task {shard} lane {lane} exited with {code}', flush=True)
+    return int(any(task_status(campaign, t) != 'PASS' for t in tasks))
+
+
+def work(campaign, shard, shards, batched=False, lane=None):
     config=verify_campaign(campaign)
     tasks=read(campaign/'tasks.json')
+    lanes=1
     if batched:
-        tasks=[tasks[i] for i in read(campaign/'worker_batches.json')['groups'][shard]]
+        layout=read(campaign/'worker_batches.json')
+        tasks=[tasks[i] for i in layout['groups'][shard]]
+        lanes=next((a.get('lanes',1) for a in layout.get('arrays',[]) if a['first']<=shard<=a['last']),1)
     else:
         tasks=tasks[shard::shards]
-    with (campaign/f'.worker_{shard}.lock').open('a') as lock:
+    # A regional subset waits for its global product, so their group runs in one lane.
+    if any(t.get('route') == 'southern_subset' or t.get('regional_source_key') for t in tasks):
+        lanes=1
+    lanes=max(1,min(lanes,len(tasks)))
+    if lanes>1 and lane is None:
+        return run_lanes(campaign,shard,shards,lanes,tasks)
+    if lane is not None:
+        tasks=tasks[lane::lanes]
+    name=shard if lane is None else f'{shard}.{lane}'
+    with (campaign/f'.worker_{name}.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         # A batch of one only adds a Python start for the flush.
-        qc = QCBatch(campaign, config, shard) if len(tasks) > 1 and config.get('qc_batch', True) else None
+        qc = QCBatch(campaign, config, name) if len(tasks) > 1 and config.get('qc_batch', True) else None
         with native_runner(config) as runner:
             for task in tasks:
                 try:
@@ -2099,7 +2149,7 @@ def work(campaign, shard, shards, batched=False):
                     print(task['key'],'FAILED',e,flush=True)
             if qc is not None:
                 qc.close()
-    return int(any(read(campaign/'status'/f"{t['key']}.json").get('status')!='PASS' for t in tasks))
+    return int(any(task_status(campaign,t)!='PASS' for t in tasks))
 
 
 def report(campaign):
@@ -2295,9 +2345,11 @@ def submit_workers(campaign, config, retry=False):
             # Products already converted (e.g. by the validation array) only need their skip check.
             done={t['key'] for t in tasks if (campaign/'status'/f"{t['key']}.json").is_file()
                   and read(campaign/'status'/f"{t['key']}.json").get('status')=='PASS'}
-            groups,arrays=packed_arrays(tasks,config,[campaign],done)
+            lanes=config.get('worker_lanes',1)
+            groups,arrays=packed_arrays(tasks,config,[campaign],done,lanes=lanes)
             write(campaign/'worker_batches.json',dict(support_module('task_batches').describe(groups),
-                  arrays=[dict(memory=m,first=a,last=b) for m,a,b in arrays]))
+                  arrays=[dict(memory=m,first=a,last=b,lanes=lanes if m==config.get('memory') else 1)
+                          for m,a,b in arrays]))
             shards=len(groups);extra=['--batched']
         driver = (Path(config['repo'])/'awi-esm3-lr-variables/full/scripts/full_cmorization.py'
                   if config.get('use_checkout_code') else campaign/'reproduce/full_cmorization.py')
@@ -2354,9 +2406,10 @@ def main():
     p.add_argument('--submit-workers',type=Path,help=argparse.SUPPRESS)
     p.add_argument('--shards',type=int,default=1,help=argparse.SUPPRESS)
     p.add_argument('--batched',action='store_true',help=argparse.SUPPRESS)
+    p.add_argument('--lane',type=int,help=argparse.SUPPRESS)
     a=p.parse_args()
     if a.worker:
-        return work(a.worker,int(os.environ.get('SLURM_ARRAY_TASK_ID',0)),a.shards,a.batched)
+        return work(a.worker,int(os.environ.get('SLURM_ARRAY_TASK_ID',0)),a.shards,a.batched,a.lane)
     if a.report:
         return report(a.report)
     if a.submit_workers:
