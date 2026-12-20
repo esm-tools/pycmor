@@ -23,6 +23,18 @@ def conditional_exclusion(compound, metadata, identity, config):
             and config.get('carbon_context', {}).get('co2_representation') == 'nonuniform_diagnostic_tracer'):
         return ('NOT_APPLICABLE: nonuniform diagnostic CO2; the DReq processing note '
                 'requires the corresponding mole-fraction diagnostic instead of prescribed-uniform CO2 mass.')
+    if config.get('carbon_context', {}).get('co2_representation') == 'prescribed_uniform':
+        # Concentration-driven runs (historical): radiation uses the prescribed CO2 and
+        # LECO2TRA is off, so the advected CO2_GHG tracer and the emissions that feed it
+        # are not physical. Nothing taken from them is published; co2mass comes from the
+        # prescribed global mean instead.
+        variable = compound.split('.')[1]
+        if compound.startswith('atmos.co2.') or variable == 'co23D':
+            return ('NOT_APPLICABLE: concentration-driven run; radiation uses the prescribed CO2 and the '
+                    'advected CO2_GHG tracer is not a physical concentration, so it is not published.')
+        if variable in ('fco2antt', 'fco2all', 'fco2fos'):
+            return ('NOT_APPLICABLE: concentration-driven run; the CO2 emissions in the output only feed '
+                    'the CO2_GHG tracer, which is not a physical concentration, so they are not published.')
     note = ' '.join(info.get('processing_note', '').lower().split())
     if (compound.startswith('atmosChem.o3.tclm-')
             and 'if the o3 varies from one year to the next' in note

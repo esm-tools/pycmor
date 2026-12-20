@@ -69,6 +69,19 @@ class RequestCoverageTests(unittest.TestCase):
             self.assertIsNone(conditional_exclusion(clim,meta,{'ghg_forcing':'unknown'},{}))
             self.assertIsNone(conditional_exclusion(mean,meta,{'ghg_forcing':'time_varying'},{}))
 
+    def test_concentration_driven_co2_tracer_and_emissions_not_published(self):
+        conc={'carbon_context':{'co2_representation':'prescribed_uniform'}}
+        esm={'carbon_context':{'co2_representation':'nonuniform_diagnostic_tracer'}}
+        for compound in ('atmos.co2.tavg-al-hxy-u.mon.glb','atmos.co2.tavg-h2m-hxy-u.mon.glb',
+                         'atmos.co2.tavg-p19-hxy-air.mon.glb','atmos.co2.tclm-p19-hxy-air.mon.glb',
+                         'atmos.co23D.tavg-al-hxy-u.mon.glb','atmos.fco2antt.tavg-u-hxy-u.mon.glb',
+                         'atmos.fco2all.tavg-u-hxy-u.mon.glb','atmos.fco2fos.tavg-u-hxy-u.mon.glb'):
+            self.assertIn('NOT_APPLICABLE',conditional_exclusion(compound,{},{},conc))
+            self.assertIsNone(conditional_exclusion(compound,{},{},esm))
+        for compound in ('atmos.co2mass.tavg-u-hm-u.mon.glb','atmos.fco2nat.tavg-u-hxy-u.mon.glb',
+                         'ocnBgchem.fgco2.tavg-u-hxy-sea.mon.glb'):
+            self.assertIsNone(conditional_exclusion(compound,{},{},conc))
+
     def test_ghg_forcing_read_from_namecemip(self):
         import oifs_namelist
         cases={"&NAMECECMIP\n    LCMIP7 = .true.\n    NCMIPFIXYR = 1850\n/\n":'fixed',
