@@ -883,6 +883,130 @@ rules:
     pipelines:
       - scale_mask_pipeline
 
+  # --- Sea-ice and snow mass budget from the FESOM budget streams ---
+  # FESOM 39bdf3c8 (io_meandata.F90) registers the sidm_*, sisn_* and sidc_*
+  # streams for XIOS. ice_thermo_cpl.F90 writes them in kg m-2 s-1 as
+  # grid-cell means, the convention of sidmassth and sidmassdyn below, so the
+  # scale is 1. Runs built before 39bdf3c8 have no such files: these rules are
+  # then blocked on the missing input, and sidmassth falls back to thdgrice.
+  #
+  # sidm_th is the sum gwat + gbot + mtop + mbot + subl + si. thdgrice
+  # ((h - hold)/dt) misses the snow-to-ice conversion, which is the whole
+  # difference at the worst node of historical 1990 and makes the September
+  # total 2.9 times larger. SIMIP's sidmassth includes it, so sidmassth_budget
+  # comes before the thdgrice rule and wins where both are READY.
+
+  - name: sidmassth_budget
+    inputs:
+      - path: *dp
+        pattern: sidm_th\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sidmassth.tavg-u-hxy-si.mon.glb
+    model_variable: sidm_th
+    scale_factor: 1.0
+    scaled_units: "kg m-2 s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - scale_mask_pipeline
+
+  # sidmassgrowthwat: frazil growth in supercooled water and open water (d_gwat)
+  - name: sidmassgrowthwat
+    inputs:
+      - path: *dp
+        pattern: sidm_gwat\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sidmassgrowthwat.tavg-u-hxy-si.mon.glb
+    model_variable: sidm_gwat
+    scale_factor: 1.0
+    scaled_units: "kg m-2 s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - scale_mask_pipeline
+
+  # sidmassgrowthbot: congelation growth at the ice base (d_gbot)
+  - name: sidmassgrowthbot
+    inputs:
+      - path: *dp
+        pattern: sidm_gbot\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sidmassgrowthbot.tavg-u-hxy-si.mon.glb
+    model_variable: sidm_gbot
+    scale_factor: 1.0
+    scaled_units: "kg m-2 s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - scale_mask_pipeline
+
+  # sidmassgrowthsi: snow-to-ice conversion by flooding (d_si = dhflice*rhoice)
+  - name: sidmassgrowthsi
+    inputs:
+      - path: *dp
+        pattern: sidm_si\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sidmassgrowthsi.tavg-u-hxy-si.mon.glb
+    model_variable: sidm_si
+    scale_factor: 1.0
+    scaled_units: "kg m-2 s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - scale_mask_pipeline
+
+  # sidmassmelttop: surface melt of ice, net of snow melt (d_mtop)
+  - name: sidmassmelttop
+    inputs:
+      - path: *dp
+        pattern: sidm_mtop\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sidmassmelttop.tavg-u-hxy-si.mon.glb
+    model_variable: sidm_mtop
+    scale_factor: 1.0
+    scaled_units: "kg m-2 s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - scale_mask_pipeline
+
+  # sidmassmeltbot: basal melt (d_mbot)
+  - name: sidmassmeltbot
+    inputs:
+      - path: *dp
+        pattern: sidm_mbot\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sidmassmeltbot.tavg-u-hxy-si.mon.glb
+    model_variable: sidm_mbot
+    scale_factor: 1.0
+    scaled_units: "kg m-2 s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - scale_mask_pipeline
+
+  # sisndmassdyn: snow mass change by ice advection ((m_snow - m_snow_pre)*rhosno/dt after advection)
+  - name: sisndmassdyn
+    inputs:
+      - path: *dp
+        pattern: sisn_dyn\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sisndmassdyn.tavg-u-hxy-si.mon.glb
+    model_variable: sisn_dyn
+    scale_factor: 1.0
+    scaled_units: "kg m-2 s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - scale_mask_pipeline
+
+  # sisndmasssi: snow lost to snow-to-ice conversion; equals -sidm_si
+  - name: sisndmasssi
+    inputs:
+      - path: *dp
+        pattern: sisn_si\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sisndmasssi.tavg-u-hxy-si.mon.glb
+    model_variable: sisn_si
+    scale_factor: 1.0
+    scaled_units: "kg m-2 s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - scale_mask_pipeline
+
   # --- Mass change from thermodynamics: thdgrice [m/s] × rho_ice → kg m-2 s-1 ---
 
   - name: sidmassth
