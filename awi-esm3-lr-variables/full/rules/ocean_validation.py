@@ -25,12 +25,16 @@ def decoded(ds, variable):
 
 
 def check_grid(left, right):
+    lat = np.asarray(right['lat'][:], dtype=float)
     for axis in ('lat', 'lon'):
         a = np.asarray(left[axis][:], dtype=float)
         b = np.asarray(right[axis][:], dtype=float)
         if a.ndim != 1 or a.shape != b.shape:
             raise ValueError('Ocean native node coordinates have different shapes')
-        delta = (a - b + 180) % 360 - 180 if axis == 'lon' else a - b
+        # Longitude as arc on the sphere: next to the pole a large longitude
+        # difference is a tiny distance (historical 1850, node 96790 at
+        # 89.96N: 0.0062 degrees of longitude, 4e-6 degrees of arc).
+        delta = ((a - b + 180) % 360 - 180) * np.cos(np.radians(lat)) if axis == 'lon' else a - b
         # XIOS lossily stores the native horizontal coordinates.
         if not np.all(np.isfinite(delta) & (np.abs(delta) < 0.0061)):
             raise ValueError('Ocean native node order disagrees with FESOM geometry')
