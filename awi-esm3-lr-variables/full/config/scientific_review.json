@@ -1743,6 +1743,17 @@
         "Library size 52666488 bytes, exactly one 4096-byte page smaller than the reviewed builds (52670584), as a different build path gives; no code-size difference.",
         "Not verified: whether that checkout had uncommitted changes (the version string has no dirty flag) and the REcoM submodule revision; accepted on the compiled revision (Jan, 2026-12-14)."
       ]
+    },
+    "awiesm3-v3.5.2-cc-9f28b9f4": {
+      "fesom_sha256": "9f28b9f4961e337fc4657f89813226dad17208ccfd09fb3e730a81cf5fb01a65",
+      "source_revision": "39bdf3c8b6743cf0b5b2eca0a5d6576b17b766f6",
+      "vector_frame": "geographic",
+      "evidence": [
+        "Levante compile (a270092 model_codes/awiesm3-v3.5.2-cc/fesom-2.8, 2026-12-04) used by the concentration-driven historical run: libfesom.so carries git SHA 39bdf3c8 and the historical compute log prints 'FESOM2 git SHA: 39bdf3c8'. The checkout is clean and its REcoM submodule is 04fc23f, as in the reviewed builds.",
+        "39bdf3c8 is one commit on top of the reviewed 8a1af1c6. It changes only io_meandata.F90, adding the sidm_*, sisn_*, sidc_* and MLD4 ids to the list XIOS registers (8 lines); no computation changes.",
+        "oce_modules.F90 density_0=1030; MOD_ICE.F90 rhoice=910, rhosno=290, rhowat=1025; io_meandata.F90 still rotates vector pairs to geographic before sending them to XIOS.",
+        "Library size 52200520 bytes against 52666488 for the 31e67a7b build. The Levante and Albedo builds use different compilers and build paths; the size difference was not traced further."
+      ]
     }
   }
 }
