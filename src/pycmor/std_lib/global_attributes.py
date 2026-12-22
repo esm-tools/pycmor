@@ -538,8 +538,7 @@ class CMIP7GlobalAttributes(GlobalAttributes):
                 raise ValueError(f"Multiple activities are not supported, got: {activities}")
 
             if len(activities) == 1:
-                # CV stores the bare id ("cmip"); DRS form is upper-case.
-                return activities[0].upper()
+                return self._activity_drs_name(activities[0])
 
         # Fallback to user-provided
         user_activity_id = self.rule_dict.get("activity_id", None)
@@ -874,10 +873,29 @@ class CMIP7GlobalAttributes(GlobalAttributes):
             drs = getattr(parent_activity, "drs_name", None)
             if drs:
                 return drs
-            # CV stores the bare id ("cmip"); DRS form is upper-case.
             if isinstance(parent_activity, str) and parent_activity:
-                return parent_activity.upper()
+                return self._activity_drs_name(parent_activity)
         return ""
+
+    @staticmethod
+    def _activity_drs_name(activity):
+        """DRS form of a bare CV activity id ("scenariomip" -> "ScenarioMIP").
+
+        The CV stores the bare lower-case id. Upper-casing it is right for
+        CMIP and C4MIP but gives "SCENARIOMIP", which the DRS validator and
+        the ESGF directory tree reject, so the registry's drs_name wins.
+        """
+        try:
+            from esgvoc.api.projects import get_all_terms_in_collection
+
+            for term in get_all_terms_in_collection("cmip7", "activity"):
+                if str(getattr(term, "id", "")).lower() == activity.lower():
+                    drs = getattr(term, "drs_name", None)
+                    if drs:
+                        return drs
+        except Exception:
+            pass
+        return activity.upper()
 
     def get_parent_mip_era(self):
         """MIP era of the parent run.

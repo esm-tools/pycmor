@@ -20,3 +20,16 @@ def test_activity_fallback_from_rule_unchanged():
     # "piControl" is not a key of the CV ("picontrol" is), so the rule value is used.
     ga = _ga("piControl", {"picontrol": {"activity": ["cmip"]}})
     assert ga.get_activity_id() == "CMIP"
+
+
+def test_activity_takes_the_registry_drs_name(monkeypatch):
+    # Upper-casing "scenariomip" gave "SCENARIOMIP" in esm-scen7-h, which the
+    # cmip7 DRS validator rejects at the activity position.
+    from types import SimpleNamespace
+
+    import esgvoc.api.projects as projects
+
+    terms = [SimpleNamespace(id="cmip", drs_name="CMIP"), SimpleNamespace(id="scenariomip", drs_name="ScenarioMIP")]
+    monkeypatch.setattr(projects, "get_all_terms_in_collection", lambda project, collection: terms)
+    ga = _ga("esm-scen7-h", {"esm-scen7-h": {"activity": ["scenariomip"]}}, activity_id=None)
+    assert ga.get_activity_id() == "ScenarioMIP"
