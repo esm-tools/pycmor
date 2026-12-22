@@ -3716,7 +3716,8 @@ def compute_hurs(data, rule):
     Compute near-surface relative humidity from temperature and dewpoint.
 
     Uses CMIP7 phase-dependent saturation vapour pressure: over water for
-    T >= 0°C, over ice for T < 0°C. RH is e_sat(Td) / e_sat(T).
+    T >= 0°C, over ice for T < 0°C. OpenIFS dewpoint is defined over water,
+    so its vapour pressure uses water saturation at all dewpoint temperatures.
 
     Primary input (data) is 2t (2m temperature, K).
     Dewpoint is loaded from rule attributes.
@@ -3729,10 +3730,14 @@ def compute_hurs(data, rule):
     td_K = _load_secondary_mf(rule, "second_input_path", "second_input_pattern", "second_variable")
 
     # Phase reference follows ambient T (not Td) per CMIP/CF convention.
-    e = _e_sat_cmip(td_K)
+    # OpenIFS PD2 is a dew point with respect to liquid water, including
+    # subfreezing values; it is not a frost point. Only the denominator
+    # follows the ambient-temperature phase convention.
+    td_C = td_K - 273.15
+    e = 611.2 * np.exp(17.625 * td_C / (td_C + 243.04))
     e_sat = _e_sat_cmip(data)
     result = 100.0 * e / e_sat
-    result = result.clip(0, 100)
+    # Preserve physically possible supersaturation with respect to ice.
 
     result.attrs = {
         "units": "%",
