@@ -111,8 +111,8 @@ follow the longest row, so not N80's 320).
 
 Cases `oifs_repro` and `nemo_repro` (issue 332), run with the new XIOS templates and `output-prediction.yml`.
 Monthly `rsds`, `rsus`, `rlds`, `rlus` need the XIOS `_1m` file with the four radiation fields (change on
-branch `nemo-daily-output` of the ecearth4 fork) and the preset `output_cfg/output-prediction.yml` with
-`daily_sfc: true`.
+branch `nemo-daily-output` of the ecearth4 fork) and the preset `output-prediction.yml` (ecearth4
+`scripts/runtime/templates/output/prediction/`) with `daily_sfc: true`.
 
 - **Layout**: `samples/abx4/output/001/{nemo,oifs}/`, with `samples/abx4/domain_cfg.nc`. The files were
   renamed from `abxi_*` to `abx4_*` (the patterns use `@EXP@`).
