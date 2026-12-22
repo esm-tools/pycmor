@@ -809,7 +809,9 @@ rules:
 
   # Thermosteric change relative to ONE reference state: the mean temperature
   # of zostoga_reference_years (default: the first decade of the v3.5.2
-  # branch; the planner config key zostoga_reference_years overrides it).
+  # branch; the planner config key zostoga_reference_years overrides it, and
+  # zostoga_reference_path reads the years from another run, such as
+  # esm-piControl 3240-3249 for the experiments branched at 3249-12-31).
   # scientific_review turns the years into a frozen file pattern, so all
   # tasks of all legs share the baseline. Volumes are hnode x nod_area.
   - name: zostoga

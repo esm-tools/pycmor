@@ -78,7 +78,9 @@ def review_document(doc, identity, config):
         if not years or len(years)!=2 or years[1]<years[0]:
             raise ValueError('UNRESOLVED_ZOSTOGA_REFERENCE: configure zostoga_reference_years [first, last]')
         rule['zostoga_reference_years']=[int(years[0]),int(years[1])]
-        rule['zostoga_reference_path']=rule['inputs'][0]['path']
+        # zostoga_reference_path names another run's FESOM output, e.g. the
+        # control at the branch point, so every experiment shares one zero.
+        rule['zostoga_reference_path']=config.get('zostoga_reference_path') or rule['inputs'][0]['path']
         rule['zostoga_reference_pattern']=(r'temp\.fesom\.(?:'+'|'.join(str(y) for y in range(int(years[0]),int(years[1])+1))+r')\.nc')
     # Masks and the zos mean are pipeline steps; full_cmorization.install_review_steps
     # adds them once it knows the leg's files.

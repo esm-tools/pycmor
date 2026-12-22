@@ -285,6 +285,19 @@ class ZostogaTests(unittest.TestCase):
         one = dict(yaml.safe_load(path.read_text()), rules=[copy.deepcopy(raw)])
         out = review_document(one, IDENTITY, dict(CONFIG, zostoga_reference_years=[2840, 2849]))['rules'][0]
         self.assertIn('2849', out['zostoga_reference_pattern'])
+        self.assertEqual(out['zostoga_reference_path'], raw['inputs'][0]['path'])
+
+    def test_reference_from_another_run(self):
+        path, raw = catalogue_rule('ocean.zostoga.tavg-u-hm-sea.mon.glb')
+        one = dict(yaml.safe_load(path.read_text()), rules=[copy.deepcopy(raw)])
+        control = '/runs/esm-piControl/outdata/fesom'
+        out = review_document(one, IDENTITY, dict(CONFIG, zostoga_reference_years=[3240, 3249],
+                                                  zostoga_reference_path=control))['rules'][0]
+        self.assertEqual(out['zostoga_reference_path'], control)
+        self.assertTrue(out['zostoga_reference_pattern'].startswith('temp\\.fesom\\.(?:3240|3241'))
+        self.assertIn('3249', out['zostoga_reference_pattern'])
+        # The experiment's own temperature stays the primary input.
+        self.assertNotEqual(out['inputs'][0]['path'], control)
 
 
 class Teos10Tests(unittest.TestCase):

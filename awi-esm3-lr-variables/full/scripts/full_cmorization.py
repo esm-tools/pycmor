@@ -107,7 +107,8 @@ def load_config(path):
     for key in ('repo', 'python', *sorted(required - {'drs_version', 'grib_get_data'}), 'experiment',
                 'model_level_table', 'basin_mask_file', 'hr_reference_manifest',
                 'cmip7_tables_path', 'aicc_grid_config', 'aicc_vertical_config', 'source_audit_report',
-                'data_request_file', 'field_capacity_context', 'data_root', 'qc_esgvoc_home'):
+                'data_request_file', 'field_capacity_context', 'data_root', 'qc_esgvoc_home',
+                'zostoga_reference_path'):
         if config.get(key):
             value = Path(os.path.expandvars(config[key])).expanduser()
             # Resolving a venv's python symlink would bypass that environment.
