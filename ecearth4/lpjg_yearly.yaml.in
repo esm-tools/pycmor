@@ -30,6 +30,7 @@ pipelines:
     steps:
       - script://@SRC@/examples/custom_steps.py:load_lpjguess_yearly
       - script://@SRC@/examples/custom_steps.py:remap_conservative
+      - script://@SRC@/examples/custom_steps.py:add_regular_grid_bounds
       - pycmor.std_lib.units.handle_unit_conversion
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.attributes.set_global

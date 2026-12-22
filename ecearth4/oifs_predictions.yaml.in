@@ -30,6 +30,7 @@ pipelines:
       - script://@SRC@/examples/custom_steps.py:reduced_to_regular
       - pycmor.std_lib.add_vertical_bounds
       - pycmor.std_lib.timeaverage.timeavg
+      - script://@SRC@/examples/custom_steps.py:add_regular_grid_bounds
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.units.handle_unit_conversion
       - pycmor.std_lib.attributes.set_global

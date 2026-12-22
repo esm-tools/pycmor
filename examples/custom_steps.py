@@ -7789,6 +7789,33 @@ def reduced_to_regular(data, rule):
     return out
 
 
+def add_regular_grid_bounds(data, rule):
+    """Add lat_bnds and lon_bnds to a regular grid (after reduced_to_regular and timeavg, or remap_conservative).
+
+    Latitude: midpoints between rows, 90 and -90 at the first and last row (as _reduced_gaussian_bounds and the
+    remap_conservative target); with remap_method numpy and remap_target_edges gauss, the Gaussian-weight edges
+    of _remap_target_grid. Each row is [first, second] in the order of the file. Longitude: centre plus or minus half the spacing.
+    save_dataset does not make generic bounds for coordinates that have them (they would end at +-88.5).
+    Returns a Dataset: a DataArray cannot carry the "bnds" dimension, and a Dataset made earlier in the
+    pipeline would get a time dimension on the bounds in timeavg.
+    """
+    ds = data if isinstance(data, xr.Dataset) else data.to_dataset(name=data.name or "data")
+    lat = ds["lat"].values.astype("f8")
+    lon = ds["lon"].values.astype("f8")
+    pole = 90.0 if lat[0] > lat[-1] else -90.0
+    edges = np.concatenate([[pole], (lat[:-1] + lat[1:]) / 2.0, [-pole]])
+    if rule.get("remap_method") == "numpy" and rule.get("remap_target_edges") == "gauss":
+        # the edges of the remap_conservative target (r<nx>x<ny>: the same as midpoint)
+        edges = _remap_target_grid(rule.get("remap_target") or f"F{lat.size // 2}", "gauss")[2]
+        edges = edges if pole > 0 else edges[::-1]
+    half = 180.0 / lon.size
+    ds["lat_bnds"] = (("lat", "bnds"), np.stack([edges[:-1], edges[1:]], axis=-1))
+    ds["lon_bnds"] = (("lon", "bnds"), np.stack([lon - half, lon + half], axis=-1))
+    ds["lat"].attrs["bounds"] = "lat_bnds"
+    ds["lon"].attrs["bounds"] = "lon_bnds"
+    return ds
+
+
 def daily_statistic_time(data, rule):
     """Daily statistic stamped at 00:00 of the next day: move stamps back 12 h.
 
