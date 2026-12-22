@@ -1318,7 +1318,8 @@ class CMORizer:
         outcomes = {}
         for rule in track(self.rules, description="Processing rules"):
             try:
-                outcome = self._process_rule(rule)
+                # .fn: call the plain function, a Prefect task call starts a temporary server
+                outcome = self._process_rule.fn(rule)
                 succeeded.append(rule.name)
                 if isinstance(outcome, dict):
                     outcomes[rule.name] = outcome
