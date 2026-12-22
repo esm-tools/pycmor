@@ -273,6 +273,7 @@ Memory:
 
 The process RSS is pycmor, Dask and Prefect, the same for all methods. The child RSS is the largest child process
 so far, Prefect's server included (hence 352 MiB for `numpy`, which starts no cdo): an upper bound, not cdo alone.
+These values were measured when the cases still ran with Prefect; the cases now run without it (`pipeline_workflow_orchestrator: native`).
 
 Local micro-benchmarks (N128 -> F128):
 

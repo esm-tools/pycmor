@@ -19,6 +19,7 @@ pycmor:
   enable_output_subdirs: true
   warn_on_no_rule: false
   parallel: false
+  pipeline_workflow_orchestrator: native
   dask_cluster: "local"
   # Small local cluster; the default takes the whole node (cores and memory).
   dask_n_workers: 1

@@ -59,9 +59,7 @@ TMP=${RUN_DIR:-$WORK/runs}/tmp_$TS
 PIXI=${PIXI:-$WORK/bin/pixi}
 # Locked env only (no ~/.local); caches as env_mn5.sh.
 export PYTHONNOUSERSITE=1
-# Prefect: own database per run (a shared ~/.prefect made by another Prefect version stops its server),
-# no telemetry (compute nodes are offline). Rules are Prefect tasks, so Prefect cannot be switched off fully.
-export PREFECT_HOME=$TMP/.prefect PREFECT_SERVER_ANALYTICS_ENABLED=false
+# No Prefect variables: the configs run serial with pipeline_workflow_orchestrator native, so no Prefect server starts.
 export PIXI_CACHE_DIR=$WORK/cache/pixi RATTLER_CACHE_DIR=$WORK/cache/rattler
 
 render() {
