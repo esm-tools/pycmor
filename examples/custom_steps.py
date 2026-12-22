@@ -5947,6 +5947,57 @@ def compute_msftmz(data, rule):
     return da_out.to_dataset()
 
 
+def nemo_msfty(data, rule):
+    """NEMO zomsf msftyz (basin, depthw, y, x=1; Sv) to CMIP msfty, kg s-1.
+
+    Keeps NEMO basins 2 (Atlantic incl. Arctic), 5 (Indo-Pacific) and 1 (global)
+    as atlantic_arctic_ocean, indian_pacific_ocean, global_ocean. y becomes rlat
+    (latitude of the i line, nav_lat[:, 0]); depthw becomes lev. Needs subbasins.nc.
+    """
+    da = data[rule.model_variable] if isinstance(data, xr.Dataset) else data
+    if da.sizes.get("basin") != 5:
+        raise ValueError(f"nemo_msfty: basin size is {da.sizes.get('basin')}, not 5 (subbasins.nc missing?)")
+    # NEMO basin order (diaptr.F90): 1 global, 2 atlantic, 3 pacific, 4 indian, 5 indo-pacific
+    da = da.isel(basin=[1, 4, 0], x=0, drop=True)
+    for c in ("basin", "nav_lon"):
+        if c in da.coords:
+            da = da.drop_vars(c)
+
+    lat = np.asarray(da["nav_lat"].isel(x=0) if "x" in da["nav_lat"].dims else da["nav_lat"], dtype="f8")
+    mid = 0.5 * (lat[1:] + lat[:-1])
+    lat_b = np.stack([np.r_[-90.0, mid], np.r_[mid, 90.0]], axis=1).clip(-90.0, 90.0)
+    z = np.asarray(da["depthw"].values, dtype="f8")
+    if "depthw_bounds" in da.coords:
+        z_b = np.asarray(da["depthw_bounds"].values, dtype="f8")
+    else:
+        zm = 0.5 * (z[1:] + z[:-1])
+        z_b = np.stack([np.r_[2 * z[0] - zm[0], zm], np.r_[zm, 2 * z[-1] - zm[-1]]], axis=1)
+    z_b = z_b.clip(min=0.0)
+
+    da = da.drop_vars([c for c in ("nav_lat", "depthw_bounds") if c in da.coords])
+    da = da.rename({"y": "rlat", "depthw": "lev"}).transpose(..., "basin", "lev", "rlat")
+    vals = da.values * 1.026e9  # rho0 1026 kg m-3 x 1e6 m3 s-1 per Sv
+    # shortcut: a real all-zero row is also masked; use the subbasins.nc row masks if that matters
+    vals = np.where((da.values == 0).all(axis=-2, keepdims=True), np.nan, vals)
+    sector = ("basin", _label_values(_CMIP_BASIN_NAMES), {"standard_name": "region", "long_name": "Ocean Basin"})
+    out = xr.DataArray(
+        vals,
+        dims=da.dims,
+        coords={
+            **{k: v for k, v in da.coords.items() if k not in ("lev", "rlat")},
+            "lev": ("lev", z, {"standard_name": "depth", "units": "m", "positive": "down", "axis": "Z", "bounds": "lev_bnds"}),
+            "rlat": ("rlat", lat, {"standard_name": "grid_latitude", "units": "degrees", "axis": "Y", "bounds": "rlat_bnds"}),
+            "sector": sector,
+        },
+        name=rule.model_variable,
+        attrs={"units": "kg s-1", "long_name": "Ocean Meridional Overturning Mass Streamfunction"},
+    )
+    ds = out.to_dataset()
+    ds["lev_bnds"] = (("lev", "bnds"), z_b)
+    ds["rlat_bnds"] = (("rlat", "bnds"), lat_b)
+    return ds
+
+
 def compute_hfbasin(data, rule):
     """
     Northward ocean heat transport by basin (CMIP hfbasin), W.
