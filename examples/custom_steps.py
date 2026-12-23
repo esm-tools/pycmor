@@ -9,7 +9,7 @@ Steps are organized by reusability:
 Function index (keep this list in sync when adding/removing steps; helps avoid duplicates):
 
   Loaders / generic
-    load_basin_mask, load_gridfile, _load_secondary_mf,
+    load_basin_mask, load_gridfile, drop_time, _load_secondary_mf,
     load_lpjguess_monthly, load_lpjguess_yearly,
     broadcast_yearly_to_monthly, clip_small_negatives, clip_floor_zero,
     load_lpjguess_yearly_lut, load_lpjguess_monthly_lut,
@@ -54,7 +54,8 @@ Function index (keep this list in sync when adding/removing steps; helps avoid d
 
   Reduced Gaussian grid (EC-Earth4: OIFS, LPJ-GUESS)
     reduced_to_regular, daily_statistic_time, remap_conservative,
-    _remap_conservative_da, _reduced_gaussian_rows, _reduced_gaussian_index, _reduced_gaussian_bounds
+    _remap_conservative_da, _reduced_gaussian_rows, _reduced_gaussian_index, _reduced_gaussian_bounds,
+    regular_cell_area
 
   ORCA grid (EC-Earth4: NEMO, SI3)
     orca_grid, orca_vertices, orca_cell_area, _orca_geometry, _orca_domain_fields,
@@ -188,6 +189,18 @@ def load_gridfile(data, rule):
 # into geographic east/north.
 
 _FESOM_EULER_DEFAULT = (50.0, 15.0, -90.0)
+
+
+def drop_time(data, rule):
+    """First time step of a time-invariant (fx) field, without any time coordinate or bounds.
+
+    For XIOS ``operation="once"`` output; no-op on the time dimension when the file has none.
+    """
+    for dim in ("time", "time_counter"):
+        if dim in data.dims:
+            data = data.isel({dim: 0})
+    names = list(data.coords) + list(getattr(data, "data_vars", []))
+    return data.drop_vars([n for n in names if n.startswith("time")])
 
 
 def _fesom_r2g_matrix(alpha, beta, gamma):
@@ -7865,6 +7878,21 @@ def add_regular_grid_bounds(data, rule):
     ds["lat"].attrs["bounds"] = "lat_bnds"
     ds["lon"].attrs["bounds"] = "lon_bnds"
     return ds
+
+
+def regular_cell_area(data, rule):
+    """Cell area (lat, lon) of a regular grid: R^2 dlon |sin(lat_b1) - sin(lat_b0)|.
+
+    Takes the Dataset of add_regular_grid_bounds (lat_bnds, lon_bnds) and replaces the
+    field rule.model_variable with the area. R is the OpenIFS Earth radius.
+    """
+    lat_b = np.deg2rad(data["lat_bnds"].values)
+    lon_b = np.deg2rad(data["lon_bnds"].values)
+    dsin = np.abs(np.sin(lat_b[:, 1]) - np.sin(lat_b[:, 0]))
+    area = _EARTH_RADIUS**2 * np.outer(dsin, np.abs(lon_b[:, 1] - lon_b[:, 0]))
+    out = data.copy()
+    out[rule.model_variable] = (("lat", "lon"), area, {"units": "m2", "standard_name": "cell_area"})
+    return out
 
 
 def daily_statistic_time(data, rule):
