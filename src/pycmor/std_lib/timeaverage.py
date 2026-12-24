@@ -214,6 +214,18 @@ def _samples_on_bins(da, frequency_str):
     return all(d == step for d in np.diff(np.asarray(idx)))
 
 
+# "maximum within days, mean over days" (tmaxavg/tminavg)
+_MEAN_OF_DAILY_EXTREMES = re.compile(r"time: (maximum|minimum) within days time: mean over days")
+
+
+def _daily_extremes(da, reduction, **resample_kw):
+    """Reduce ``da`` to one ``reduction`` ("max"/"min") per day; daily input is returned as is."""
+    days = da.indexes["time"].floor("D")
+    if days.is_unique:
+        return da
+    return getattr(da.resample(time="1D"), reduction)(**resample_kw)
+
+
 def timeavg(da: xr.DataArray, rule):
     """Preserve the source time epoch across :func:`_timeavg_impl`.
 
@@ -428,6 +440,7 @@ def _timeavg_impl(da: xr.DataArray, rule):
     # / +0.5h for 1hr, with cell_methods on disk still saying "time:
     # point" — wrong values AND mismatched metadata.
     cm = (getattr(drv, "cell_methods", "") or "").lower()
+    daily_extremes = _MEAN_OF_DAILY_EXTREMES.search(cm)
     if "time: point" in cm and time_method != "INSTANTANEOUS":
         logger.info(
             f"  cell_methods has 'time: point'; overriding time_method "
@@ -443,6 +456,12 @@ def _timeavg_impl(da: xr.DataArray, rule):
     # model timestep, but with output_step_freq=1h XIOS only ever sees
     # hourly samples anyway, and for LR the model timestep *is* hourly so
     # the two coincide.)
+    # The monthly mean of daily extremes (tmaxavg-/tminavg-) also contains
+    # "time: maximum" / "time: minimum", but only within each day. Over the
+    # month it is a MEAN.
+    elif daily_extremes:
+        logger.info(f"  cell_methods asks for the mean of daily {daily_extremes.group(1)} values")
+        time_method = "MEAN"
     elif "time: maximum" in cm and time_method != "MAXIMUM":
         logger.info(f"  cell_methods has 'time: maximum'; overriding time_method ({time_method} -> MAXIMUM)")
         time_method = "MAXIMUM"
@@ -477,6 +496,8 @@ def _timeavg_impl(da: xr.DataArray, rule):
     if not _flox_engine:
         _flox_engine = "numpy"
     _resample_kw = {"engine": _flox_engine}
+    if daily_extremes:
+        da = _daily_extremes(da, "max" if daily_extremes.group(1) == "maximum" else "min", **_resample_kw)
     if time_method == "INSTANTANEOUS":
         if _samples_on_bins(da, frequency_str):
             # Every resample bin would hold exactly one sample, stamped at the
