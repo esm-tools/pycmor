@@ -158,6 +158,62 @@ def test_climatology_hourly(sample_data, sample_rule):
     assert "hour" in result.coords
 
 
+def _hourly_temperature(calendar="standard"):
+    """Two months of hourly data whose daily extremes differ from day to day."""
+    time = xr.date_range(
+        "2023-01-01", "2023-02-28 23:00", freq="h", calendar=calendar, use_cftime=calendar != "standard"
+    )
+    values = np.random.default_rng(0).normal(280.0, 5.0, len(time))
+    return xr.DataArray(values, coords={"time": time}, dims=["time"], name="tas").chunk({"time": 240})
+
+
+def _rule_with_cell_methods(sample_rule, cell_methods, *args, **kwargs):
+    rule = sample_rule(*args, **kwargs)
+    rule.data_request_variable.cell_methods = cell_methods
+    return rule
+
+
+@pytest.mark.parametrize("calendar", ["standard", "noleap"])
+@pytest.mark.parametrize("source", ["daily", "hourly"])
+@pytest.mark.parametrize("method,reduction", [("maximum", "max"), ("minimum", "min")])
+def test_monthly_mean_of_daily_extremes(sample_rule, method, reduction, source, calendar):
+    """tmaxavg/tminavg: the extreme is taken within each day, the month is a mean."""
+    hourly = _hourly_temperature(calendar)
+    extremes = getattr(hourly.values.reshape(-1, 24), reduction)(axis=1)
+    daily = hourly[::24].copy(data=extremes).chunk({"time": 10})
+    rule = _rule_with_cell_methods(
+        sample_rule, f"area: mean time: {method} within days time: mean over days", "Amon", "30", frequency="mon"
+    )
+    result = timeavg(daily if source == "daily" else hourly, rule)
+
+    assert rule.time_method == "MEAN"
+    np.testing.assert_allclose(result.values, [extremes[:31].mean(), extremes[31:].mean()])
+    # stamped like any other monthly mean, in the middle of the month
+    stamps = [t.strftime("%Y-%m-%d %H") for t in result.indexes["time"]]
+    assert stamps == ["2023-01-16 12", "2023-02-15 00"]
+
+
+@pytest.mark.parametrize("method,reduction", [("maximum", "max"), ("minimum", "min")])
+def test_daily_extremes_from_hourly(sample_rule, method, reduction):
+    """tmax/tmin: a daily rule still gets the extreme of the day."""
+    hourly = _hourly_temperature()
+    rule = _rule_with_cell_methods(sample_rule, f"area: mean time: {method}", "day", "1", frequency="day")
+    result = timeavg(hourly, rule)
+
+    assert rule.time_method == method.upper()
+    np.testing.assert_array_equal(result.values, getattr(hourly.values.reshape(-1, 24), reduction)(axis=1))
+
+
+def test_time_point_cell_methods(sample_data, sample_rule):
+    """``time: point`` is still treated as an instant."""
+    rule = _rule_with_cell_methods(sample_rule, "area: mean time: point", "Amon", "30", frequency="mon")
+    result = timeavg(sample_data, rule)
+
+    assert rule.time_method == "INSTANTANEOUS"
+    # stamped at the start of the month, not in the middle like a mean
+    assert result.indexes["time"][1] == pd.Timestamp("2023-02-01")
+
+
 FREQUENCY_TIME_METHOD = {
     "fx": "MEAN",
     "1hr": "MEAN",
