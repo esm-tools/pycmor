@@ -1754,6 +1754,16 @@
         "oce_modules.F90 density_0=1030; MOD_ICE.F90 rhoice=910, rhosno=290, rhowat=1025; io_meandata.F90 still rotates vector pairs to geographic before sending them to XIOS.",
         "Library size 52200520 bytes against 52666488 for the 31e67a7b build. The Levante and Albedo builds use different compilers and build paths; the size difference was not traced further."
       ]
+    },
+    "awiesm3-v3.5.2-cc-84dccfdf": {
+      "fesom_sha256": "84dccfdf8e7834b1c095e9761844b0491215fba0c16768b84dbc4caea1a5f92d",
+      "source_revision": "39bdf3c8b6743cf0b5b2eca0a5d6576b17b766f6",
+      "vector_frame": "geographic",
+      "evidence": [
+        "Levante compile (a270061 AWI-ESM3-LR_CMIP7/model_codes/awiesm3-v3.5.2-cc/fesom-2.8, 2026-12-03) used by the concentration-driven abrupt-127k run: the checkout is clean at 39bdf3c8, the revision reviewed for awiesm3-v3.5.2-cc-9f28b9f4, its REcoM submodule is 04fc23f, and the abrupt-127k compute logs print 'FESOM2 git SHA: 39bdf3c8'.",
+        "diff -r of src/ against the 9f28b9f4 build's tree finds no difference, and CMakeCache.txt has the same Fortran compiler, build type and flags.",
+        "Library size 52204616 bytes, one 4096-byte page larger than the 9f28b9f4 build (52200520), as a different build path gives; no code difference."
+      ]
     }
   }
 }
