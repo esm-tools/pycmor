@@ -1,0 +1,12 @@
+# The QC env of the awiesm3-veg-hr-cmip7-1 production: a venv with the
+# production env's packages (--system-site-packages) and these on top, installed
+# with pip install --no-deps -r this file. The checker DKRZ uses for the ESGF
+# buffer (cc-plugin-wcrp 2.4.0) on our compliance-checker main build, which
+# keeps the merged fixes (#1323, #1324, #1346, #1409, standard names v95).
+# 2.4.0 pins compliance-checker==6.1.0; tested on 619 published 1pctCO2 files
+# against 2.4.0b1, the build works (notes/scratch/HANDOFF_hr_from_lr_20261204.md).
+# pycmor never imports from here, only the cchecker.py of the QC step runs it.
+cc-plugin-wcrp @ git+https://github.com/ESGF/cc-plugin-wcrp.git@e07df5bd1422f5e4ee421006bce9a9a8ff0dd52e
+esgvoc==7.3.0
+numcodecs==0.17.1
+pyfive==1.3.1

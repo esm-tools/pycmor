@@ -1,12 +1,15 @@
 """Tests for time averaging functionality."""
 
+from types import SimpleNamespace
+
+import cftime
 import numpy as np
 import pandas as pd
 import pytest
 import xarray as xr
 
 import pycmor.std_lib.timeaverage
-from pycmor.std_lib.timeaverage import timeavg
+from pycmor.std_lib.timeaverage import _days_in_year, timeavg
 
 
 @pytest.fixture
@@ -58,28 +61,26 @@ def test_instantaneous_sampling(sample_data, sample_rule):
 
 
 def test_mean_default_offset(sample_data, sample_rule):
-    """Test mean with default offset (None).
-    This used to be mid-values as default. Now it is changed to None
-    """
+    """Without an offset, a mean sits at the middle of its interval (CMIP, wcrp TIME001)."""
     rule = sample_rule("Amon", "30")  # Monthly mean
     result = timeavg(sample_data, rule)
 
     # Should have 12 monthly values
     assert len(result) == 12
-    # month starting dates
+    # the middle of a month: noon on the 16th of January, midnight on the 15th of February
     times = pd.DatetimeIndex(result.time.values)
-    assert times[0].strftime("%Y-%m-%d") == "2023-01-01"
-    assert times[1].strftime("%Y-%m-%d") == "2023-02-01"
+    assert times[0].strftime("%Y-%m-%d %H:%M:%S") == "2023-01-16 12:00:00"
+    assert times[1].strftime("%Y-%m-%d %H:%M:%S") == "2023-02-15 00:00:00"
 
 
 @pytest.mark.parametrize(
     "offset,expected_date",
     [
         (0.0, "2023-01-01"),  # Start of month
-        (0.5, "2023-01-15 12:00:00"),  # Middle of month
+        (0.5, "2023-01-16 12:00:00"),  # Middle of a 31-day month
         (1.0, "2023-01-31"),  # End of month
         ("first", "2023-01-01"),  # Start of month
-        ("mid", "2023-01-15 12:00:00"),  # Middle of month
+        ("mid", "2023-01-16 12:00:00"),  # Middle of a 31-day month
         ("last", "2023-01-31"),  # End of month
         ("14d", "2023-01-15"),  # Fixed 14 days offset
     ],
@@ -125,6 +126,62 @@ def test_climatology_hourly(sample_data, sample_rule):
     assert len(result) == 24
     # Should have hour coordinate
     assert "hour" in result.coords
+
+
+def _hourly_temperature(calendar="standard"):
+    """Two months of hourly data whose daily extremes differ from day to day."""
+    time = xr.date_range(
+        "2023-01-01", "2023-02-28 23:00", freq="h", calendar=calendar, use_cftime=calendar != "standard"
+    )
+    values = np.random.default_rng(0).normal(280.0, 5.0, len(time))
+    return xr.DataArray(values, coords={"time": time}, dims=["time"], name="tas").chunk({"time": 240})
+
+
+def _rule_with_cell_methods(sample_rule, cell_methods, *args, **kwargs):
+    rule = sample_rule(*args, **kwargs)
+    rule.data_request_variable.cell_methods = cell_methods
+    return rule
+
+
+@pytest.mark.parametrize("calendar", ["standard", "noleap"])
+@pytest.mark.parametrize("source", ["daily", "hourly"])
+@pytest.mark.parametrize("method,reduction", [("maximum", "max"), ("minimum", "min")])
+def test_monthly_mean_of_daily_extremes(sample_rule, method, reduction, source, calendar):
+    """tmaxavg/tminavg: the extreme is taken within each day, the month is a mean."""
+    hourly = _hourly_temperature(calendar)
+    extremes = getattr(hourly.values.reshape(-1, 24), reduction)(axis=1)
+    daily = hourly[::24].copy(data=extremes).chunk({"time": 10})
+    rule = _rule_with_cell_methods(
+        sample_rule, f"area: mean time: {method} within days time: mean over days", "Amon", "30", frequency="mon"
+    )
+    result = timeavg(daily if source == "daily" else hourly, rule)
+
+    assert rule.time_method == "MEAN"
+    np.testing.assert_allclose(result.values, [extremes[:31].mean(), extremes[31:].mean()])
+    # stamped like any other monthly mean, in the middle of the month
+    stamps = [t.strftime("%Y-%m-%d %H") for t in result.indexes["time"]]
+    assert stamps == ["2023-01-16 12", "2023-02-15 00"]
+
+
+@pytest.mark.parametrize("method,reduction", [("maximum", "max"), ("minimum", "min")])
+def test_daily_extremes_from_hourly(sample_rule, method, reduction):
+    """tmax/tmin: a daily rule still gets the extreme of the day."""
+    hourly = _hourly_temperature()
+    rule = _rule_with_cell_methods(sample_rule, f"area: mean time: {method}", "day", "1", frequency="day")
+    result = timeavg(hourly, rule)
+
+    assert rule.time_method == method.upper()
+    np.testing.assert_array_equal(result.values, getattr(hourly.values.reshape(-1, 24), reduction)(axis=1))
+
+
+def test_time_point_cell_methods(sample_data, sample_rule):
+    """``time: point`` is still treated as an instant."""
+    rule = _rule_with_cell_methods(sample_rule, "area: mean time: point", "Amon", "30", frequency="mon")
+    result = timeavg(sample_data, rule)
+
+    assert rule.time_method == "INSTANTANEOUS"
+    # stamped at the start of the month, not in the middle like a mean
+    assert result.indexes["time"][1] == pd.Timestamp("2023-02-01")
 
 
 FREQUENCY_TIME_METHOD = {
@@ -238,3 +295,26 @@ def test__frequency_from_approx_interval_millisecond():
 def test__invalid_interval():
     with pytest.raises(ValueError):
         pycmor.std_lib.timeaverage._frequency_from_approx_interval("not_a_number")
+
+
+@pytest.mark.parametrize(
+    "start, expected",
+    [
+        (pd.Timestamp("2000-01-01"), 366),
+        (pd.Timestamp("2001-01-01"), 365),
+        (cftime.DatetimeNoLeap(2000, 1, 1), 365),
+        (cftime.Datetime360Day(2000, 1, 1), 360),
+    ],
+)
+def test__days_in_year_without_the_xarray_accessor(start, expected):
+    """The fallback for xarray older than 2024.10, as on Python 3.9."""
+    assert _days_in_year(SimpleNamespace(dt=object()), start) == expected
+
+
+@pytest.mark.parametrize("calendar", ["standard", "noleap", "360_day"])
+def test__days_in_year_fallback_agrees_with_xarray(calendar):
+    start = xr.date_range("2000-01-01", periods=1, calendar=calendar, use_cftime=calendar != "standard")[0]
+    time = xr.DataArray([start], dims="time", name="time")
+    if not hasattr(time.dt, "days_in_year"):
+        pytest.skip("xarray without dt.days_in_year")
+    assert _days_in_year(SimpleNamespace(dt=object()), start) == _days_in_year(time, start)
