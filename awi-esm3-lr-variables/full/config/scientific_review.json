@@ -1764,6 +1764,16 @@
         "diff -r of src/ against the 9f28b9f4 build's tree finds no difference, and CMakeCache.txt has the same Fortran compiler, build type and flags.",
         "Library size 52204616 bytes, one 4096-byte page larger than the 9f28b9f4 build (52200520), as a different build path gives; no code difference."
       ]
+    },
+    "oifsamip-v3.5.2-cc-4c6f878b": {
+      "oifs_sha256": "4c6f878b62c74af2bd9fdac30e231a2f5fd7b05595095efb3933ff91052d71ba",
+      "source_revision": "27f0761f0da88ef16d528a44639fc261d3850746",
+      "evidence": [
+        "Atmosphere-only build /work/ab0246/a270092/model_codes/oifsamip-v3.5.2-cc (esm-tools setup oifsamip, amip component instead of FESOM), compiled 2026-12-21 09:56 and installed unchanged in the amip, piClim-control, piClim-4xCO2 and piClim-anthro runs (same libarpifs.SP.so, amip and guess binaries in all four).",
+        "OpenIFS source 27f0761f is the reviewed coupled build's 52ab4f0f plus two forcing commits, 82471ce (MACv2-SP 1850 reference and scenario end dates) and 27f0761 (NCMIPFIXYR_SOLAR and NCMIPFIXYR_STRATAER for piClim-anthro): ece_cmip_solar.F90, ece_cmip.F90, aer_macv2sp_mod.F90 and cmip_strato_aero.F90. No output field or diagnostic changes.",
+        "LPJ-GUESS a8b72f70 is the coupled build's 1c2eb0d8 plus a8b72f7 (one-time land-use conversion for fixed-LU restarts, used by piClim-anthro to start 2021 land use from the 1850 piControl state). No output definitions change.",
+        "No FESOM: ocean and sea-ice fields come from the amip forcing files and are not model output."
+      ]
     }
   }
 }

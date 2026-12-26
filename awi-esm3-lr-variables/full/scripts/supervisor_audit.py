@@ -227,13 +227,20 @@ def pressure_check(base,year):
 
 def science_audit(exp,period,config):
     if not os.environ.get('SLURM_JOB_ID'):raise ValueError('--science requires Slurm allocation')
+    from run_kind import atmosphere_only
     year=int(period[:4]);base=exp/'outdata/fesom';out=[]
-    for monthly,daily in [('m_ice','m_ice_day'),('temp','temp_day'),('salt','salt_day')]:
-        if all((base/f'{name}.fesom.{year}.nc').exists() for name in (monthly,daily)):
-            try:out.append(cadence_check(base,monthly,daily,year))
-            except Exception as e:out.append(dict(id='cadence_'+monthly,status='ERROR',detail=str(e)))
-    for func,args in [(bottom_check,(base,Path(config['mesh_dir'])/'mesh.nc',year)),
-                      (pressure_check,(exp/'outdata/oifs',year))]:
+    checks=[(pressure_check,(exp/'outdata/oifs',year))]
+    if atmosphere_only(exp,config):
+        # No FESOM: the cadence and bottom-level checks have no source to read.
+        out.append(dict(id='ocean_checks',status='NOT_APPLICABLE',
+                        detail='Atmosphere-only run (amip component, no FESOM output): no FESOM cadence or bottom-level checks.'))
+    else:
+        for monthly,daily in [('m_ice','m_ice_day'),('temp','temp_day'),('salt','salt_day')]:
+            if all((base/f'{name}.fesom.{year}.nc').exists() for name in (monthly,daily)):
+                try:out.append(cadence_check(base,monthly,daily,year))
+                except Exception as e:out.append(dict(id='cadence_'+monthly,status='ERROR',detail=str(e)))
+        checks.insert(0,(bottom_check,(base,Path(config['mesh_dir'])/'mesh.nc',year)))
+    for func,args in checks:
         try:out.extend(func(*args))
         except Exception as e:out.append(dict(id=func.__name__,status='ERROR',detail=repr(e)))
     return out

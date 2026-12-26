@@ -75,6 +75,20 @@ class LatestLegTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'No completed compute leg'):
             discover_latest(self.exp, self.state)
 
+    def test_atmosphere_only_setup_names_its_progress_log_oifsamip(self):
+        period = '18500101-18541231'
+        (self.exp/f'run_{period}').mkdir()
+        log = self.exp/'log'/f'exp_oifsamip_compute_{period}_7.log'
+        log.write_text('test\n')
+        self.states[str(log)] = {'job': '7', 'state': 'COMPLETED', 'exit_code': '0:0'}
+        progress = self.exp/'log/exp_oifsamip.log'
+        progress.write_text(' | observe_compute 1 1850-01-01T00:00:00 7 - start\n')
+        with self.assertRaisesRegex(RuntimeError, 'No completed compute leg'):
+            discover_latest(self.exp, self.state)
+        with progress.open('a') as stream:
+            stream.write(' | observe_compute 1 1850-01-01T00:00:00 7 - done\n')
+        self.assertEqual(discover_latest(self.exp, self.state)['period'], period)
+
     def test_complete_archive(self):
         self.leg('20000101-20001231', '1')
         self.archive('20000101-20001231')

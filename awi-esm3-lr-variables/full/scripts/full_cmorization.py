@@ -174,6 +174,8 @@ def load_config(path):
     if window not in (None, 'aligned') and (not isinstance(window, list) or len(window) != 2
             or any(type(y) is not int for y in window) or window[1]-window[0] != 9):
         raise ValueError('decadal_window must be null, "aligned" or [first_year, last_year] covering exactly ten years')
+    if config.get('first_published_year') is not None and type(config['first_published_year']) is not int:
+        raise ValueError('first_published_year must be null or an integer year')
     return config
 
 
@@ -337,7 +339,7 @@ def verify_leg(selector, experiment, leg):
     if log is None or not selector.successful(state := selector.job_status(log)):
         raise ValueError(f'{leg}: latest compute attempt is not verified successful')
     date = f'{leg[:4]}-{leg[4:6]}-{leg[6:8]}'
-    progress = '\n'.join(p.read_text(errors='replace') for p in (experiment/'log').glob('*_awiesm3.log'))
+    progress = '\n'.join(p.read_text(errors='replace') for p in selector.progress_logs(experiment/'log'))
     if not re.search(r'\|\s*observe_compute\s+\d+\s+'+date+r'T\S+\s+\d+\s+-\s+done\s*$', progress, re.M):
         raise ValueError(f'{leg}: no completed compute observer')
     return state, verify_merge(selector, experiment, leg)
@@ -387,6 +389,17 @@ def identify(experiment, period, config):
         with netCDF4.Dataset(staged.leg_file(experiment, period, 'grids.nc')) as ds:
             if 'TCO95-land.lon' not in ds.variables:
                 raise ValueError('This command supports TCO95-land / CORE3, not HR or another mask')
+    namelist = staged.leg_file(experiment, period, 'fort.4')  # identity says unknown if absent
+    if support_module('run_kind').atmosphere_only(experiment, config):
+        # No FESOM: no mesh, vectors or ocean temperature to verify. The build is
+        # identified by its OpenIFS library, as the scientific profile names it.
+        library = experiment/'bin/oifs/lib/oifs/libarpifs.SP.so'
+        if archived is not None:
+            raise ValueError('archived_contexts are not supported for atmosphere-only runs')
+        return dict(grid='TCO95-land / prescribed SST and sea ice (amip)', vector_frame='not_applicable',
+                    fesom_sha256=None, oifs_sha256=digest(library) if library.is_file() else None,
+                    ocean_temperature=None, atmosphere_only=True,
+                    **support_module('oifs_namelist').identity(namelist))
     frame = config['vector_frame']
     binary = experiment/'bin/fesom/lib/fesom/libfesom.so'
     sha = digest(binary) if binary.is_file() else None
@@ -411,7 +424,6 @@ def identify(experiment, period, config):
             temperature = 'potential'
         elif 'conservative temperature' in description or 'sea_water_conservative_temperature' in description:
             temperature = 'conservative'
-    namelist = staged.leg_file(experiment, period, 'fort.4')  # identity says unknown if absent
     return dict(grid='TCO95-land / CORE3', vector_frame=frame, fesom_sha256=sha,
                 ocean_temperature=temperature, **support_module('oifs_namelist').identity(namelist))
 
@@ -885,7 +897,8 @@ def prefetch_input_headers(source_index, years, period, config, keep_in_memory=T
     # The planned years, the year before (previous-day and restart-point
     # checks) and the decadal windows, which can reach back before the span.
     wanted = set(range(years.start - 1, years.stop))
-    for first, last in decadal_windows(period, years, config.get('decadal_window')).values():
+    for first, last in decadal_windows(period, years, config.get('decadal_window'),
+                                       config.get('first_published_year')).values():
         wanted |= set(range(first, last + 1))
     paths = []
     for component in ('oifs', 'fesom'):
@@ -967,23 +980,66 @@ def catalog_years(period, config):
     return range(year, year + 1)
 
 
-def decadal_windows(period, years, configured):
+def decadal_windows(period, years, configured, first_year=None):
     """{planning year: (first, last)} of the decadal products a span writes.
 
     ``configured`` "aligned": every calendar decade whose last year lies in the
     span, planned in that year; the window may reach back before the span.
     Otherwise the one window of ``decadal_support.window_for_period``, planned
     in the span's last year (None: the ten years ending with the span).
+    ``first_year`` (config ``first_published_year``): a run whose first years
+    are spin-up writes no window that starts before it.
     """
     if configured == 'aligned':
-        return {year: (year - 9, year) for year in years if year % 10 == 9}
-    window = support_module('decadal_support').window_for_period(period, configured)
-    return {years.stop - 1: window} if window else {}
+        windows = {year: (year - 9, year) for year in years if year % 10 == 9}
+    else:
+        window = support_module('decadal_support').window_for_period(period, configured)
+        windows = {years.stop - 1: window} if window else {}
+    return {year: w for year, w in windows.items() if first_year is None or w[0] >= first_year}
 
 
 def climatology_window(windows, year, years, configured):
     """Without a configured decadal window a climatology covers the whole span."""
     return (years.start, years.stop - 1) if configured is None else windows[year]
+
+
+OCEAN_REALMS = ('ocean', 'ocnBgchem', 'seaIce')
+
+
+def atmosphere_only_exclusion(compound, good, routes, experiment, config):
+    """NOT_APPLICABLE reason for a product an atmosphere-only run cannot have, else None.
+
+    Without FESOM there is no ocean or sea-ice model: an ocean, ocean
+    biogeochemistry or sea-ice product is not applicable unless its planned
+    route reads only atmosphere or land output (siconca is OpenIFS's sea-ice
+    cover, the prescribed concentration the atmosphere sees). The FESOM mesh
+    and basin mask describe the coupled model's ocean grid, not this run.
+    Any other product whose every route lacks FESOM output (sftflf from the
+    ice-shelf cavities) is not applicable either.
+    """
+    fesom = [str(Path(experiment)/'outdata/fesom')]
+    fesom += [str(config[k]) for k in ('mesh_dir', 'basin_mask_file') if config.get(k)]
+    reason = 'NOT_APPLICABLE: atmosphere-only run (prescribed SST and sea ice); there is no ocean or sea-ice model'
+    reads_fesom = good is not None and any(any(str(p).startswith(f) for f in fesom)
+                                           for p in data_inputs(good['doc']['rules'][0]))
+    if compound.split('.')[0] in OCEAN_REALMS and (good is None or reads_fesom):
+        return reason
+    if good is None and routes and all('/outdata/fesom/' in r.get('reason', '') for r in routes):
+        return reason
+    if reads_fesom:
+        return reason
+    return None
+
+
+def data_inputs(rule):
+    """The files and directories a rule reads its data from (not the grid files every tier names)."""
+    paths = [i['path'] for i in rule.get('inputs', []) if i.get('path')]
+    paths += rule.get('lr_source_files', []) + rule.get('vector_source_files', [])
+    paths += [p for term in rule.get('lr_terms', []) for p in term.get('files', [])]
+    for key in ('second_input_path', 'vector_partner_path', 'zostoga_reference_path'):
+        if rule.get(key):
+            paths.append(rule[key])
+    return [str(p) for p in paths]
 
 
 def build_catalog(config, experiment, period, identity, campaign, legs=None):
@@ -1147,8 +1203,9 @@ def build_catalog(config, experiment, period, identity, campaign, legs=None):
     # With aligned decades a leg that does not end a decade plans none, and
     # climatologies follow the same calendar decade: their window must not
     # depend on how long the model's legs were.
-    windows = decadal_windows(period, years, config.get('decadal_window'))
+    windows = decadal_windows(period, years, config.get('decadal_window'), config.get('first_published_year'))
     no_decade = not windows
+    spin_up = no_decade and bool(decadal_windows(period, years, config.get('decadal_window')))
     if no_decade:
         outside_window |= {name for name in scope
                            if name.split('.')[-2] == 'dec' or name.split('.')[2].startswith('tclm-')}
@@ -1227,6 +1284,8 @@ def build_catalog(config, experiment, period, identity, campaign, legs=None):
                         raise ValueError('SUPERSEDED: use audited atmosphere-wide CO2 rules, not land-only flux')
                     one = dict(doc, rules=[copy.deepcopy(rule)])
                     if compound in vectors:
+                        if identity['vector_frame']=='not_applicable':
+                            raise ValueError('NOT_APPLICABLE_ATMOSPHERE_ONLY: FESOM vector product; this run has no ocean model')
                         if identity['vector_frame']=='unknown':
                             raise ValueError('UNRESOLVED_VECTOR_FRAME: verify installed FESOM binary or set vector_frame')
                         if identity['vector_frame']=='rotated':
@@ -1302,6 +1361,8 @@ def build_catalog(config, experiment, period, identity, campaign, legs=None):
                 if group == 'icebergs':
                     iceberg.validate_rule(r)
                 if r.get('vector_partner_pattern'):
+                    if identity['vector_frame']=='not_applicable':
+                        raise ValueError('NOT_APPLICABLE_ATMOSPHERE_ONLY: FESOM vector product; this run has no ocean model')
                     if identity['vector_frame']=='unknown':
                         raise ValueError('UNRESOLVED_VECTOR_FRAME')
                     r['vector_rotation'] = 'always' if identity['vector_frame']=='rotated' else 'never'
@@ -1343,7 +1404,11 @@ def build_catalog(config, experiment, period, identity, campaign, legs=None):
                       sorted(windows) or [years.stop-1] if frequency=='dec' else years)
         for year in task_years:
             if compound in outside_window:
+                multi_year = frequency == 'dec' or compound.split('.')[2].startswith('tclm-')
                 reason = (REGIONAL_SUBSET if regional_subset(compound) else
+                          f'BEFORE_FIRST_PUBLISHED_YEAR: the decade would reach back before '
+                          f'{config.get("first_published_year")}, into spin-up'
+                          if spin_up and multi_year else
                           'NOT_A_DECADE_END: an aligned decade is planned with the span that holds its last year'
                           if no_decade and (frequency == 'dec' or compound.split('.')[2].startswith('tclm-')) else
                           'OUTSIDE_PROCESSING_YEAR: requires a multi-year window')
@@ -1357,6 +1422,8 @@ def build_catalog(config, experiment, period, identity, campaign, legs=None):
                 good = None
             exclusion = (support_module('data_request_coverage').conditional_exclusion(
                 compound, metadata, identity, config) if config.get('data_request_file') else None)
+            if not exclusion and identity.get('atmosphere_only'):
+                exclusion = atmosphere_only_exclusion(compound, good, routes, experiment, config)
             if exclusion:
                 rows.append(dict(compound=compound, year=year, status='NOT_APPLICABLE',
                                  reason=exclusion, alternatives=[], selection=compound in selection))

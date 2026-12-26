@@ -77,6 +77,10 @@ class SpanTests(TestCase):
         self.assertEqual(windows('18500101-18541231'), {})
         # Without a configured window: the ten years ending with the span, as before.
         self.assertEqual(windows('31900101-31991231', None), {3199: (3190, 3199)})
+        # amip publishes from 1979 after spin-up: no decade may read the spin-up years.
+        self.assertEqual(f.decadal_windows('19790101-19811231', range(1979, 1982), 'aligned', 1979), {})
+        self.assertEqual(f.decadal_windows('19820101-19911231', range(1982, 1992), 'aligned', 1979),
+                         {1989: (1980, 1989)})
         years = range(1850, 1860)
         self.assertEqual(f.climatology_window({1859: (1850, 1859)}, 1859, years, 'aligned'), (1850, 1859))
         self.assertEqual(f.climatology_window({1859: (1850, 1859)}, 1859, years, None), (1850, 1859))

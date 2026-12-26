@@ -59,7 +59,7 @@ def log_evidence(log, job):
     log = Path(log)
     if '_compute_' in log.name:
         done = re.compile(rf'^\s*(\S+ \S+) \| PROGRESS \| observe_compute \d+ \S+ {job} - done\s*$', re.M)
-        for progress in sorted(log.parent.glob('*_awiesm3.log')):
+        for progress in progress_logs(log.parent):
             match = done.search(progress.read_text(errors='replace'))
             if match:
                 return dict(end=match[1], source=f'{progress.name}: observe_compute {job} done')
@@ -72,6 +72,15 @@ def log_evidence(log, job):
                         source=f'{log.name}: LPJ-GUESS conversion done')
         return None
     return None
+
+
+# The esm-tools progress log is named after the setup: awiesm3 for the coupled
+# runs, oifsamip for the atmosphere-only ones (amip, piClim-*).
+PROGRESS_LOGS = ('*_awiesm3.log', '*_oifsamip.log')
+
+
+def progress_logs(log_dir):
+    return sorted(p for pattern in PROGRESS_LOGS for p in Path(log_dir).glob(pattern))
 
 
 def successful(status):
@@ -93,7 +102,7 @@ def leg_periods(experiment):
 def discover_latest(experiment, status_reader=job_status):
     periods = leg_periods(experiment)
     progress = '\n'.join(p.read_text(errors='replace')
-                         for p in (experiment/'log').glob('*_awiesm3.log'))
+                         for p in progress_logs(experiment/'log'))
     excluded = []
     for period in sorted(periods, key=lambda p: (p[9:], p[:8]), reverse=True):
         log = last_attempt(experiment, period, 'compute')

@@ -30,7 +30,10 @@ def review_document(doc, identity, config):
     builds={review['profile']:dict(fesom_sha256=review['fesom_sha256']),
             **review.get('compatible_profiles',{})}
     build=builds.get(profile,{})
-    if (not build or identity.get('fesom_sha256')!=build['fesom_sha256']
+    # A coupled build is identified by its FESOM library, an atmosphere-only
+    # build (no FESOM) by its OpenIFS library; a profile names exactly one.
+    key=next((k for k in ('fesom_sha256','oifs_sha256') if k in build),None)
+    if (not build or key is None or identity.get(key)!=build[key]
             or (build.get('vector_frame') and identity.get('vector_frame')!=build['vector_frame'])):
         raise ValueError('UNREVIEWED_SCIENTIFIC_PROFILE: reviewed model build does not match this leg')
     rule=doc['rules'][0];compound=rule['compound_name']

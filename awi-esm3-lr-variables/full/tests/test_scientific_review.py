@@ -50,6 +50,23 @@ class ScientificReviewTests(unittest.TestCase):
             with self.subTest(identity=wrong),self.assertRaisesRegex(ValueError,'does not match'):
                 review_document(copy.deepcopy(doc),wrong,{'scientific_profile':profile})
 
+    def test_atmosphere_only_profile_is_bound_to_its_openifs_library(self):
+        profile='oifsamip-v3.5.2-cc-4c6f878b'
+        build=REVIEW['compatible_profiles'][profile]
+        self.assertNotIn('fesom_sha256',build)
+        identity={'fesom_sha256':None,'oifs_sha256':build['oifs_sha256'],'vector_frame':'not_applicable'}
+        doc=self.doc('seaIce.simass.tavg-u-hxy-si.mon.glb',scale_factor=917.)
+        out=review_document(copy.deepcopy(doc),identity,{'scientific_profile':profile})
+        self.assertEqual(out['rules'][0]['scale_factor'],910.)
+        coupled=REVIEW['compatible_profiles']['awiesm3-v3.5.2-cc-94377dfc']
+        for wrong in [dict(identity,oifs_sha256='other'),
+                      {'fesom_sha256':coupled['fesom_sha256'],'vector_frame':'geographic'}]:
+            with self.subTest(identity=wrong),self.assertRaisesRegex(ValueError,'does not match'):
+                review_document(copy.deepcopy(doc),wrong,{'scientific_profile':profile})
+        # A coupled profile never accepts an atmosphere-only leg.
+        with self.assertRaisesRegex(ValueError,'does not match'):
+            review_document(copy.deepcopy(doc),identity,{'scientific_profile':'awiesm3-v3.5.2-cc-94377dfc'})
+
     def test_v352_retains_wrong_proxy_exclusions(self):
         profile='awiesm3-v3.5.2-cc-94377dfc'
         identity=dict(fesom_sha256=REVIEW['compatible_profiles'][profile]['fesom_sha256'],vector_frame='geographic')
