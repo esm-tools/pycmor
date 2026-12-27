@@ -1598,7 +1598,9 @@ def broadcast_forcing_year_to_monthly(data, rule):
         )
     year_i = int(year)
     fixed_year = None if forcing_year is None else int(forcing_year)
-    # Template year for shape and attributes; the values are set below.
+    # Template year for shape and attributes only; the values are set below
+    # from the record OpenIFS read (oifs_ghg_mole_fraction), which continues
+    # with the run's ScenarioMIP record after 2022.
     forcing_year_i = fixed_year if fixed_year is not None else min(year_i, 2022)
 
     time_name = None
@@ -1646,7 +1648,7 @@ def broadcast_forcing_year_to_monthly(data, rule):
     result = sliced.expand_dims({time_name: new_times})
     # The annual series arrives lazily (open_mfdataset) and is tiny; load it
     # once rather than per lookup (dask arrays have no .item()).
-    series = data.compute()
+    series = ghg_annual_record(data.compute(), rule, _rule_value(rule, "model_variable"), time_name=time_name)
     monthly = [oifs_ghg_mole_fraction(year_i, m, series, fixed_year, time_name=time_name) for m in range(1, 13)]
     result = result.copy(data=np.asarray(monthly, dtype=result.dtype).reshape(result.shape))
 
@@ -1673,11 +1675,72 @@ _EARTH_RADIUS = 6371229.0
 _GRAVITY = 9.80665
 
 
+# ece_cmip_ghg.F90 (CMIP7) reads years up to 2022 from the CMIP history and
+# 2023-2100 from the ScenarioMIP record of SCENARIONAME; later years repeat
+# 2100 (JYEAR = MIN(JYEAR, 2100)). The planner sets ``ghg_scenario`` and
+# ``ghg_scenario_dir`` on a rule whose months reach past 2022
+# (oifs_namelist.configure_ghg_scenario).
+_GHG_SCENARIO_FIRST_YEAR = 2023
+_GHG_LAST_YEAR = 2100
+_GHG_SCENARIO_FILE = "{gas}_input4MIPs_GHGConcentrations_ScenarioMIP_CR-{scenario}-1-1-0_gm_2022-2100.nc"
+
+
+def _rule_value(rule, key, default=None):
+    return rule.get(key, default) if hasattr(rule, "get") else getattr(rule, key, default)
+
+
+def _annual_values(series, time_name="time"):
+    """{year: value} of an annual global-mean input4MIPs record."""
+    if isinstance(series, dict):
+        return series
+    record = {}
+    for year, value in zip(series[time_name].dt.year.values, np.asarray(series.values, dtype=float).ravel()):
+        record.setdefault(int(year), []).append(float(value))
+    return {year: float(np.mean(values)) for year, values in record.items()}
+
+
+def ghg_scenario_file(rule, gas):
+    """The ScenarioMIP record a rule reads from 2023, or None for a run without one."""
+    scenario = _rule_value(rule, "ghg_scenario")
+    if not scenario:
+        return None
+    directory = _rule_value(rule, "ghg_scenario_dir")
+    if not directory:
+        raise ValueError("ghg_scenario needs ghg_scenario_dir")
+    return pathlib.Path(directory) / _GHG_SCENARIO_FILE.format(gas=gas, scenario=scenario)
+
+
+def ghg_annual_record(series, rule, gas, time_name="time"):
+    """The annual values OpenIFS takes for ``gas``: history to 2022, then the rule's scenario."""
+    record = _annual_values(series, time_name)
+    path = ghg_scenario_file(rule, gas)
+    if path is None:
+        return record
+    with xr.open_dataset(path, decode_times=xr.coders.CFDatetimeCoder(use_cftime=True)) as ds:
+        units = (series.attrs.get("units") if hasattr(series, "attrs") else None, ds[gas].attrs.get("units"))
+        if None not in units and units[0] != units[1]:
+            raise ValueError(f"{path.name}: {gas} in {units[1]!r}, the CMIP history in {units[0]!r}")
+        scenario = _annual_values(ds[gas].load())
+    record = {year: value for year, value in record.items() if year < _GHG_SCENARIO_FIRST_YEAR}
+    record.update({year: value for year, value in scenario.items() if year >= _GHG_SCENARIO_FIRST_YEAR})
+    return record
+
+
 def _oifs_annual_ghg(series, year, fixed_year, co2_scenario="file", time_name="time"):
     """The annual mole fraction OpenIFS uses for ``year``, in the file's units."""
-    # NCMIPFIXYR unset: the model year, repeating 2022 beyond the record.
-    source_year = fixed_year if fixed_year is not None else min(year, 2022)
-    value = float(series.sel({time_name: str(source_year)}).item())
+    record = _annual_values(series, time_name)
+    source_year = fixed_year if fixed_year is not None else year
+    last = max(record)
+    if source_year > last:
+        if last < _GHG_LAST_YEAR:
+            # The model would have switched to a ScenarioMIP record here.
+            raise ValueError(
+                f"GHG record ends in {last}; {source_year} needs the run's ScenarioMIP record (ghg_scenario)"
+            )
+        source_year = _GHG_LAST_YEAR
+    if source_year not in record:
+        raise ValueError(f"GHG record has no value for {source_year}")
+    value = record[source_year]
     if co2_scenario == "1pct":
         return value * 1.01 ** (year - fixed_year)
     if co2_scenario == "abrupt4x":
@@ -1734,7 +1797,7 @@ def co2mass_from_prescribed_co2(data, rule):
     if not forcing_file:
         raise ValueError("co2mass_from_prescribed_co2 needs co2_forcing_file")
     with xr.open_dataset(forcing_file, decode_times=xr.coders.CFDatetimeCoder(use_cftime=True)) as ds:
-        forcing = ds["co2"].load()
+        forcing = ghg_annual_record(ds["co2"].load(), rule, "co2")
 
     da = data if isinstance(data, xr.DataArray) else data[rule.model_variable]
     time_name = next(n for n in ("time", "time_counter") if n in da.dims)
@@ -8908,7 +8971,7 @@ def oifs_ghg_climatology_field(data, rule):
     fixed = rule.get("forcing_year")
     fixed = None if fixed is None else int(fixed)
     with xr.open_dataset(rule.get("ghg_forcing_file"), decode_times=xr.coders.CFDatetimeCoder(use_cftime=True)) as f:
-        series = f[gas].load()
+        series = ghg_annual_record(f[gas].load(), rule, gas)
     target = np.array([oifs_ghg_mole_fraction(year, m, series, fixed) for m in range(1, 13)]) * 1.0e-9
 
     # (output month, level, latitude): time-interpolated, scaled climatology

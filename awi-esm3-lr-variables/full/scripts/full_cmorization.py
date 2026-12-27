@@ -1327,8 +1327,11 @@ def build_catalog(config, experiment, period, identity, campaign, legs=None):
                             sources = set(sources)
                             spherical.configure(one, experiment, leg, config, sources)
                     support_module('oifs_namelist').check_pextra(one['rules'][0], identity)
+                    scenario_inputs = support_module('oifs_namelist').configure_ghg_scenario(
+                        one['rules'][0], one.get('inherit', {}), year, identity, config['ghg_dir'])
                     support_module('grid_auxiliary').apply_grid_metadata(one)
                     inputs = list(map(str, sources))
+                    inputs += [str(p) for p in scenario_inputs if str(p) not in inputs]
                     inputs += [p for p in install_review_steps(one, year, experiment, leg, full_grid, campaign,
                                                                config, requested_land) if p not in inputs]
                     item.update(doc=one, inputs=inputs, status='READY')
@@ -1497,6 +1500,9 @@ def plan(args, config):
     period = selection['period']
     legs = selection['legs']
     identity = identify_span(experiment,legs,config)
+    overrides = config.get('metadata_overrides', {})
+    if 'forcing_year' in overrides:
+        support_module('oifs_namelist').check_ghg_forcing(identity, overrides['forcing_year'])
     expkey = re.sub('[^a-zA-Z0-9_.-]','_',experiment.name)+'__'+hashlib.sha256(str(experiment).encode()).hexdigest()[:8]
     campaign = Path(config['results'])/expkey/period
     campaign.mkdir(parents=True,exist_ok=True)

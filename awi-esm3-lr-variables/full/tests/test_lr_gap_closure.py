@@ -207,7 +207,8 @@ class PlannerTests(unittest.TestCase):
         (self.base/'fort.4').write_text(FORT4.format(cldp=''))
         run=oifs_namelist.identity(self.base)
         self.assertEqual(run,dict(ozone='prognostic',pextra_budget='run_accumulated',oifs_tstep=3600.,
-                                  ghg_forcing='unknown'))
+                                  ghg_forcing='unknown',ghg_fix_year=None,ghg_fix_year_ch4=None,
+                                  ghg_scenario=None,ghg_monthly=None))
         rule={'pextra_terms':[93],'pextra_step_seconds':3600}
         with self.assertRaisesRegex(ValueError,'UNRESOLVED_PEXTRA_ACCUMULATION'):
             oifs_namelist.check_pextra(rule,run)
