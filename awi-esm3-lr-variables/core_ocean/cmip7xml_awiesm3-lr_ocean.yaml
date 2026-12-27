@@ -3,7 +3,8 @@
 #
 # Research notes:
 #   - FESOM2 uses POTENTIAL temperature (not conservative) → no bigthetao
-#   - MLD3 is the CMIP-compliant definition (sigma_t=0.03), not MLD1
+#   - MLD4 is the CMIP-compliant mlotst (sigma_t +0.03 kg m-3 relative to 10 m),
+#     not MLD3 (same threshold relative to the surface) or MLD1
 #   - uo/vo use unod/vnod (nodal, nod2 grid) instead of u/v (elem grid)
 #   - tauuo/tauvo still on elem grid — may need elem→node step
 
@@ -419,24 +420,27 @@ rules:
   - name: mlotst
     inputs:
       - path: *dp
-        pattern: MLD3\.fesom\.\d{4}\.nc
+        pattern: MLD4\.fesom\.\d{4}\.nc
     compound_name: ocean.mlotst.tavg-u-hxy-sea.mon.glb
-    model_variable: MLD3
-    scale_factor: -1.0  # FESOM MLD3 is negative depth; CMIP7 mlotst is positive-down
+    model_variable: MLD4
+    scale_factor: -1.0  # FESOM MLD4 is negative depth; CMIP7 mlotst is positive-down
     scaled_units: "m"
     pipelines:
       - scale_pipeline
-    # MLD3 = Griffies 2016 (sigma_t=0.03 kg/m3) = CMIP-compliant mlotst
+    # MLD4 = Griffies 2016 (sigma_t +0.03 kg m-3 relative to the level closest
+    # to 10 m) = CMIP mlotst. MLD3 uses the same threshold relative to the
+    # surface; the published LR mlotst was MLD3 and is shallower. MLD4 is only
+    # written by FESOM builds that register it with XIOS (39bdf3c8 onward).
 
-  # Monthly maximum and minimum of the daily-mean MLD3 (timeavg reduces with
+  # Monthly maximum and minimum of the daily-mean MLD4 (timeavg reduces with
   # max/min from the DReq cell_methods). Taken from daily means, so extremes
   # within a day are not seen.
   - name: mlotst_tmax
     inputs:
       - path: *dp
-        pattern: MLD3\.fesom\.\d{4}\.nc
+        pattern: MLD4\.fesom\.\d{4}\.nc
     compound_name: ocean.mlotst.tmax-u-hxy-sea.mon.glb
-    model_variable: MLD3
+    model_variable: MLD4
     scale_factor: -1.0
     scaled_units: "m"
     pipelines:
@@ -445,9 +449,9 @@ rules:
   - name: mlotst_tmin
     inputs:
       - path: *dp
-        pattern: MLD3\.fesom\.\d{4}\.nc
+        pattern: MLD4\.fesom\.\d{4}\.nc
     compound_name: ocean.mlotst.tmin-u-hxy-sea.mon.glb
-    model_variable: MLD3
+    model_variable: MLD4
     scale_factor: -1.0
     scaled_units: "m"
     pipelines:

@@ -411,7 +411,7 @@ rules:
     grid_label: __LR_GRID_ATM__
     grid: "OpenIFS TCo95 reduced Gaussian (~100 km)"
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - ghg_alevel_pipeline
@@ -475,7 +475,7 @@ rules:
     grid_label: __LR_GRID_ATM__
     grid: "OpenIFS TCo95 reduced Gaussian (~100 km)"
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - ghg_alevel_pipeline
@@ -547,7 +547,7 @@ rules:
     grid_label: __LR_GRID_ATM__
     grid: "OpenIFS TCo95 reduced Gaussian (~100 km)"
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - o3_alevel_pipeline

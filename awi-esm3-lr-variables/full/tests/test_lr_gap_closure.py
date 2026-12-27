@@ -283,6 +283,7 @@ class CatalogueRuleTests(unittest.TestCase):
                          [24.*(sum([31,28,31,30,31,30,31,31,30,31,30,31][:m])+14) for m in range(12)],
                          extra_dims=(('model_levels',3),))
             write_stream(oifs/'atmos_6h_pt_sp_2845-2845.nc','sp',np.arange(6.,8761.,6.))
+            write_stream(oifs/'atmos_1h_sfc_sp_2845-2845.nc','sp',np.arange(.5,8760.,1.))
             write_stream(oifs/'atmos_mon_aod_aod550_2845-2845.nc','aod550',
                          [24.*(sum([31,28,31,30,31,30,31,31,30,31,30,31][:m])+14) for m in range(12)])
             campaign=base/'campaign';(campaign/'grids').mkdir(parents=True);(campaign/'reproduce').mkdir();(campaign/'recipes').mkdir()

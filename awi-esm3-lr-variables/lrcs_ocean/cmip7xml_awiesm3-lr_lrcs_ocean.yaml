@@ -820,13 +820,22 @@ rules:
       - scale_pipeline
 
   # vsf — virtual salt flux into sea water (virtsalt from namelist.io)
+  #
+  # FESOM writes virtsalt as salinity times water flux, m s-1 psu. The mass
+  # flux is m/s x g/kg x rho_0 (FESOM density_0, 1030 kg m-3) = x 1.030,
+  # as for vsfcorr. The rule used to declare the source as kg m-2 s-1, so
+  # the published LR vsf was 3 % low (repaired in place by repair_more.py).
   - name: vsf
     inputs:
       - path: *dp
         pattern: virtsalt\.fesom\.\d{4}\.nc
     compound_name: ocean.vsf.tavg-u-hxy-sea.mon.glb
     model_variable: virtsalt
-    model_unit: "kg m-2 s-1"
+    scale_factor: 1.030  # FESOM density_0 * 1e-3
+    scaled_units: "kg m-2 s-1"
+    scientific_repairs: [F38]
+    pipelines:
+      - scale_pipeline
 
   # ============================================================
   # Evaporation and salt flux correction
@@ -879,10 +888,10 @@ rules:
   - name: mlotst_day
     inputs:
       - path: *dp
-        pattern: MLD3\.fesom\.\d{4}\.nc
+        pattern: MLD4\.fesom\.\d{4}\.nc
     compound_name: ocean.mlotst.tavg-u-hxy-sea.day.glb
-    model_variable: MLD3
-    scale_factor: -1.0  # FESOM MLD3 is negative depth; CMIP7 mlotst is positive-down
+    model_variable: MLD4
+    scale_factor: -1.0  # FESOM MLD4 (10 m reference) is negative depth; CMIP7 mlotst is positive-down
     scaled_units: "m"
     pipelines:
       - scale_pipeline
@@ -994,9 +1003,9 @@ rules:
   - name: mlotstsq
     inputs:
       - path: *dp
-        pattern: MLD3\.fesom\.\d{4}\.nc
+        pattern: MLD4\.fesom\.\d{4}\.nc
     compound_name: ocean.mlotstsq.tavg-u-hxy-sea.mon.glb
-    model_variable: MLD3
+    model_variable: MLD4
     squared_units: "m2"
     pipelines:
       - square_pipeline

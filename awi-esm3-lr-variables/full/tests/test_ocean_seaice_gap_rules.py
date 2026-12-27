@@ -237,8 +237,8 @@ class OceanDerivedTests(unittest.TestCase):
     def test_catalogue_rules(self):
         for compound, stream in (('ocean.tauuo.tavg-u-hxy-sea.3hr.glb', 'tx_sur_3h'),
                                  ('ocean.tauvo.tavg-u-hxy-sea.3hr.glb', 'ty_sur_3h'),
-                                 ('ocean.mlotst.tmax-u-hxy-sea.mon.glb', 'MLD3'),
-                                 ('ocean.mlotst.tmin-u-hxy-sea.mon.glb', 'MLD3')):
+                                 ('ocean.mlotst.tmax-u-hxy-sea.mon.glb', 'MLD4'),
+                                 ('ocean.mlotst.tmin-u-hxy-sea.mon.glb', 'MLD4')):
             with self.subTest(compound=compound):
                 self.assertTrue(reviewed(compound)['inputs'][0]['pattern'].startswith(stream))
 

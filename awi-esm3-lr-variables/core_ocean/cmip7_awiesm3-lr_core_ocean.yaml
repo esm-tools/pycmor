@@ -97,7 +97,7 @@ rules:
   lr_group: ocean
 - name: mlotst
   compound_name: ocean.mlotst.tavg-u-hxy-sea.mon.glb
-  model_variable: MLD3
+  model_variable: MLD4
   expected_units: m
   lr_scale: -1
   lr_units: m
@@ -108,7 +108,7 @@ rules:
   time_dimname: time
   lr_input:
     component: fesom
-    pattern: MLD3\.fesom\.\d{4}\.nc$
+    pattern: MLD4\.fesom\.\d{4}\.nc$
   lr_grid_key: core3
   lr_group: ocean
 - name: uo

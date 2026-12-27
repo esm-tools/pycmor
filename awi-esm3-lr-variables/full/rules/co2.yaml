@@ -34,7 +34,7 @@ scientific_assumptions:
   model_level_evidence: atmos_mon_ml_co2 (co2 added to the monthly model-level file atmos_mon_ml inside
     with_co2_tracer) is on the reduced TCO95 grid (cell=40320, model_levels=91, level 91 next to the surface),
     like atmos_mon_ml_ta. The hybrid sigma-pressure axis uses the configured model_level_table and the
-    leg's 6-hourly surface pressure, as the catalogue ta/hus model-level rules do.
+    leg's hourly-mean surface pressure, as the catalogue ta/hus model-level rules do.
 defaults:
   lr_group: co2
   grid_label: g271
@@ -148,7 +148,7 @@ rules:
   lr_hybrid_levels: true
   lr_ps_input:
     component: oifs
-    pattern: atmos_6h_pt_sp_\d{4}-\d{4}\.nc$
+    pattern: atmos_1h_sfc_sp_\d{4}-\d{4}\.nc$
     variable: sp
   comment: Prognostic model-level CO2 tracer, not a prescribed concentration. Linear kg/kg to mol/mol conversion
     with OpenIFS RMD=28.9644 and RMCO2=44.0095, as for co2_p19; hybrid sigma-pressure axis from the configured

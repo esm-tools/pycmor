@@ -1035,7 +1035,10 @@
           "line": 1152,
           "excerpt": "call def_stream(mesh%nod2D , partit%myDim_nod2D , 'virtsalt' , 'virtual salt flux'          , 'm/s*psu', virtual_salt(:), io_list(i)%freq, io_list(i)%unit, io_list(i)%precision, partit, mesh)"
         }
-      ]
+      ],
+      "repaired": {
+        "ocean.vsf.tavg-u-hxy-sea.mon.glb": "vsf = 1.030 * virtsalt: m s-1 psu times g/kg times the FESOM reference density 1030 kg m-3, the same conversion as vsfcorr. The rule used to declare the source as kg m-2 s-1 and wrote it unscaled."
+      }
     },
     {
       "id": "F39",

@@ -873,7 +873,7 @@ rules:
 
   - name: ta_mon_ml
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline
@@ -886,7 +886,7 @@ rules:
 
   - name: hus_mon_ml
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline
@@ -901,7 +901,7 @@ rules:
   # so no compute-from-ta+hus+pfull pipeline is needed.
   - name: hur_mon_ml
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline
@@ -1007,7 +1007,7 @@ rules:
 
   - name: tnt_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1033,7 +1033,7 @@ rules:
 
   - name: tnta_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1049,7 +1049,7 @@ rules:
 
   - name: tntr_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1065,7 +1065,7 @@ rules:
 
   - name: tntpbl_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1081,7 +1081,7 @@ rules:
 
   - name: tntc_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1097,7 +1097,7 @@ rules:
 
   - name: tntscp_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1113,7 +1113,7 @@ rules:
 
   - name: tntscpbl_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1131,7 +1131,7 @@ rules:
 
   - name: tntmp_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1155,7 +1155,7 @@ rules:
 
   - name: tnhus_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1177,7 +1177,7 @@ rules:
 
   - name: tnhusa_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1193,7 +1193,7 @@ rules:
 
   - name: tnhuspbl_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1209,7 +1209,7 @@ rules:
 
   - name: tnhusc_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1225,7 +1225,7 @@ rules:
 
   - name: tnhusscp_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1241,7 +1241,7 @@ rules:
 
   - name: tnhusscpbl_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline
@@ -1259,7 +1259,7 @@ rules:
 
   - name: tnhusmp_mon
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - tendency_pipeline

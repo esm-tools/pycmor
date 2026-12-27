@@ -335,16 +335,16 @@ class MaterializeTests(unittest.TestCase):
             RAW.materialize(rule, {})
         RAW.MODEL_LEVEL_TABLE = str(RAW.EXP / 'vtable_L91')
         Path(RAW.MODEL_LEVEL_TABLE).write_text('table')
-        with self.assertRaisesRegex(ValueError, 'MISSING_INPUT: sp: oifs/atmos_6h_pt_sp_'):
+        with self.assertRaisesRegex(ValueError, 'MISSING_INPUT: sp: oifs/atmos_1h_sfc_sp_'):
             RAW.materialize(rule, {})
-        sp = self.oifs / 'atmos_6h_pt_sp_2000-2000.nc'
+        sp = self.oifs / 'atmos_1h_sfc_sp_2000-2000.nc'
         sp.touch()
         group, result = RAW.materialize(rule, {})
         self.assertEqual(group, 'co2')
         self.assertEqual(result['oifs_vtable'], str(Path(RAW.MODEL_LEVEL_TABLE).resolve()))
         self.assertEqual((result['ps_path'], result['ps_variable']), (str(self.oifs), 'sp'))
         self.assertIsNotNone(re.fullmatch(result['ps_pattern'], sp.name))
-        self.assertIsNone(re.fullmatch(result['ps_pattern'], 'atmos_6h_pt_sp_2001-2001.nc'))
+        self.assertIsNone(re.fullmatch(result['ps_pattern'], 'atmos_1h_sfc_sp_2001-2001.nc'))
         self.assertIn(str(sp), result['lr_auxiliary_files'])
         _, near = RAW.materialize(self.rules['co2_h2m'], {})
         self.assertNotIn('oifs_vtable', near)

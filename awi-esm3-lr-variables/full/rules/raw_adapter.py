@@ -536,7 +536,7 @@ def materialize(rule, gridpaths, *, namelist=None):
             rule.setdefault('lr_auxiliary_files', []).extend(rule[key + '_files'])
         if rule.get('lr_hybrid_levels'):
             # Same formula terms as the catalogue model-level rules: the
-            # configured vtable and the 6-hourly surface pressure of this leg.
+            # configured vtable and the hourly-mean surface pressure of this leg.
             if not MODEL_LEVEL_TABLE or not Path(MODEL_LEVEL_TABLE).is_file():
                 raise ValueError('MISSING_MODEL_LEVEL_TABLE: configure model_level_table for the LR vertical grid')
             ps=rule.pop('lr_ps_input')
