@@ -165,6 +165,90 @@ def lowest_model_level(data, rule):
     return data.isel(model_levels=-1, drop=True)
 
 
+def _date_key(t):
+    t = t.to_pydatetime() if hasattr(t, 'to_pydatetime') else t
+    if isinstance(t, np.datetime64):
+        import pandas as pd
+        t = pd.Timestamp(t).to_pydatetime()
+    return (t.year, t.month, t.day, t.hour, t.minute, t.second)
+
+
+def mask_below_surface(data, rule):
+    """Set pressure levels below the surface to missing ("where air").
+
+    The CMIP7 pressure-level products with the ``-air`` branding have
+    ``area: time: mean where air`` (or ``time: point`` for snapshots) in their
+    cell_methods. OpenIFS writes every requested level everywhere and
+    extrapolates below the ground, so without this the files hold values for
+    1000 hPa over Tibet and Antarctica.
+
+    A snapshot (``surface_pressure_point``) is masked exactly with the
+    instantaneous surface pressure at the same time stamp. A daily or monthly
+    mean is masked where the level lies below the mean surface pressure of
+    that interval, from every sample of the stream in it; the mean over only
+    the times with air cannot be recovered from a mean that already includes
+    the extrapolated values. Values above the ground are not changed.
+    """
+    import netCDF4
+    level = [d for d in data.dims if str(d).startswith(('pressure_levels', 'plev'))]
+    if len(level) != 1:
+        raise ValueError(f'mask_below_surface: expected one pressure dimension, got {dict(data.sizes)}')
+    level = level[0]
+    units = str(data[level].attrs.get('units', 'Pa')).strip()
+    scale = {'Pa': 1.0, 'hPa': 100.0, 'mbar': 100.0}.get(units)
+    if scale is None:
+        raise ValueError(f'mask_below_surface: pressure in {units!r}, expected Pa or hPa')
+    p = data[level].values.astype(float) * scale
+    with netCDF4.Dataset(rule.get('surface_pressure_file')) as ds:
+        sp = np.ma.filled(ds[rule.get('surface_pressure_variable', 'sp')][:].astype(float), np.nan)
+        time = ds['time_counter']
+        calendar = getattr(time, 'calendar', 'standard')
+        stamps = netCDF4.num2date(time[:], time.units, calendar, only_use_cftime_datetimes=True)
+    keys = [_date_key(t) for t in stamps]
+    times = data['time'].values
+    if rule.get('surface_pressure_point'):
+        index = {k: i for i, k in enumerate(keys)}
+        missing = [t for t in times if _date_key(t) not in index]
+        if missing:
+            raise ValueError(f'mask_below_surface: no surface pressure at {missing[:3]} ({len(missing)} stamps)')
+        ps = sp[[index[_date_key(t)] for t in times]]
+    else:
+        frequency = str(rule.get('compound_name')).split('.')[3]
+        if frequency not in ('day', 'mon'):
+            raise ValueError(f'mask_below_surface: mean masking for {frequency} is not defined')
+        step = (stamps[1] - stamps[0]).total_seconds() if len(stamps) > 1 else None
+        epoch = 'seconds since 1800-01-01 00:00:00'
+        seconds = np.asarray(cftime.date2num(list(stamps), epoch, calendar), dtype=float)
+        if np.any(np.diff(seconds) <= 0):
+            raise ValueError('mask_below_surface: surface pressure time axis is not increasing')
+        ps = []
+        for t in times:
+            y, m, d = _date_key(t)[:3]
+            if frequency == 'day':
+                lo = cftime.datetime(y, m, d, calendar=calendar)
+                hi = lo + (cftime.datetime(2001, 1, 2, calendar=calendar) - cftime.datetime(2001, 1, 1, calendar=calendar))
+            else:
+                lo = cftime.datetime(y, m, 1, calendar=calendar)
+                hi = cftime.datetime(y + (m == 12), m % 12 + 1, 1, calendar=calendar)
+            first, last = np.searchsorted(seconds, cftime.date2num([lo, hi], epoch, calendar), side='left')
+            inside = list(range(first, last))
+            length = (hi - lo).total_seconds()
+            expected = round(length / step) if step and step <= 86400 else 1
+            if len(inside) != expected:
+                raise ValueError(f'mask_below_surface: {len(inside)} surface pressure samples in {lo} to {hi}, '
+                                 f'expected {expected}')
+            ps.append(sp[inside].mean(axis=0))
+        ps = np.stack(ps)
+    horizontal = [dim for dim in data.dims if dim not in ('time', level)]
+    if tuple(data.sizes[dim] for dim in horizontal) != ps.shape[1:]:
+        raise ValueError(f'mask_below_surface: surface pressure {ps.shape[1:]} does not fit {dict(data.sizes)}')
+    air = xr.DataArray(p, dims=(level,)) <= xr.DataArray(ps, dims=('time', *horizontal))
+    if isinstance(data, xr.Dataset):
+        return data.assign({k: v.where(air) for k, v in data.data_vars.items() if set(air.dims) <= set(v.dims)})
+    with xr.set_options(keep_attrs=True):
+        return data.where(air)
+
+
 def remove_global_area_mean(data, rule):
     """Subtract the area mean over the sea at every time: zos is dynamic sea level.
 

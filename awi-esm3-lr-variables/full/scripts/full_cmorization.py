@@ -822,6 +822,33 @@ def new_doc(doc, config, year, compound):
     return doc
 
 
+AIR_LEVELS = re.compile(r'^(tavg|tpt)-p\d+[a-z]*-hxy-air$')
+POINT_SURFACE_PRESSURE = {'1hr': 'atmos_1h_pt_sp', '3hr': 'atmos_3h_pt_sp', '6hr': 'atmos_6h_pt_sp'}
+REGULAR_MEAN_SURFACE_PRESSURE = {'day': 'atm_remapped_1d_sp', 'mon': 'atm_remapped_1m_sp'}
+
+
+def below_surface_stream(rule, doc):
+    """The OpenIFS surface-pressure stream that masks a "where air" pressure-level product.
+
+    Returns ``(stream, point)`` or None for every other product. Snapshots take
+    the instantaneous stream of their own frequency; means on the regular grid
+    its remapped mean of the same frequency, means on the native grid the
+    hourly mean. Climatologies (tclm) are not masked here.
+    """
+    _, _, branding, frequency, _ = rule['compound_name'].split('.')
+    if not AIR_LEVELS.match(branding):
+        return None
+    if branding.startswith('tpt'):
+        if frequency not in POINT_SURFACE_PRESSURE:
+            raise ValueError(f'UNRESOLVED_SURFACE_MASK: no instantaneous surface pressure for {frequency}')
+        return POINT_SURFACE_PRESSURE[frequency], True
+    if frequency not in ('day', 'mon'):
+        raise ValueError(f'UNRESOLVED_SURFACE_MASK: no surface mean for {frequency}')
+    if rule.get('grid_label', doc['inherit'].get('grid_label')) == 'g271':
+        return REGULAR_MEAN_SURFACE_PRESSURE[frequency], False
+    return 'atmos_1h_sfc_sp', False
+
+
 def install_review_steps(doc, year, experiment, period, full_grid, campaign, config, land):
     """Add the masks and the zos mean removal that the scientific review set on the rule.
 
@@ -853,6 +880,13 @@ def install_review_steps(doc, year, experiment, period, full_grid, campaign, con
         rule['snow_mask_file'] = land._check_file(source/f'atmos_day_snw_{year}-{year}.nc')
         files.append(rule['snow_mask_file'])
         steps.append(f'script://{reproduce/"requested_land.py"}:mask_where_no_snow')
+    below = below_surface_stream(rule, doc)
+    if below:
+        stream, point = below
+        rule['surface_pressure_file'] = land._check_file(source/f'{stream}_{year}-{year}.nc')
+        rule['surface_pressure_point'] = point
+        files.append(rule['surface_pressure_file'])
+        steps.append(f'script://{reproduce/"extra_steps.py"}:mask_below_surface')
     if rule.get('lr_remove_global_area_mean'):
         grid_file = rule.get('grid_file', doc['inherit'].get('grid_file'))
         files.append(land._check_file(grid_file))

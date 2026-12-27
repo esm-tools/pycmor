@@ -625,6 +625,27 @@ class ReviewStepTests(unittest.TestCase):
         self.assertEqual([s.rsplit(':', 1)[1] for s in doc['pipelines'][1]['steps'][2:4]],
                          ['mask_to_model_land', 'mask_where_no_snow'])
 
+    def test_where_air_pressure_levels_get_the_surface_mask(self):
+        cases = [('atmos.ta.tpt-p3-hxy-air.6hr.glb', 'g235', 'atmos_6h_pt_sp', True),
+                 ('atmos.ua.tpt-p6-hxy-air.3hr.glb', 'g235', 'atmos_3h_pt_sp', True),
+                 ('atmos.ta.tavg-p19-hxy-air.mon.glb', 'g271', 'atm_remapped_1m_sp', False),
+                 ('atmos.ta.tavg-p19-hxy-air.day.glb', 'g271', 'atm_remapped_1d_sp', False),
+                 ('atmos.zg.tavg-p19-hxy-air.day.glb', 'g235', 'atmos_1h_sfc_sp', False)]
+        for compound, grid, stream, point in cases:
+            with self.subTest(compound=compound):
+                doc = dict(inherit=dict(grid_label=grid),
+                           rules=[dict(compound_name=compound, inputs=[dict(path='/out/oifs', pattern='x')],
+                                       pipelines=['p'])],
+                           pipelines=[dict(name='p', steps=['load', 'pycmor.std_lib.attributes.set_global'])])
+                files = f.install_review_steps(doc, 3150, '/exp', 'p', '/g', '/camp', {}, self.land())
+                self.assertEqual(files, [f'/out/oifs/{stream}_3150-3150.nc'])
+                self.assertIs(doc['rules'][0]['surface_pressure_point'], point)
+                self.assertEqual(doc['pipelines'][1]['steps'][1],
+                                 'script:///camp/reproduce/extra_steps.py:mask_below_surface')
+        for compound in ('atmos.hus.tavg-p19-hxy-u.mon.glb', 'atmosChem.ch4.tclm-p19-hxy-air.mon.glb',
+                         'atmos.ta.tavg-al-hxy-u.mon.glb'):
+            self.assertIsNone(f.below_surface_stream(dict(compound_name=compound), dict(inherit={})))
+
     def test_rules_without_review_steps_are_untouched(self):
         doc = dict(inherit={}, rules=[dict(compound_name='land.gpp.tavg-u-hxy-lnd.mon.glb', pipelines=['p'],
                                            inputs=[dict(path='/x', pattern='y')])], pipelines=[dict(name='p', steps=[])])
