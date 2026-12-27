@@ -824,7 +824,7 @@ rules:
 
   - name: ta_mon_ml
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline
@@ -837,7 +837,7 @@ rules:
 
   - name: hus_mon_ml
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline
@@ -852,7 +852,7 @@ rules:
   # so no compute-from-ta+hus+pfull pipeline is needed.
   - name: hur_mon_ml
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline

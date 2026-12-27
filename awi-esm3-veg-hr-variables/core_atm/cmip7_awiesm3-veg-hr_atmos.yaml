@@ -848,7 +848,7 @@ rules:
 
   - name: cl
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline
@@ -861,7 +861,7 @@ rules:
 
   - name: cli
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline
@@ -874,7 +874,7 @@ rules:
 
   - name: clw
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline

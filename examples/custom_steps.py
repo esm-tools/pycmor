@@ -7736,44 +7736,79 @@ def _oifs_vtable_for_levels(rule, nlev):
     )
 
 
-def _average_onto_time_axis(src, ds):
+def _target_time_bounds(ds, rule):
+    """Time bounds of the output step, from the dataset or rebuilt from the rule.
+
+    ``set_time_bounds`` cannot keep ``time_bnds`` on a DataArray (xarray will
+    not attach the foreign ``bnds`` dimension), so in the model-level pipelines
+    the data reaches ``add_hybrid_sigma_coordinate`` without them. Rebuild them
+    from the time axis with the same function ``save_dataset`` uses, so the
+    surface pressure is binned over exactly the interval the file declares.
+    """
+    bnds_name = ds["time"].attrs.get("bounds") or "time_bnds"
+    if bnds_name in ds.variables:
+        return ds[bnds_name].values
+    if rule is None:
+        return None
+    from pycmor.std_lib.time_bounds import time_bounds
+
+    probe = time_bounds(xr.Dataset(coords={"time": ds["time"]}), rule)
+    name = probe["time"].attrs.get("bounds") or "time_bnds"
+    if name in probe.variables and probe.sizes.get("time") == ds.sizes.get("time"):
+        return probe[name].values
+    return None
+
+
+def _average_onto_time_axis(src, ds, rule=None):
     """Average a higher-frequency field onto the target dataset's time axis.
 
     The ``ps`` formula term has to sit on the same time axis as the variable it
     describes, but the only surface-pressure streams on the OIFS native mesh are
-    sub-daily (1h, 3h, 6h). Bin the source over each output interval using
-    ``time_bnds`` when it is there, which handles monthly and daily targets the
-    same way and does not care whether the source is 1-hourly or 6-hourly.
+    sub-daily (1h, 3h, 6h). Bin the source over each output interval, which
+    handles monthly and daily targets the same way and does not care whether
+    the source is 1-hourly or 6-hourly.
 
-    Falls back to the source untouched if it already matches, and to a nearest
-    reindex if there are no bounds to bin over.
+    The source is returned untouched if it already matches the target axis,
+    which is the 6hr tpt case. A point-in-time target with zero-width or no
+    bounds takes the source sample at the same instant and fails if there is
+    none. An interval without any source sample is an error, never a nearest
+    sample: LR historical shipped the nearest 6-hourly instant as the monthly
+    ps for that reason, 630 Pa rms off the monthly mean.
     """
     tgt = ds["time"]
     if src.sizes.get("time") == tgt.size and bool((src["time"].values == tgt.values).all()):
         return src
 
-    bnds_name = ds["time"].attrs.get("bounds") or "time_bnds"
-    if bnds_name in ds.variables:
-        b = ds[bnds_name].values
+    b = _target_time_bounds(ds, rule)
+    if b is not None and bool((b[:, 1] > b[:, 0]).all()):
         lo, hi = b[:, 0], b[:, 1]
-        st = src["time"].values
-        out = []
+        out, counts = [], []
         for i in range(len(lo)):
             sel = src.sel(time=slice(lo[i], hi[i]))
             # Half-open interval, so a sample landing exactly on the upper edge
             # belongs to the next window, not this one.
-            if sel.sizes.get("time", 0) > 1 and sel["time"].values[-1] == hi[i]:
+            if sel.sizes.get("time", 0) > 0 and sel["time"].values[-1] == hi[i]:
                 sel = sel.isel(time=slice(None, -1))
             if sel.sizes.get("time", 0) == 0:
-                sel = src.sel(time=[st[np.argmin(np.abs(st - lo[i]))]])
+                raise ValueError(f"ps: no surface pressure sample in [{lo[i]}, {hi[i]})")
+            counts.append(sel.sizes["time"])
             out.append(sel.mean(dim="time"))
         res = xr.concat(out, dim="time")
         res = res.assign_coords(time=tgt)
-        logger.info(f"ps: averaged {src.sizes.get('time')} samples onto {tgt.size} output steps")
+        logger.info(
+            f"ps: averaged {src.sizes.get('time')} samples onto {tgt.size} output steps "
+            f"({min(counts)}-{max(counts)} per step)"
+        )
         return res
 
-    logger.warning("ps: no time_bnds on the target, falling back to a nearest reindex")
-    return src.reindex(time=tgt, method="nearest")
+    try:
+        res = src.sel(time=tgt.values)
+    except KeyError as exc:
+        raise ValueError(
+            "ps: the target has no interval bounds and the surface pressure stream "
+            "has no sample at every target instant"
+        ) from exc
+    return res.assign_coords(time=tgt)
 
 
 def add_hybrid_sigma_coordinate(data, rule):
@@ -7881,7 +7916,7 @@ def add_hybrid_sigma_coordinate(data, rule):
             raise ValueError("Climatology surface pressure and primary time axes disagree")
         ps = ps.assign_coords(time=ds.time)
     else:
-        ps = _average_onto_time_axis(ps, ds)
+        ps = _average_onto_time_axis(ps, ds, rule)
     ps = ps.rename("ps")
     # surface_air_pressure is the CMIP7 value: CMIP7_formula_terms.json since
     # 2026-09-15 (cmip7-cmor-tables#153), confirmed in WCRP-universe#413. The CV

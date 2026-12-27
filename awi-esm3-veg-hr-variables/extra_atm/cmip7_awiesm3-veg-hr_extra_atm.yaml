@@ -255,7 +255,7 @@ rules:
   # cl daily on model levels
   - name: cl_day
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline
@@ -269,7 +269,7 @@ rules:
   # pfull daily on model levels
   - name: pfull_day
     ps_path: *dp
-    ps_pattern: atmos_6h_pt_sp_.*\.nc
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
     ps_variable: sp
     pipelines:
       - alevel_pipeline
