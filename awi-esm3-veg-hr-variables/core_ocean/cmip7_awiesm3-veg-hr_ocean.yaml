@@ -3,7 +3,9 @@
 #
 # Research notes:
 #   - FESOM2 uses POTENTIAL temperature (not conservative) → no bigthetao
-#   - MLD3 is the CMIP-compliant definition (sigma_t=0.03), not MLD1
+#   - mlotst comes from MLD3 (sigma_t criterion 0.03 kg m-3), not MLD1. MLD3 is
+#     taken relative to the surface, while CMIP asks for 10 m (MLD4 in newer
+#     FESOM, not in the v3.4.2 HR build), so it is not the exact CMIP definition
 #   - uo/vo use unod/vnod (nodal, nod2 grid) instead of u/v (elem grid)
 #   - tauuo/tauvo still on elem grid — may need elem→node step
 #   - FESOM writes all vectors in its rotated model frame (XIOS mode forces
@@ -363,7 +365,8 @@ rules:
     scaled_units: "m"
     pipelines:
       - scale_pipeline
-    # MLD3 = Griffies 2016 (sigma_t=0.03 kg/m3) = CMIP-compliant mlotst
+    # MLD3 uses the sigma_t=0.03 kg m-3 criterion of Griffies 2016, but relative to the
+    # surface; CMIP's reference depth is 10 m (FESOM MLD4, not in the v3.4.2 HR build)
 
   - name: tauuo
     grid_label: g132
