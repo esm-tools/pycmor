@@ -85,6 +85,21 @@ class MaskBelowSurfaceTests(unittest.TestCase):
             EXTRA.mask_below_surface(field(times), rule)
 
 
+    def test_pint_unit_names_are_pressure_too(self):
+        # the prescribed ch4/n2o p19 levels come out of pint as 'pascal'
+        hours = np.arange(0.5, 24., 1.)
+        write_sp(self.path, hours, np.tile([[101000., 60000.]], (24, 1)))
+        times = [cftime.DatetimeGregorian(2001, 1, 1, 12)]
+        rule = Rule(surface_pressure_file=self.path, surface_pressure_point=False,
+                    compound_name='atmosChem.ch4.tavg-p19-hxy-air.day.glb')
+        for units, factor in (('pascal', 1.0), ('hectopascal', 0.01)):
+            da = field(times)
+            da = da.assign_coords(pressure_levels=da['pressure_levels'] * factor)
+            da['pressure_levels'].attrs['units'] = units
+            out = EXTRA.mask_below_surface(da, rule)
+            self.assertTrue(np.isnan(out.values[0, :2, 1]).all(), units)
+            self.assertTrue(np.isfinite(out.values[0, :, 0]).all(), units)
+
     def test_single_level_dataset_with_time_bounds(self):
         # ta700/wap500: extract_single_plevel drops the level, set_time_bounds adds time_bnds
         hours = np.arange(12., 3 * 24, 24.)

@@ -199,7 +199,8 @@ def mask_below_surface(data, rule):
     else:
         level = level[0]
         units = str(data[level].attrs.get('units', 'Pa')).strip()
-        scale = {'Pa': 1.0, 'hPa': 100.0, 'mbar': 100.0}.get(units)
+        # pint writes the spelled-out names (the prescribed GHG levels come out as 'pascal')
+        scale = {'Pa': 1.0, 'pascal': 1.0, 'hPa': 100.0, 'hectopascal': 100.0, 'mbar': 100.0}.get(units)
         if scale is None:
             raise ValueError(f'mask_below_surface: pressure in {units!r}, expected Pa or hPa')
         p = data[level].values.astype(float) * scale
