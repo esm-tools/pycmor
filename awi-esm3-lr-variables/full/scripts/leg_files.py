@@ -13,7 +13,10 @@ is looked up in this order:
    copy of this experiment, provided all copies found agree: byte for byte,
    or for files whose bytes legitimately differ, in what the workflow reads
    from them (the XIOS weights' arrays, the fort.4 settings). One copy that
-   disagrees stops the planning.
+   disagrees stops the planning, except for a file that also has per-leg
+   copies (fort.4): there the dated copies of the legs right before and right
+   after stand in if those two agree. esm-hist switches the GHG scenario in
+   its last leg, so its copies no longer all agree.
 
 Nothing is taken from another experiment and nothing is guessed: without a
 copy the run directory path is returned, so the caller reports the missing
@@ -122,6 +125,27 @@ def static_copies(experiment, name):
     return copies
 
 
+PERIOD = re.compile(r'(\d{8})-(\d{8})')
+
+
+def _bracketing(copies, period):
+    """The dated copies of the legs right before and right after ``period``, or
+    None if either is missing. A setting that changes during an experiment (the
+    GHG scenario of the last esm-hist leg) changes at a leg boundary, so a leg
+    whose neighbours agree had their setting too."""
+    start, end = PERIOD.fullmatch(period).groups()
+    dated = []
+    for path in copies:
+        found = PERIOD.findall(str(path))
+        if found:
+            dated.append((found[-1], path))
+    before = [(p, path) for p, path in dated if p[1] < start]
+    after = [(p, path) for p, path in dated if p[0] > end]
+    if not before or not after:
+        return None
+    return [max(before, key=lambda item: item[0])[1], min(after, key=lambda item: item[0])[1]]
+
+
 def leg_file(experiment, period, name, year=None):
     """Path of ``name`` as leg ``period`` of ``experiment`` staged it (see module doc)."""
     experiment = Path(experiment)
@@ -137,6 +161,10 @@ def leg_file(experiment, period, name, year=None):
         copies = static_copies(experiment, name)
         if copies:
             digests = {str(p): _digest(p) for p in copies}
+            if len(set(digests.values())) != 1 and name in PER_LEG:
+                neighbours = _bracketing(copies, period)
+                if neighbours and len({digests[str(p)] for p in neighbours}) == 1:
+                    return neighbours[0]
             if len(set(digests.values())) != 1:
                 raise ValueError(f'MISSING_LEG_INPUT: {name} for {period}: the experiment copies differ, '
                                  f'so none stands in for the leg: {digests}')

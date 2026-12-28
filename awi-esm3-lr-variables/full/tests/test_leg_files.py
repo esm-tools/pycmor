@@ -82,6 +82,19 @@ class LegFileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'experiment copies differ'):
             leg_files.leg_file(self.exp, '18650101-18691231', 'fort.4')
 
+    def test_a_fort4_change_in_a_later_leg_leaves_the_bracketed_legs_alone(self):
+        # Like esm-hist: the last leg (and the current config/oifs/fort.4) differ.
+        (self.exp / 'config/oifs/fort.4_19100101-19141231').write_text(FORT4.format(tstep=1800, leg='1910'))
+        (self.exp / 'config/oifs/fort.4').write_text(FORT4.format(tstep=1800, leg='current'))
+        import oifs_namelist
+        fort4 = leg_files.leg_file(self.exp, '18650101-18691231', 'fort.4')
+        self.assertEqual(oifs_namelist.identity(fort4)['oifs_tstep'], 3600.0)
+        # Between disagreeing neighbours, or past the last dated copy, nothing stands in.
+        with self.assertRaisesRegex(ValueError, 'experiment copies differ'):
+            leg_files.leg_file(self.exp, '19050101-19091231', 'fort.4')
+        with self.assertRaisesRegex(ValueError, 'experiment copies differ'):
+            leg_files.leg_file(self.exp, '19150101-19191231', 'fort.4')
+
     def test_the_branch_restart_comes_from_the_experiment_restarts(self):
         restart = self.exp / 'restart/fesom/fesom.1855-01-01.ice.restart'
         restart.mkdir(parents=True)
