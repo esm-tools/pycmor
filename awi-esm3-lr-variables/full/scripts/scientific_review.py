@@ -72,6 +72,13 @@ def review_document(doc, identity, config):
         rule['grid_label']='g235'
         rule['grid']='OpenIFS TCo95 native reduced Gaussian grid (40320 cells)'
         rule['lr_scientific_sampling_note']='Relative humidity calculated from native hourly mean temperature and water-defined dewpoint before daily/monthly averaging; sub-hour covariance is not recoverable.'
+    if (name=='huss' and compound.split('.')[-2] in ('day','mon')
+            and '.tavg-' in compound):
+        rule['inputs'][0]['pattern']=r'atmos_1h_sfc_2d_.*\.nc'
+        rule['second_input_pattern']=r'atmos_1h_sfc_sp_.*\.nc'
+        rule['grid_label']='g235'
+        rule['grid']='OpenIFS TCo95 native reduced Gaussian grid (40320 cells)'
+        rule['lr_scientific_sampling_note']='Specific humidity calculated from native hourly mean dewpoint and surface pressure before daily/monthly averaging; sub-hour covariance is not recoverable.'
     if rule.get('lr_scientific_sampling_note'):
         attrs=rule.setdefault('variable_attributes',{})
         attrs['comment']=' '.join(filter(None,[attrs.get('comment'),rule['lr_scientific_sampling_note']]))

@@ -96,7 +96,7 @@
       "id": "F05",
       "verdict": "APPROXIMATION",
       "title": "Nonlinear humidity is reconstructed after temporal averaging",
-      "detail": "RH and specific humidity derived from daily/monthly mean T, q, Td or pressure generally differ from means of the native instantaneous humidity diagnostic. The selected source header explicitly records daily/monthly means. This is additional to the hurs dew-point phase error. The reviewed near-surface hurs routes now compute humidity from hourly temperature/dewpoint before daily/monthly reduction. Sub-hour covariance remains unresolved; pressure-level hur and huss retain their separate reconstruction limitations.",
+      "detail": "RH and specific humidity derived from daily/monthly mean T, q, Td or pressure generally differ from means of the native instantaneous humidity diagnostic. The selected source header explicitly records daily/monthly means. This is additional to the hurs dew-point phase error. The near-surface hurs and huss routes now compute humidity from hourly temperature, dewpoint and surface pressure before daily/monthly reduction (huss since 2026-12-28). Sub-hour covariance remains unresolved; pressure-level hur retains its separate reconstruction limitation.",
       "products": [
         "atmos.hur.tavg-p19-hxy-air.mon.glb",
         "atmos.hur.tavg-p19-hxy-u.day.glb",
@@ -1710,6 +1710,23 @@
         {
           "check": "Final check of esm-piControl 3170-3179 at 5662f6c0 (2026-11-30)",
           "detail": "sftgif max 0 in every decade"
+        }
+      ]
+    },
+    {
+      "id": "F69",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Litter on land-use tiles includes the coarse woody debris",
+      "detail": "LPJ-GUESS CMIPoutput.cpp adds the coarse woody debris to the litter pools, while CMIP7 litter is distinct from coarse wood debris. The published cLitter, cLitterSurf, nLitter and nLitterSurf were repaired by subtracting the Cwd tables (repair_lai/repair_lpj.py, 2026-12-28), but LPJ-GUESS writes no debris per land-use tile, so cLitterLut cannot be corrected and no longer agrees with cLitter. Withdrawn (Jan, 2026-12-28).",
+      "products": [
+        "land.cLitterLut.tpt-u-hxy-multi.yr.glb"
+      ],
+      "action": "blocked_invalid_mapping",
+      "evidence": [
+        {
+          "path": "lpj_guess/modules/CMIPoutput.cpp",
+          "line": 1199,
+          "excerpt": "if (r == SURFMETA || r == SURFSTRUCT || r == SOILMETA || r == SOILSTRUCT || r == SURFFWD || r == SURFCWD) { acLitterLut[LCT] += soil.sompool[r].cmass * to_gridcell_average;"
         }
       ]
     }
