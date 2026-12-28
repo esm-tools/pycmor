@@ -143,20 +143,20 @@ def test_ps_from_the_nearest_instant_becomes_the_hourly_mean(repair, tmp_path, c
     path = _ml_file(member, _nearest_instants())
     assert _run(repair, member, run) == 0
     assert "would" in capsys.readouterr().out
-    assert _run(repair, member, run, "--apply", "--written-before", "2000-01-01") == 0
+    assert _run(repair, member, run, "--apply") == 0
     with nc.Dataset(path) as ds:
         np.testing.assert_allclose(ds["ps"][:], _monthly_means(), atol=0.02)
         assert (ds["ta"][:] == 250.0).all()
         assert ds.tracking_id != "hdl:21.14107/old" and "repair_ps_vsf_air.py" in ds.history
     capsys.readouterr()
-    assert _run(repair, member, run, "--apply", "--written-before", "2000-01-01") == 0
+    assert _run(repair, member, run, "--apply") == 0
     assert "already repaired" in capsys.readouterr().out
 
 
 def test_ps_that_is_the_hourly_mean_already_is_left_alone(repair, tmp_path, capsys):
     run, member = _raw(tmp_path), tmp_path / "m"
     path = _ml_file(member, _monthly_means())
-    assert _run(repair, member, run, "--apply", "--written-before", "2000-01-01") == 0
+    assert _run(repair, member, run, "--apply") == 0
     assert "ps is the hourly mean" in capsys.readouterr().out
     with nc.Dataset(path) as ds:
         assert ds.tracking_id == "hdl:21.14107/old"
@@ -185,7 +185,7 @@ def test_single_level_daily_mean_masked_with_the_remapped_sp(repair, tmp_path):
         p.units = "Pa"
         p[...] = 70000.0
         ds.createVariable("ta", "f4", ("time", "lat", "lon"), fill_value=np.float32(1e20))[:] = 270.0
-    assert _run(repair, member, run, "--apply", "--written-before", "2000-01-01") == 0
+    assert _run(repair, member, run, "--apply") == 0
     with nc.Dataset(path) as ds:
         v = ds["ta"][:]
     assert v.mask[:, 1, 0].all()  # Tibet every day
@@ -205,7 +205,7 @@ def test_native_monthly_levels_masked_with_the_hourly_mean(repair, tmp_path):
         p.units = "Pa"
         p[:] = [100000.0, 70000.0, 30000.0]
         ds.createVariable("zg", "f4", ("time", "plev19", "cell"), fill_value=np.float32(1e20))[:] = 1000.0
-    assert _run(repair, member, run, "--apply", "--written-before", "2000-01-01") == 0
+    assert _run(repair, member, run, "--apply") == 0
     with nc.Dataset(path) as ds:
         v = ds["zg"][:]
     # 1000 hPa: below the 650 hPa plateau and the 980 hPa edge, above the 1010 hPa lowland mean
@@ -221,5 +221,62 @@ def test_leftover_copy_of_a_killed_task_is_removed(repair, tmp_path):
     left.write_bytes(b"partial")
     other = path.with_name(path.name.replace(str(YEAR), "1999") + ".repair_ps_vsf_air.777.tmp")
     other.write_bytes(b"another task")
-    assert _run(repair, member, run, "--apply", "--written-before", "2000-01-01", "--years", f"{YEAR}-{YEAR}") == 0
+    assert _run(repair, member, run, "--apply", "--years", f"{YEAR}-{YEAR}") == 0
     assert not left.exists() and other.exists()
+
+
+def _vsf_pair(tmp_path, member, run, factor130, factor131):
+    """g130 and g131 vsf of one year next to the raw virtsalt each was made from."""
+    fesom = run / "outdata" / "fesom"
+    fesom.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(0)
+    raw = {"g130": rng.uniform(-3e-6, 3e-6, (12, 3)), "g131": rng.uniform(-3e-6, 3e-6, (12, 2, 2))}
+    raw["g131"][:, 0, 0] = np.nan  # land on the regridded file
+    for grid, name, dims in (("g130", "virtsalt.fesom", ("nod2",)), ("g131", "virtsalt.fesom.gr", ("lat", "lon"))):
+        with nc.Dataset(fesom / f"{name}.{YEAR}.nc", "w") as ds:
+            ds.createDimension("time", None)
+            for d, n in zip(dims, raw[grid].shape[1:]):
+                ds.createDimension(d, n)
+            ds.createVariable("virtsalt", "f4", ("time", *dims), fill_value=np.float32(np.nan))[:] = raw[grid]
+    paths = {}
+    for grid, factor in (("g130", factor130), ("g131", factor131)):
+        path = paths[grid] = _drs(member, "mon", "vsf", "tavg-u-hxy-sea", grid, f"{YEAR}01-{YEAR}12")
+        with nc.Dataset(path, "w") as ds:
+            ds.variable_id, ds.tracking_id, ds.history = "vsf", "hdl:21.14107/old", "written"
+            lo, hi = _months()
+            _time(ds, lo, hi)
+            if grid == "g130":
+                _native(ds)
+                dims = ("cell",)
+            else:
+                ds.createDimension("lat", 2)
+                ds.createDimension("lon", 2)
+                dims = ("lat", "lon")
+            v = ds.createVariable("vsf", "f4", ("time", *dims), fill_value=np.float32(1e20))
+            v[:] = np.where(np.isnan(raw[grid]), 1e20, factor * np.nan_to_num(raw[grid]))
+    return paths, raw
+
+
+@pytest.mark.parametrize("factor131", [1.0, 1.03])
+def test_vsf_on_both_grids_goes_by_the_raw_virtsalt(repair, tmp_path, capsys, factor131):
+    run = _raw(tmp_path)
+    member = tmp_path / "member"
+    # g130 still 1 x virtsalt; g131 either the same or written by the fixed code
+    paths, raw = _vsf_pair(tmp_path, member, run, 1.0, factor131)
+    assert _run(repair, member, run, "--apply") == 0
+    out = capsys.readouterr().out
+    assert "0 failed" in out
+    for grid in ("g130", "g131"):
+        with nc.Dataset(paths[grid]) as ds:
+            got = ds["vsf"][:].filled(np.nan)
+            repaired = ds.tracking_id != "hdl:21.14107/old"
+        np.testing.assert_allclose(got, 1.03 * raw[grid], rtol=1e-6)
+        assert repaired == (grid == "g130" or factor131 == 1.0)
+
+
+def test_vsf_neither_old_nor_new_fails(repair, tmp_path, capsys):
+    run = _raw(tmp_path)
+    member = tmp_path / "member"
+    _vsf_pair(tmp_path, member, run, 1.0, 1.1)
+    assert _run(repair, member, run) != 0
+    assert "neither 1 nor" in capsys.readouterr().out

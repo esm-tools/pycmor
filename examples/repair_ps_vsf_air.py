@@ -21,10 +21,10 @@ What changed in the code, and what this script does to a file written before:
 Each check looks at the file itself where it can. ps is repaired only where
 it equals the nearest 6-hourly instant and is left alone where it is the
 hourly mean already; anything else fails. A where-air file is masked only if
-it has values below the ground. vsf cannot be told apart from its values on
-the regridded g131, so it goes by ``--written-before`` (the time the campaign
-was repinned to the fixed code) as in repair_fesom_constants.py; on g130 the
-values are compared with the raw virtsalt as well.
+it has values below the ground. vsf is compared with the raw virtsalt the
+file was made from (virtsalt.fesom.<year>.nc on g130, the XIOS-regridded
+virtsalt.fesom.gr.<year>.nc on g131) and repaired only where it is still 1 x
+virtsalt.
 
 A changed file is copied next to the original, changed in the copy, checked
 with check_cmip7_packing (repacked with cmip7repack if that fails), compared
@@ -33,8 +33,7 @@ creation_date and a history line naming this script.
 
 Usage::
 
-    repair_ps_vsf_air.py <member dir> --run-root <run> --written-before 2026-12-29T10:00 \
-        [--years 1850-1859] [--jobs 4] [--apply]
+    repair_ps_vsf_air.py <member dir> --run-root <run> [--years 1850-1859] [--jobs 4] [--apply]
 
 <member dir> is ``.../<source_id>/<experiment_id>/<variant_label>`` of the DRS
 tree, <run> the model run the campaign reads (``run_root`` in campaign.yaml).
@@ -431,11 +430,12 @@ def repair_air(path, raw, key, apply, tools):
 # ---------------------------------------------------------------- vsf
 
 
+VSF_SOURCE = {"g130": "virtsalt.fesom.{year}.nc", "g131": "virtsalt.fesom.gr.{year}.nc"}
+
+
 def vsf_state(path, raw, grid):
-    """'repair' or 'right' for a g130 file (compared with the raw virtsalt); None on g131."""
-    if grid != "g130":
-        return None
-    with nc.Dataset(path) as pub, nc.Dataset(raw.fesom / f"virtsalt.fesom.{raw.year}.nc") as r:
+    """'repair' or 'right', from the ratio to the raw virtsalt the file was made from."""
+    with nc.Dataset(path) as pub, nc.Dataset(raw.fesom / VSF_SOURCE[grid].format(year=raw.year)) as r:
         v = pub["vsf"]
         v.set_auto_maskandscale(False)
         old = v[:].astype("f8")
@@ -452,12 +452,9 @@ def vsf_state(path, raw, grid):
     raise ValueError(f"vsf / raw virtsalt is {ratio:.5f}, neither 1 nor {VSF_FACTOR}")
 
 
-def repair_vsf(path, raw, grid, apply, tools, cutoff):
-    state = vsf_state(path, raw, grid)
-    if state == "right":
+def repair_vsf(path, raw, grid, apply, tools):
+    if vsf_state(path, raw, grid) == "right":
         return f"skip   {path.name} (vsf is 1.030 virtsalt)"
-    if state is None and cutoff is not None and path.stat().st_mtime >= cutoff:
-        return f"skip   {path.name} (written after --written-before)"
     if not apply:
         return f"would  {path} (x {VSF_FACTOR})"
     repair = dict(variable="vsf", factor=VSF_FACTOR, offset=0.0, notes=(), comment=None, why=WHAT["vsf"])
@@ -521,7 +518,7 @@ def _replace(path, change, check, what, tools):
 
 
 def run_year(args):
-    year, items, run_root, apply, tools, cutoff = args
+    year, items, run_root, apply, tools = args
     raw = Raw(run_root, year)
     lines = []
     for path, key in items:
@@ -538,7 +535,7 @@ def run_year(args):
             elif kind == "air":
                 lines.append(repair_air(path, raw, key, apply, tools))
             else:
-                lines.append(repair_vsf(path, raw, key[4], apply, tools, cutoff))
+                lines.append(repair_vsf(path, raw, key[4], apply, tools))
         except Exception as exc:  # noqa: BLE001
             lines.append(f"FAILED {path}: {type(exc).__name__}: {exc}")
     return lines
@@ -548,11 +545,6 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("member", type=Path, help=".../<source_id>/<experiment_id>/<variant_label> of a DRS tree")
     p.add_argument("--run-root", required=True, type=Path, help="the model run (run_root of the campaign)")
-    p.add_argument(
-        "--written-before",
-        help="YYYY-MM-DD[THH:MM]: vsf on g131 written after this (the repin to the fixed code) is left alone; "
-        "required with --apply",
-    )
     p.add_argument("--years", help="first-last, e.g. 1850-1859 (default: every file)")
     p.add_argument("--jobs", type=int, default=4, help="years in parallel")
     p.add_argument("--apply", action="store_true", help="change files; without it, only list what would change")
@@ -567,14 +559,11 @@ def main(argv=None):
         return 0
     if not (args.run_root / "outdata" / "oifs").is_dir():
         p.error(f"{args.run_root} has no outdata/oifs")
-    if args.apply and not args.written_before:
-        p.error("--apply needs --written-before (when the campaign was repinned to the fixed code)")
     tools = {"repack": None, "check": None}
     if not args.no_repack:
         tools = {"repack": args.cmip7repack, "check": args.check_cmip7_packing}
         if args.apply and not (tools["repack"] and tools["check"]):
             p.error("cmip7repack or check_cmip7_packing not found; activate the production env")
-    cutoff = datetime.datetime.fromisoformat(args.written_before).timestamp() if args.written_before else None
     years = tuple(int(y) for y in args.years.split("-")) if args.years else None
 
     if args.apply:
@@ -595,7 +584,7 @@ def main(argv=None):
         except ValueError as exc:
             print(f"FAILED {f}: {exc}", flush=True)
             bad += 1
-    work = [(y, items, str(args.run_root), args.apply, tools, cutoff) for y, items in sorted(units.items())]
+    work = [(y, items, str(args.run_root), args.apply, tools) for y, items in sorted(units.items())]
     print(f"# {member}: {sum(len(w[1]) for w in work)} file(s) in {len(work)} year(s)", flush=True)
     done = skipped = 0
     with ProcessPoolExecutor(max(1, args.jobs)) as pool:
