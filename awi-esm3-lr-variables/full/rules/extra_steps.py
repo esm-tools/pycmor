@@ -191,14 +191,18 @@ def mask_below_surface(data, rule):
     """
     import netCDF4
     level = [d for d in data.dims if str(d).startswith(('pressure_levels', 'plev'))]
-    if len(level) != 1:
+    if not level and rule.get('target_plevel') is not None:
+        # single-level products (ta700, wap500): extract_single_plevel dropped the level
+        level, p = None, np.array([float(rule.get('target_plevel'))])
+    elif len(level) != 1:
         raise ValueError(f'mask_below_surface: expected one pressure dimension, got {dict(data.sizes)}')
-    level = level[0]
-    units = str(data[level].attrs.get('units', 'Pa')).strip()
-    scale = {'Pa': 1.0, 'hPa': 100.0, 'mbar': 100.0}.get(units)
-    if scale is None:
-        raise ValueError(f'mask_below_surface: pressure in {units!r}, expected Pa or hPa')
-    p = data[level].values.astype(float) * scale
+    else:
+        level = level[0]
+        units = str(data[level].attrs.get('units', 'Pa')).strip()
+        scale = {'Pa': 1.0, 'hPa': 100.0, 'mbar': 100.0}.get(units)
+        if scale is None:
+            raise ValueError(f'mask_below_surface: pressure in {units!r}, expected Pa or hPa')
+        p = data[level].values.astype(float) * scale
     with netCDF4.Dataset(rule.get('surface_pressure_file')) as ds:
         sp = np.ma.filled(ds[rule.get('surface_pressure_variable', 'sp')][:].astype(float), np.nan)
         time = ds['time_counter']
@@ -239,10 +243,14 @@ def mask_below_surface(data, rule):
                                  f'expected {expected}')
             ps.append(sp[inside].mean(axis=0))
         ps = np.stack(ps)
-    horizontal = [dim for dim in data.dims if dim not in ('time', level)]
+    # a Dataset also has time_bnds; take the dimensions of its widest timed variable
+    main = data if isinstance(data, xr.DataArray) else max(
+        (v for v in data.data_vars.values() if 'time' in v.dims), key=lambda v: v.ndim)
+    horizontal = [dim for dim in main.dims if dim not in ('time', level)]
     if tuple(data.sizes[dim] for dim in horizontal) != ps.shape[1:]:
         raise ValueError(f'mask_below_surface: surface pressure {ps.shape[1:]} does not fit {dict(data.sizes)}')
-    air = xr.DataArray(p, dims=(level,)) <= xr.DataArray(ps, dims=('time', *horizontal))
+    ps = xr.DataArray(ps, dims=('time', *horizontal))
+    air = (p[0] <= ps) if level is None else (xr.DataArray(p, dims=(level,)) <= ps)
     if isinstance(data, xr.Dataset):
         return data.assign({k: v.where(air) for k, v in data.data_vars.items() if set(air.dims) <= set(v.dims)})
     with xr.set_options(keep_attrs=True):

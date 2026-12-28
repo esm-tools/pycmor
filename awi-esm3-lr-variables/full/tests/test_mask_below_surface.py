@@ -85,5 +85,20 @@ class MaskBelowSurfaceTests(unittest.TestCase):
             EXTRA.mask_below_surface(field(times), rule)
 
 
+    def test_single_level_dataset_with_time_bounds(self):
+        # ta700/wap500: extract_single_plevel drops the level, set_time_bounds adds time_bnds
+        hours = np.arange(12., 3 * 24, 24.)
+        write_sp(self.path, hours, np.array([[60000., 101000.]] * 3))
+        times = [cftime.DatetimeGregorian(2001, 1, d, 12) for d in (1, 2, 3)]
+        ta = xr.DataArray(np.ones((3, 2)), dims=('time', 'cell'), coords={'time': times}, name='ta')
+        bnds = xr.DataArray(np.zeros((3, 2)), dims=('time', 'bnds'))
+        ds = xr.Dataset({'ta': ta, 'time_bnds': bnds})
+        out = EXTRA.mask_below_surface(ds, Rule(surface_pressure_file=self.path, surface_pressure_point=False,
+                                                target_plevel=70000, compound_name='atmos.ta.tavg-700hPa-hxy-air.day.glb'))
+        self.assertTrue(np.isnan(out['ta'].values[:, 0]).all())   # 700 hPa below a 600 hPa surface
+        self.assertFalse(np.isnan(out['ta'].values[:, 1]).any())
+        np.testing.assert_array_equal(out['time_bnds'].values, bnds.values)
+
+
 if __name__ == '__main__':
     unittest.main()

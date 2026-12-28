@@ -630,7 +630,9 @@ class ReviewStepTests(unittest.TestCase):
                  ('atmos.ua.tpt-p6-hxy-air.3hr.glb', 'g235', 'atmos_3h_pt_sp', True),
                  ('atmos.ta.tavg-p19-hxy-air.mon.glb', 'g271', 'atm_remapped_1m_sp', False),
                  ('atmos.ta.tavg-p19-hxy-air.day.glb', 'g271', 'atm_remapped_1d_sp', False),
-                 ('atmos.zg.tavg-p19-hxy-air.day.glb', 'g235', 'atmos_1h_sfc_sp', False)]
+                 ('atmos.zg.tavg-p19-hxy-air.day.glb', 'g235', 'atmos_1h_sfc_sp', False),
+                 ('atmos.ta.tavg-700hPa-hxy-air.day.glb', 'g271', 'atm_remapped_1d_sp', False),
+                 ('atmos.wap.tavg-500hPa-hxy-air.day.glb', 'g271', 'atm_remapped_1d_sp', False)]
         for compound, grid, stream, point in cases:
             with self.subTest(compound=compound):
                 doc = dict(inherit=dict(grid_label=grid),

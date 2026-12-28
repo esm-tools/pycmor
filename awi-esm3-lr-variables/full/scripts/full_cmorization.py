@@ -822,7 +822,7 @@ def new_doc(doc, config, year, compound):
     return doc
 
 
-AIR_LEVELS = re.compile(r'^(tavg|tpt)-p\d+[a-z]*-hxy-air$')
+AIR_LEVELS = re.compile(r'^(tavg|tpt)-(p\d+[a-z]*|\d+hPa)-hxy-air$')
 POINT_SURFACE_PRESSURE = {'1hr': 'atmos_1h_pt_sp', '3hr': 'atmos_3h_pt_sp', '6hr': 'atmos_6h_pt_sp'}
 REGULAR_MEAN_SURFACE_PRESSURE = {'day': 'atm_remapped_1d_sp', 'mon': 'atm_remapped_1m_sp'}
 
