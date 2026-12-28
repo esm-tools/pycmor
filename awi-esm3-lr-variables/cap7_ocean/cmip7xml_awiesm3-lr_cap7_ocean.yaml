@@ -48,6 +48,25 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # tossq: mean of the squared SST over the day, from the daily mean and the eight
+  # 3-hourly instantaneous values (custom_steps.py:square_with_subdaily_variance)
+  - name: square_subdaily_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:square_with_subdaily_variance
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # Scale by constant (m/s → kg m-2 s-1 via ×1000)
   #
   # nan_to_zero before the aggregation, because XIOS writes _FillValue where
@@ -211,7 +230,7 @@ rules:
   # Part 1: Daily tossq — square of sea surface temperature
   # ============================================================
   # Input: daily SST from FESOM (sst.fesom.*.nc, daily output)
-  # Pipeline: square daily SST, timeavg is no-op at daily frequency
+  # Pipeline: daily mean squared plus the variance of the eight 3-hourly samples
 
   - name: tossq_day
     inputs:
@@ -220,8 +239,10 @@ rules:
     compound_name: ocean.tossq.tavg-u-hxy-sea.day.glb
     model_variable: sst
     squared_units: "degC2"
+    subdaily_file: "sst_3h_inst.fesom.{year}.nc"
+    scientific_repairs: [F06]
     pipelines:
-      - square_pipeline
+      - square_subdaily_pipeline
 
   # ============================================================
   # Part 2: Monthly volcello — time-varying ocean cell volume

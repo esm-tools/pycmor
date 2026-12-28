@@ -456,6 +456,31 @@ def verify_recom_production(rule, namelist=None):
         rule['comment'] = (rule.get('comment','') + ' Actual leg namelist verified: ' +
                            json.dumps(evidence, sort_keys=True)).strip()
         return
+    if kind == 'fe_sources':
+        # fsfe: dust plus the iron the benthos returns to the bottom layer. Without
+        # MEDUSA that is GlodecayBenthos(:,1)*Fe2N_benthos (recom_sinking.F90, tracer
+        # 1019), with decayBenthos(1) = decayRateBenN*benN per day (recom_sms.F90).
+        # Linear in benN, so the monthly mean of benN gives the monthly mean flux.
+        if scalar('use_medusa') != '.false.':
+            raise ValueError('fsfe sediment term is the benthos box: requires use_MEDUSA=.false.')
+        if scalar('userivers') != '.false.':
+            raise ValueError('fsfe has no river term: requires userivers=.false.')
+        fe2n_benthos, rate = number('fe2n_benthos'), number('decayratebenn')
+        if fe2n_benthos < 0 or rate < 0:
+            raise ValueError('REcoM fe2n_benthos and decayratebenn must be nonnegative')
+        for term in rule['lr_terms']:
+            if term.pop('benthic_fe', False):
+                # benN mmolN m-2, rate per day, fe2n_benthos micromol Fe per mmol N
+                term['coefficient'] = fe2n_benthos * rate / 86400 * 1e-6
+        if any(term.get('coefficient') is None for term in rule['lr_terms']):
+            raise ValueError('fe_sources: a term without coefficient')
+        evidence = {'fe2n_benthos_umolFe_per_mmolN': fe2n_benthos, 'decayratebenn_per_day': rate,
+                    'use_medusa': False, 'userivers': False}
+        rule['lr_recom_parameter_evidence'] = evidence
+        rule['lr_auxiliary_files'] = list(rule.get('lr_auxiliary_files', [])) + [str(path)]
+        rule['comment'] = (rule.get('comment','') + ' Actual leg namelist verified: ' +
+                           json.dumps(evidence, sort_keys=True)).strip()
+        return
     if scalar('enable_coccos') != '.false.':
         raise ValueError('NNAn+NNAd is complete only when enable_coccos=.false.')
     # The reviewed vertNNAd diagnostic uses lossN while biological update

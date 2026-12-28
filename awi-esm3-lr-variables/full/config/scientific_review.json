@@ -138,7 +138,11 @@
           "line": 1717,
           "function": "compute_square"
         }
-      ]
+      ],
+      "repaired": {
+        "ocean.tossq.tavg-u-hxy-sea.day.glb": "Daily mean of SST squared plus the variance of the eight 3-hourly instantaneous SST values of the day (sst_3h_inst, custom_steps.py:square_with_subdaily_variance); monthly is the mean of those days. historical 1990: diurnal variance 0.01 degC2 on average, up to 12 locally (Jan, 2026-12-29).",
+        "ocean.tossq.tavg-u-hxy-sea.mon.glb": "Daily mean of SST squared plus the variance of the eight 3-hourly instantaneous SST values of the day (sst_3h_inst, custom_steps.py:square_with_subdaily_variance); monthly is the mean of those days. historical 1990: diurnal variance 0.01 degC2 on average, up to 12 locally (Jan, 2026-12-29)."
+      }
     },
     {
       "id": "F07",
@@ -1256,7 +1260,10 @@
           "line": 449,
           "excerpt": "use recom_config, only: ciso, use_MEDUSA, sedflx_num, redO2C, Fe2N_benthos"
         }
-      ]
+      ],
+      "repaired": {
+        "ocnBgchem.fsfe.tavg-u-hxy-sea.mon.glb": "fsfe = aFe + fe2n_benthos*decayratebenn*benN (recom_sinking.F90 tracer 1019 without MEDUSA; recom_sms.F90 decayBenthos(1)=decayRateBenN*LocBenthos(1)). Rivers off, MEDUSA off, both checked in the leg namelist. historical 1990: dust 6.57, sediment 2.14 Gmol Fe per year (Jan, 2026-12-29)."
+      }
     },
     {
       "id": "F48",
@@ -1273,7 +1280,10 @@
           "line": 1244,
           "excerpt": "call def_stream(mesh%nod2D,  partit%myDim_nod2D,   'aN','Atmospheric DIN input','mmolN/m2/s', AtmNInput(:), io_list(i)%freq, io_list(i)%unit, io_list(i)%precision, partit,  mesh)"
         }
-      ]
+      ],
+      "repaired": {
+        "ocnBgchem.fsn.tavg-u-hxy-sea.mon.glb": "No recipe change. useaeoliann=.false., userivers=.false., and this REcoM setup has no nitrogen fixation, so aN (zero everywhere) is the complete external nitrogen flux. Kept as zero (Jan, 2026-12-29)."
+      }
     },
     {
       "id": "F49",

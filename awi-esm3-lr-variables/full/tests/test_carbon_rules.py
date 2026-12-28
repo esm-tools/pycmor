@@ -15,7 +15,7 @@ SPEC = importlib.util.spec_from_file_location('test_full_carbon_adapter', RULES 
 ADAPTER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(ADAPTER)
 
-# Independent compact reference for the existing 31 base conversions. These
+# Independent compact reference for the existing 30 base conversions (fsfe has its own test). These
 # constants deliberately do not derive their expected values from the YAML.
 BASE = {
     'fgco2': ('CO2f', 'mmolC/m2/d', 12.011e-6/86400, 'kg m-2 s-1', 'u'),
@@ -30,7 +30,6 @@ BASE = {
     'ph': ('pH', 'total_scale', 1., '1', 'ol'),
     'spco2': ('pCO2s', 'uatm', 0.101325, 'Pa', 'u'),
     'dpco2': ('dpCO2s', 'uatm', 0.101325, 'Pa', 'u'),
-    'fsfe': ('aFe', 'umolFe/m2/s', 1e-6, 'mol m-2 s-1', 'u'),
     'fsn': ('aN', 'mmolN/m2/s', 1e-3, 'mol m-2 s-1', 'u'),
     'intppdiat': ('NPPd', 'mmolC/m2/d', 1e-3/86400, 'mol m-2 s-1', 'u'),
     'intppnano': ('NPPn', 'mmolC/m2/d', 1e-3/86400, 'mol m-2 s-1', 'u'),
@@ -68,7 +67,7 @@ class CarbonRulesTests(unittest.TestCase):
 
     def test_all_recom_conversions_match_existing_reference(self):
         rules = [r for r in ADAPTER.recom_rules() if '.mon.glb' in r['compound_name'] and r['name'] in BASE]
-        self.assertEqual(len(rules), 31)
+        self.assertEqual(len(rules), 30)
         self.assertEqual({r['name'] for r in rules}, set(BASE))
         for rule in rules:
             name = rule['name']
@@ -94,10 +93,33 @@ class CarbonRulesTests(unittest.TestCase):
                                   for s in SUMS.get(name, [])]
                 self.assertEqual(rule.get('lr_terms', []), expected_terms)
 
+    def test_fsfe_adds_the_iron_the_benthos_returns(self):
+        import tempfile
+        rule = copy.deepcopy(next(r for r in ADAPTER.recom_rules() if r['name'] == 'fsfe'))
+        self.assertEqual(rule['pipelines'], ['lr_linear'])
+        self.assertEqual(rule['lr_recom_production'], 'fe_sources')
+        self.assertEqual([t['variable'] for t in rule['lr_terms']], ['aFe', 'benN'])
+        self.assertNotIn('lr_scale', rule)
+        text = ("&pairon\n fe2n = 0.033\n fe2n_benthos = 0.15\n/\n&paflags\n use_medusa = .false.\n"
+                " userivers = .false.\n/\n&pabenthos_decay_rate\n decayratebenn = 0.005\n/\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            namelist = Path(tmp) / 'namelist.recom'
+            namelist.write_text(text)
+            done = copy.deepcopy(rule)
+            ADAPTER.verify_recom_production(done, namelist)
+            aFe, benN = done['lr_terms']
+            self.assertEqual(aFe['coefficient'], 1e-6)
+            self.assertAlmostEqual(benN['coefficient'] / (0.15 * 0.005 / 86400 * 1e-6), 1, places=12)
+            self.assertNotIn('benthic_fe', benN)
+            for switch in ('use_medusa', 'userivers'):
+                namelist.write_text(text.replace(f' {switch} = .false.', f' {switch} = .true.'))
+                with self.assertRaisesRegex(ValueError, switch.replace('use_medusa', 'MEDUSA')):
+                    ADAPTER.verify_recom_production(copy.deepcopy(rule), namelist)
+
     def test_existing_surface_metadata_preserves_38_products(self):
         ADAPTER.META = {f'ocnBgchem.{n}.tavg-ols-hxy-sea.mon.glb': {} for n in SURFACE_NAMES}
         rules = [r for r in ADAPTER.recom_rules() if '.mon.glb' in r['compound_name']
-                 and r['name'].removesuffix('_surface') in BASE]
+                 and r['name'].removesuffix('_surface') in BASE.keys() | {'fsfe'}]
         self.assertEqual(len(rules), 38)
         self.assertEqual(len({r['compound_name'] for r in rules}), 38)
         self.assertEqual({r['name'] for r in rules if r.get('surface_layer')},
@@ -111,7 +133,7 @@ class CarbonRulesTests(unittest.TestCase):
     def test_surface_variants_follow_selected_metadata_not_fixed_list(self):
         ADAPTER.META = {'ocnBgchem.dissic.tavg-ols-hxy-sea.mon.glb': {}}
         names = {r['name'] for r in ADAPTER.recom_rules() if '.mon.glb' in r['compound_name']
-                 and r['name'].removesuffix('_surface') in BASE}
+                 and r['name'].removesuffix('_surface') in BASE.keys() | {'fsfe'}}
         self.assertIn('dissic_surface', names)
         self.assertNotIn('chl_surface', names)
         self.assertEqual(len(names), 32)

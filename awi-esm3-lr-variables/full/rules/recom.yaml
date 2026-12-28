@@ -182,13 +182,22 @@ rules:
   compound_name: ocnBgchem.fsfe.tavg-u-hxy-sea.mon.glb
   model_variable: aFe
   expected_units: umolFe/m2/s
-  lr_scale: 1.0e-06
   lr_units: mol m-2 s-1
   lr_input:
     component: fesom
     pattern: aFe\.fesom\.\d{4}\.nc$
+  pipelines: [lr_linear]
+  lr_recom_production: fe_sources
+  scientific_repairs: [F47]
+  lr_terms:
+  - {component: fesom, pattern: 'aFe\.fesom\.\d{4}\.nc$', variable: aFe, units: umolFe/m2/s, coefficient: 1.0e-06}
+  - {component: fesom, pattern: 'benN\.fesom\.\d{4}\.nc$', variable: benN, units: mmol, coefficient: null, benthic_fe: true}
+  comment: 'Iron supply from dust deposition (aFe) plus the dissolved iron the benthos returns to the bottom
+    layer (fe2n_benthos times decayratebenn times benN, from the actual leg namelist; benN is mmol N per m2).
+    Rivers are off (userivers=.false.), so these are all external iron sources of this setup.'
 - name: fsn
   compound_name: ocnBgchem.fsn.tavg-u-hxy-sea.mon.glb
+  scientific_repairs: [F48]
   model_variable: aN
   expected_units: mmolN/m2/s
   lr_scale: 0.001

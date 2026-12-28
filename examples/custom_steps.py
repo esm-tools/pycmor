@@ -1875,6 +1875,60 @@ def compute_square(data, rule):
     return result
 
 
+def square_with_subdaily_variance(data, rule):
+    """Daily mean of the squared field from its daily mean and 3-hourly samples (tossq).
+
+    CMIP7 tossq is the square of the temperature "averaged over the day", the
+    mean of T**2, not the square of the mean. FESOM writes the daily mean of
+    every time step (sst.fesom.YYYY.nc) and 3-hourly instantaneous values
+    (sst_3h_inst.fesom.YYYY.nc, eight per day, the last at midnight). With
+    mean(T**2) = mean(T)**2 + var(T), this returns the exact daily mean
+    squared plus the variance of that day's eight samples. The monthly product
+    is the mean of these days (timeavg).
+
+    Rule attributes:
+      - subdaily_file: name of the 3-hourly file, with ``{year}``
+      - squared_units: units after squaring (e.g. "degC2")
+    """
+    import cftime
+    import netCDF4
+
+    template = rule.get("subdaily_file")
+    if not template:
+        raise ValueError("square_with_subdaily_variance needs subdaily_file")
+    directory = pathlib.Path(rule.inputs[0].path)
+    name = rule.get("model_variable") or data.name
+    if data.dims[0] != "time":
+        raise ValueError(f"expected time first, got {data.dims}")
+    years = data["time"].dt.year.values
+    dayofyear = data["time"].dt.dayofyear.values
+    out = np.empty(data.shape, dtype="f8")
+    for year in sorted(set(int(y) for y in years)):
+        index = np.flatnonzero(years == year)
+        mean = np.asarray(data.isel(time=index).values, dtype="f8")
+        path = directory / template.format(year=year)
+        with netCDF4.Dataset(path) as ds:
+            var = ds[name]
+            times = ds["time"]
+            if var.shape[0] != 8 * len(index) or var.shape[1:] != mean.shape[1:]:
+                raise ValueError(f"{path.name}: {var.shape} is not 8 samples for each of {len(index)} days")
+            stamps = cftime.num2date(times[[0, -1]], times.units, getattr(times, "calendar", "standard"))
+            if dayofyear[index[0]] != 1 or (stamps[0].month, stamps[0].day, stamps[0].hour) != (1, 1, 3) \
+                    or (stamps[1].year, stamps[1].month, stamps[1].day, stamps[1].hour) != (year + 1, 1, 1, 0):
+                raise ValueError(f"{path.name}: samples {stamps[0]}..{stamps[1]} do not cover the days of {year}")
+            for start in range(0, len(index), 31):
+                stop = min(start + 31, len(index))
+                block = np.asarray(var[8 * start:8 * stop], dtype="f8")
+                block = block.reshape(stop - start, 8, *block.shape[1:])
+                out[index[start:stop]] = mean[start:stop] ** 2 + block.var(axis=1)
+    result = data.copy(data=out.astype(data.dtype) if np.issubdtype(data.dtype, np.floating) else out)
+    result.attrs = data.attrs.copy()
+    if rule.get("squared_units"):
+        result.attrs["units"] = rule.get("squared_units")
+    result.name = data.name
+    return result
+
+
 def extract_bottom(data, rule):
     """
     Extract the bottom-of-column value from a 3D field.

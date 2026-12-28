@@ -135,6 +135,25 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # tossq: mean of the squared SST over the day, from the daily mean and the eight
+  # 3-hourly instantaneous values (custom_steps.py:square_with_subdaily_variance)
+  - name: square_subdaily_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:square_with_subdaily_variance
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # Generic scaling (multiply by constant, e.g. fw × rho_water)
   - name: scale_pipeline
     steps:
@@ -1001,8 +1020,10 @@ rules:
     compound_name: ocean.tossq.tavg-u-hxy-sea.mon.glb
     model_variable: sst
     squared_units: "degC2"
+    subdaily_file: "sst_3h_inst.fesom.{year}.nc"
+    scientific_repairs: [F06]
     pipelines:
-      - square_pipeline
+      - square_subdaily_pipeline
 
   - name: sossq
     inputs:

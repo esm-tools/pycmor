@@ -677,7 +677,7 @@ def dependencies(doc, year, repointer, config=None):
             streams = validate_input_streams(files, [year], target_frequency, monthly_points=previous_year,
                                              restart_point=restart_point)
             steps=[s for p in doc.get('pipelines',[]) if p['name'] in r.get('pipelines',[]) for s in p.get('steps',[])]
-            if any('compute_square' in s for s in steps) and any(
+            if any(k in s for s in steps for k in ('compute_square', 'square_with_subdaily_variance')) and any(
                     stream['frequency'] in ('yr','mon') for stream in streams.values()):
                 raise ValueError('MISSING_FREQUENCY: mean of squares cannot be recovered by squaring monthly means')
     if r.get('cwd_file'):
@@ -686,6 +686,13 @@ def dependencies(doc, year, repointer, config=None):
         if absent := sorted(p for p in debris if not p.is_file()):
             raise ValueError(f'MISSING_SECONDARY: {absent[0]}')
         paths.update(debris)
+    if r.get('subdaily_file'):
+        # square_with_subdaily_variance reads the 3-hourly samples of each year next to the daily file.
+        samples = {p.with_name(r['subdaily_file'].format(year=y)) for p in primary_files
+                   for y in [int(m) for m in re.findall(r'(?<!\d)(\d{4})(?!\d)', p.name)][-1:]}
+        if not samples or (absent := sorted(p for p in samples if not p.is_file())):
+            raise ValueError(f'MISSING_SECONDARY: {absent[0] if samples else r["subdaily_file"]}')
+        paths.update(samples)
     if name in ('dslw', 'dsw', 'mrtws', 'mrsow', 'dcw', 'dsn'):
         if name in ('dcw', 'dsn'):
             required = ['src'] if name == 'dcw' else ['sd']
