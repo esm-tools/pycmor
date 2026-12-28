@@ -1094,17 +1094,9 @@ rules:
     pipelines:
       - sfdsi_from_fw_ice_mask_pipeline
 
-  # Virtual salt flux into sea water from ice thermodynamics
-  - name: vsfsit
-    inputs:
-      - path: *dp
-        pattern: virtsalt\.fesom\.\d{4}\.nc
-    compound_name: ocean.vsfsit.tavg-u-hxy-sea.mon.glb
-    model_variable: virtsalt
-    scale_factor: 1.0
-    scaled_units: "kg m-2 s-1"
-    pipelines:
-      - scale_pipeline
+  # vsfsit is not delivered (Jan, 2026-12-28): FESOM's virtsalt comes from the total
+  # water flux (ice_oce_coupling.F90, virtual_salt = rsss*water_flux), so it is the
+  # whole virtual salt flux (published as vsf), not the sea ice part. LR: F37.
 
   # Water flux into ocean from ice thermodynamics (Omon table)
   - name: siflfwbot_omon

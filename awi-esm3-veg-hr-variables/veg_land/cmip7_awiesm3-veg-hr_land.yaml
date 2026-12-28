@@ -544,16 +544,9 @@ rules:
 
   # --- Yearly Lut variables (Eyr) ---
 
-  - name: cLitterLut_yr
-    inputs:
-      - path: *ldp
-        pattern: "*/run1/cLitterLut_yearly.out"
-    compound_name: land.cLitterLut.tpt-u-hxy-multi.yr.glb
-    model_variable: psl
-    source_units: "kg m-2"
-    file_timespan: "10YS"
-    pipelines:
-      - lpjg_yearly_lut_pipeline
+  # cLitterLut is not delivered (Jan, 2026-12-28): LPJ-GUESS adds the coarse woody
+  # debris to it, and there is no debris table per land-use tile to take it out
+  # again as subtract_lpjguess_cwd does for cLitter. Litter must not include it.
 
   - name: cProductLut_yr
     inputs:

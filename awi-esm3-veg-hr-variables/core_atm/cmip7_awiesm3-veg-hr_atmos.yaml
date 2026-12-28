@@ -518,43 +518,43 @@ rules:
   # --- Computed variables (multi-input pipelines) ---
 
   - name: sfcWind
-    grid_label: g129
-    grid: "OpenIFS TCo319 regridded to a regular 0.278 x 0.281 degree latitude-longitude grid (640 x 1296)"
+    # The mean of the hourly speeds, not the speed of the mean 10u and 10v (the
+    # data request asks for the former). The hourly fields are on the native g122.
     inputs:
       - path: *dp
-        pattern: atm_remapped_1m_10u_.*\.nc
+        pattern: atmos_1h_sfc_10u_.*\.nc
     compound_name: atmos.sfcWind.tavg-h10m-hxy-u.mon.glb
     model_variable: 10u
     second_input_path: *dp
-    second_input_pattern: atm_remapped_1m_10v_.*\.nc
+    second_input_pattern: atmos_1h_sfc_10v_.*\.nc
     second_variable: 10v
     pipelines:
       - sfcwind_pipeline
 
   - name: hurs
-    grid_label: g129
-    grid: "OpenIFS TCo319 regridded to a regular 0.278 x 0.281 degree latitude-longitude grid (640 x 1296)"
+    # From hourly 2t and 2d, then averaged: humidity of the mean fields is not the
+    # mean humidity. The hourly fields are on the native g122.
     inputs:
       - path: *dp
-        pattern: atm_remapped_1m_2t_.*\.nc
+        pattern: atmos_1h_sfc_2t_.*\.nc
     compound_name: atmos.hurs.tavg-h2m-hxy-u.mon.glb
     model_variable: 2t
     second_input_path: *dp
-    second_input_pattern: atm_remapped_1m_2d_.*\.nc
+    second_input_pattern: atmos_1h_sfc_2d_.*\.nc
     second_variable: 2d
     pipelines:
       - hurs_pipeline
 
   - name: huss
-    grid_label: g129
-    grid: "OpenIFS TCo319 regridded to a regular 0.278 x 0.281 degree latitude-longitude grid (640 x 1296)"
+    # From hourly 2d and sp, then averaged: humidity of the mean fields is not the
+    # mean humidity. The hourly fields are on the native g122.
     inputs:
       - path: *dp
-        pattern: atm_remapped_1m_2d_.*\.nc
+        pattern: atmos_1h_sfc_2d_.*\.nc
     compound_name: atmos.huss.tavg-h2m-hxy-u.mon.glb
     model_variable: 2d
     second_input_path: *dp
-    second_input_pattern: atm_remapped_1m_sp_.*\.nc
+    second_input_pattern: atmos_1h_sfc_sp_.*\.nc
     second_variable: sp
     pipelines:
       - huss_pipeline
@@ -762,43 +762,43 @@ rules:
     model_variable: 10v
 
   - name: sfcWind_day
-    grid_label: g129
-    grid: "OpenIFS TCo319 regridded to a regular 0.278 x 0.281 degree latitude-longitude grid (640 x 1296)"
+    # The mean of the hourly speeds, not the speed of the mean 10u and 10v (the
+    # data request asks for the former). The hourly fields are on the native g122.
     inputs:
       - path: *dp
-        pattern: atm_remapped_1d_10u_.*\.nc
+        pattern: atmos_1h_sfc_10u_.*\.nc
     compound_name: atmos.sfcWind.tavg-h10m-hxy-u.day.glb
     model_variable: 10u
     second_input_path: *dp
-    second_input_pattern: atm_remapped_1d_10v_.*\.nc
+    second_input_pattern: atmos_1h_sfc_10v_.*\.nc
     second_variable: 10v
     pipelines:
       - sfcwind_pipeline
 
   - name: hurs_day
-    grid_label: g129
-    grid: "OpenIFS TCo319 regridded to a regular 0.278 x 0.281 degree latitude-longitude grid (640 x 1296)"
+    # From hourly 2t and 2d, then averaged: humidity of the mean fields is not the
+    # mean humidity. The hourly fields are on the native g122.
     inputs:
       - path: *dp
-        pattern: atm_remapped_1d_2t_.*\.nc
+        pattern: atmos_1h_sfc_2t_.*\.nc
     compound_name: atmos.hurs.tavg-h2m-hxy-u.day.glb
     model_variable: 2t
     second_input_path: *dp
-    second_input_pattern: atm_remapped_1d_2d_.*\.nc
+    second_input_pattern: atmos_1h_sfc_2d_.*\.nc
     second_variable: 2d
     pipelines:
       - hurs_pipeline
 
   - name: huss_day
-    grid_label: g129
-    grid: "OpenIFS TCo319 regridded to a regular 0.278 x 0.281 degree latitude-longitude grid (640 x 1296)"
+    # From hourly 2d and sp, then averaged: humidity of the mean fields is not the
+    # mean humidity. The hourly fields are on the native g122.
     inputs:
       - path: *dp
-        pattern: atm_remapped_1d_2d_.*\.nc
+        pattern: atmos_1h_sfc_2d_.*\.nc
     compound_name: atmos.huss.tavg-h2m-hxy-u.day.glb
     model_variable: 2d
     second_input_path: *dp
-    second_input_pattern: atm_remapped_1d_sp_.*\.nc
+    second_input_pattern: atmos_1h_sfc_sp_.*\.nc
     second_variable: sp
     pipelines:
       - huss_pipeline
