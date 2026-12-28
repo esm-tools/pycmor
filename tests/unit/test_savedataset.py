@@ -66,6 +66,7 @@ import pytest
 import xarray as xr
 
 from pycmor.core.config import PycmorConfigManager
+from pycmor.std_lib.coordinate_dtypes import coordinate_encoding
 from pycmor.std_lib.files import _filename_time_range, save_dataset
 from pycmor.std_lib.timeaverage import _get_time_method  # noqa: F401
 
@@ -181,6 +182,7 @@ def test_save_dataset_saves_to_single_file_when_no_time_axis(tmp_path):
     rule.experiment_id = "historical"
     rule.file_timespan = "1YE"
     rule.output_directory = t
+    rule.coordinate_dtype = "keep"
     # rule["institution"] = "AWI"
     save_dataset(da, rule)
 
@@ -298,3 +300,218 @@ def test_save_dataset_with_custom_time_settings(tmp_path):
         assert (
             time_var.encoding["calendar"] == custom_calendar
         ), f"XArray encoding calendar does not match. Expected {custom_calendar}, got {time_var.encoding['calendar']}"
+
+
+@pytest.mark.parametrize("coord_name", ["lat", "lon", "latitude", "longitude"])
+@pytest.mark.parametrize("input_dtype", [np.float32, np.float16])
+def test_save_dataset_writes_geo_coords_as_float64(tmp_path, coord_name, input_dtype):
+    """By default lat and lon are written as float64, the type in the CMIP7 coordinate table."""
+    dates = xr.cftime_range(start="2001", periods=2, freq="MS", calendar="noleap")
+    coords = {
+        "time": dates,
+        coord_name: np.array([-45.0, 0.0, 45.0], dtype=input_dtype),
+    }
+    da = xr.DataArray(
+        np.zeros((2, 3), dtype=np.float32),
+        coords=coords,
+        dims=["time", coord_name],
+        name="tos",
+    )
+    rule = Mock()
+    rule._pycmor_cfg = PycmorConfigManager.from_pycmor_cfg({})
+    rule.data_request_variable.frequency = "mon"
+    rule.data_request_variable.table_header.approx_interval = 30
+    rule.cmor_variable = "tos"
+    rule.variant_label = "r1i1p1f1"
+    rule.source_id = "AWI-ESM-3"
+    rule.experiment_id = "historical"
+    rule.file_timespan = "2YS"
+    rule.output_directory = str(tmp_path)
+
+    save_dataset(da, rule)
+
+    saved = list(tmp_path.glob("*.nc"))
+    assert len(saved) == 1
+    with xr.open_dataset(saved[0]) as ds:
+        assert ds[coord_name].dtype == np.float64, f"{coord_name} should be float64 on disk, got {ds[coord_name].dtype}"
+    # the object passed in is not changed
+    assert da.coords[coord_name].dtype == input_dtype
+
+
+@pytest.mark.parametrize("bounds_name", ["lat_bnds", "lon_bnds", "lat_bounds", "lon_bounds"])
+def test_save_dataset_writes_geo_bounds_as_float64(tmp_path, bounds_name):
+    """By default the bounds are written as float64 too."""
+    dates = xr.cftime_range(start="2001", periods=2, freq="MS", calendar="noleap")
+    coord_name = "lat" if "lat" in bounds_name else "lon"
+    coord_vals = np.array([-45.0, 0.0, 45.0], dtype=np.float32)
+    bounds_vals = np.array([[-67.5, -22.5], [-22.5, 22.5], [22.5, 67.5]], dtype=np.float32)
+    ds = xr.Dataset(
+        {
+            "tos": xr.DataArray(
+                np.zeros((2, 3), dtype=np.float32),
+                coords={"time": dates, coord_name: coord_vals},
+                dims=["time", coord_name],
+            ),
+            bounds_name: xr.DataArray(bounds_vals, dims=[coord_name, "bnds"]),
+        }
+    )
+    rule = Mock()
+    rule._pycmor_cfg = PycmorConfigManager.from_pycmor_cfg({})
+    rule.data_request_variable.frequency = "mon"
+    rule.data_request_variable.table_header.approx_interval = 30
+    rule.cmor_variable = "tos"
+    rule.variant_label = "r1i1p1f1"
+    rule.source_id = "AWI-ESM-3"
+    rule.experiment_id = "historical"
+    rule.file_timespan = "2YS"
+    rule.output_directory = str(tmp_path)
+
+    save_dataset(ds, rule)
+
+    saved = list(tmp_path.glob("*.nc"))
+    assert len(saved) == 1
+    with xr.open_dataset(saved[0]) as result:
+        assert (
+            result[bounds_name].dtype == np.float64
+        ), f"{bounds_name} should be float64 on disk, got {result[bounds_name].dtype}"
+    # the object passed in is not changed
+    assert ds[bounds_name].dtype == np.float32
+
+
+def _coordinate_dataset_and_rule(tmp_path):
+    """A float32 dataset with lat bounds, and a rule that really uses the chunking options."""
+    ds = xr.Dataset(
+        {
+            "tos": (("time", "lat"), np.zeros((2, 3), dtype=np.float32)),
+            "lat_bnds": (("lat", "bnds"), np.array([[-67.5, -22.5], [-22.5, 22.5], [22.5, 67.5]], dtype=np.float32)),
+        },
+        coords={
+            "time": xr.date_range("2001", periods=2, freq="MS", calendar="noleap", use_cftime=True),
+            "lat": np.array([-45.0, 0.0, 45.0], dtype=np.float32),
+        },
+    )
+    rule = Mock()
+    for name in (
+        "netcdf_enable_chunking",
+        "netcdf_chunk_algorithm",
+        "netcdf_chunk_size",
+        "netcdf_chunk_tolerance",
+        "netcdf_chunk_prefer_time",
+        "netcdf_compression_level",
+        "netcdf_enable_compression",
+        "coordinate_dtype",
+        "coordinate_names",
+        "time_units",
+        "time_calendar",
+    ):
+        delattr(rule, name)  # otherwise the mock hides the configured value
+    rule._pycmor_cfg = PycmorConfigManager.from_pycmor_cfg({})
+    rule.data_request_variable.frequency = "mon"
+    rule.data_request_variable.table_header.approx_interval = 30
+    rule.cmor_variable = "tos"
+    rule.variant_label = "r1i1p1f1"
+    rule.source_id = "AWI-ESM-3"
+    rule.experiment_id = "historical"
+    rule.file_timespan = "2YS"
+    rule.output_directory = str(tmp_path)
+    return ds, rule
+
+
+def _written_dtypes(tmp_path):
+    (path,) = tmp_path.glob("*.nc")
+    with xr.open_dataset(path) as ds:
+        assert ds["tos"].encoding["zlib"], "the chunk encoding was not used, so the test proves nothing"
+        assert ds["tos"].dtype == np.float32
+        return ds["lat"].dtype, ds["lat_bnds"].dtype
+
+
+def test_coordinate_dtype_default_survives_chunk_encoding(tmp_path):
+    ds, rule = _coordinate_dataset_and_rule(tmp_path)
+    returned = save_dataset(ds, rule)
+    assert _written_dtypes(tmp_path) == (np.float64, np.float64)
+    # only the file is different, not the data in memory
+    for name in ("lat", "lat_bnds"):
+        assert ds[name].dtype == returned[name].dtype == np.float32
+        assert "dtype" not in ds[name].encoding
+
+
+def test_coordinate_dtype_with_native_timespan_and_no_time(tmp_path):
+    for name, select in {"native": lambda ds: ds, "fixed": lambda ds: ds.isel(time=0, drop=True)}.items():
+        (tmp_path / name).mkdir()
+        ds, rule = _coordinate_dataset_and_rule(tmp_path / name)
+        rule.file_timespan = "file_native"
+        rule.adjust_timestamp = None
+        rule.netcdf_enable_chunking = name == "native"  # the chunks of a small dataset without time are too large
+        source = tmp_path / f"{name}_source.nc"
+        ds.to_netcdf(source)
+        rule.inputs = [Mock(files=[source])]
+        save_dataset(select(ds), rule)
+        paths = list((tmp_path / name).glob("*.nc"))
+        assert paths, name
+        for path in paths:
+            with xr.open_dataset(path) as written:
+                assert written["lat"].dtype == written["lat_bnds"].dtype == np.float64, path
+
+
+def test_coordinate_dtype_keep_leaves_the_data_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYCMOR_COORDINATE_DTYPE", "keep")
+    ds, rule = _coordinate_dataset_and_rule(tmp_path)
+    save_dataset(ds, rule)
+    assert _written_dtypes(tmp_path) == (np.float32, np.float32)
+
+
+def test_coordinate_dtype_on_the_rule_wins(tmp_path):
+    ds, rule = _coordinate_dataset_and_rule(tmp_path)
+    rule.coordinate_dtype = "keep"
+    save_dataset(ds, rule)
+    assert _written_dtypes(tmp_path) == (np.float32, np.float32)
+
+
+def test_coordinate_dtype_accepts_a_numpy_type(tmp_path):
+    ds, rule = _coordinate_dataset_and_rule(tmp_path)
+    rule.coordinate_dtype = "float32"
+    save_dataset(ds.assign_coords(lat=ds["lat"].astype("float64")), rule)
+    assert _written_dtypes(tmp_path) == (np.float32, np.float32)
+
+
+@pytest.mark.parametrize("value", ["", "float16", "int32", "tabel"])
+def test_coordinate_dtype_rejects_other_values(tmp_path, value):
+    ds, rule = _coordinate_dataset_and_rule(tmp_path)
+    rule.coordinate_dtype = value
+    with pytest.raises(ValueError, match="coordinate_dtype"):
+        save_dataset(ds, rule)
+
+
+def test_coordinate_encoding_follows_the_table(tmp_path):
+    _, rule = _coordinate_dataset_and_rule(tmp_path)
+    ds = xr.Dataset(
+        {"hur": (("time", "plev", "site"), np.zeros((1, 2, 2), dtype=np.float32))},
+        coords={
+            "time": [0.5],
+            "plev": ("plev", np.array([100000, 92500]), {"bounds": "p_edges"}),
+            "p_edges": (("plev", "bnds"), np.zeros((2, 2), dtype=np.float32)),
+            "site": np.array([1, 2], dtype=np.int64),
+            "lev": np.float32(1),  # some of its entries in the table have no type
+            "basin": "global_ocean",
+        },
+    )
+    # not in it: time, text, and the variable hur, which shares its name with an axis
+    assert coordinate_encoding(ds, rule) == {
+        "plev": {"dtype": "float64"},
+        "p_edges": {"dtype": "float64"},
+        "site": {"dtype": "int32"},
+        "lev": {"dtype": "float64"},
+    }
+
+
+def test_coordinate_names_global_and_on_the_rule(tmp_path, monkeypatch):
+    _, rule = _coordinate_dataset_and_rule(tmp_path)
+    values = np.zeros((2, 2), dtype=np.float32)
+    names = ("nav_lat", "nav_lat_bnds", "nav_lon")
+    ds = xr.Dataset({name: (("y", "x"), values) for name in names})
+    assert coordinate_encoding(ds, rule) == {}
+    monkeypatch.setenv("PYCMOR_COORDINATE_NAMES", "nav_lat, nav_lon")
+    rule._pycmor_cfg = PycmorConfigManager.from_pycmor_cfg({})
+    assert set(coordinate_encoding(ds, rule)) == set(names)
+    rule.coordinate_names = ["nav_lon"]
+    assert coordinate_encoding(ds, rule) == {"nav_lon": {"dtype": "float64"}}

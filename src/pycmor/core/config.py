@@ -75,9 +75,19 @@ import os
 import pathlib
 from importlib.resources import files
 
+import numpy as np
 from everett import InvalidKeyError
 from everett.ext.yamlfile import ConfigYamlEnv
-from everett.manager import ChoiceOf, ConfigDictEnv, ConfigManager, ConfigOSEnv, Option, _get_component_name, parse_bool
+from everett.manager import (
+    ChoiceOf,
+    ConfigDictEnv,
+    ConfigManager,
+    ConfigOSEnv,
+    ListOf,
+    Option,
+    _get_component_name,
+    parse_bool,
+)
 
 DIMENSIONLESS_MAPPING_TABLE = files("pycmor.data").joinpath("dimensionless_mappings.yaml")
 
@@ -86,6 +96,19 @@ def _parse_bool(value):
     if isinstance(value, bool):
         return value
     return parse_bool(value)
+
+
+def parse_coordinate_dtype(value):
+    """Check a ``coordinate_dtype``: 'table', 'keep' or a NumPy type that NetCDF can store coordinates in."""
+    if value in ("table", "keep"):
+        return value
+    try:
+        dtype = np.dtype(value)
+    except TypeError:
+        dtype = None
+    if not value or dtype not in (np.float32, np.float64):
+        raise ValueError(f"coordinate_dtype must be 'table', 'keep', 'float32' or 'float64', not {value!r}")
+    return dtype.name
 
 
 # Structured definition of xarray-related configuration options
@@ -429,6 +452,23 @@ class PycmorConfig:
             default="yes",
             doc="Whether the time axis is unlimited in xarray.",
             parser=_parse_bool,
+        )
+        coordinate_dtype = Option(
+            default="table",
+            doc=(
+                "Data type of the coordinates and their bounds in the output files: 'table' for the type "
+                "in the CMIP7 coordinate table, 'keep' to leave them as they are, or a NumPy floating "
+                "point type such as 'float32' for all of them. Can be overridden per rule."
+            ),
+            parser=parse_coordinate_dtype,
+        )
+        coordinate_names = Option(
+            default="",
+            doc=(
+                "Comma-separated names of further coordinates that coordinate_dtype applies to, for models "
+                "that do not use the names of the CMIP7 coordinate table. Can be overridden per rule."
+            ),
+            parser=ListOf(str),
         )
         netcdf_enable_chunking = Option(
             default="yes",

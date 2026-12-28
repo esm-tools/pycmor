@@ -51,6 +51,7 @@ from .chunking import (
     calculate_chunks_simple,
     get_encoding_with_chunks,
 )
+from .coordinate_dtypes import coordinate_encoding, set_coordinate_encoding
 from .dataset_helpers import get_time_label, has_time_axis
 
 
@@ -444,6 +445,10 @@ def _calculate_netcdf_chunks(ds: xr.Dataset, rule) -> dict:
             compression_level=compression_level,
             enable_compression=enable_compression,
         )
+        # to_netcdf replaces a variable's own encoding with this one, so repeat the type here
+        for name, enc in coordinate_encoding(ds, rule).items():
+            if name in encoding:
+                encoding[name].update(enc)
         logger.info(f"Calculated NetCDF chunks: {chunks}")
         return encoding
     except Exception as e:
@@ -508,6 +513,9 @@ def save_dataset(da: xr.DataArray, rule):
     # Set default calendar if none is specified
     if time_encoding.get("calendar") is None:
         time_encoding["calendar"] = "standard"
+
+    da = set_coordinate_encoding(da, rule)
+
     if not has_time_axis(da):
         filepath = create_filepath(da, rule)
         # Calculate chunking encoding
