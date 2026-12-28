@@ -165,6 +165,7 @@ exclude = ["tests*"]
 pycmor = [
     "data/*.yaml",
     "data/cmip7/all_var_info.json",
+    "data/cmip7/CMIP7_coordinate.json",
     "tutorial/datasets/*.yaml",
 ]
 

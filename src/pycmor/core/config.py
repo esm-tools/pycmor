@@ -75,6 +75,7 @@ import os
 import pathlib
 from importlib.resources import files
 
+import numpy as np
 from everett import InvalidKeyError
 from everett.ext.yamlfile import ConfigYamlEnv
 from everett.manager import (
@@ -95,6 +96,19 @@ def _parse_bool(value):
     if isinstance(value, bool):
         return value
     return parse_bool(value)
+
+
+def parse_coordinate_dtype(value):
+    """Check a ``coordinate_dtype``: 'table', 'keep' or a NumPy type that NetCDF can store coordinates in."""
+    if value in ("table", "keep"):
+        return value
+    try:
+        dtype = np.dtype(value)
+    except TypeError:
+        dtype = None
+    if not value or dtype not in (np.float32, np.float64):
+        raise ValueError(f"coordinate_dtype must be 'table', 'keep', 'float32' or 'float64', not {value!r}")
+    return dtype.name
 
 
 # Structured definition of xarray-related configuration options
@@ -439,22 +453,21 @@ class PycmorConfig:
             doc="Whether the time axis is unlimited in xarray.",
             parser=_parse_bool,
         )
-        latlon_dtype = Option(
-            default="float64",
+        coordinate_dtype = Option(
+            default="table",
             doc=(
-                "Data type of latitude, longitude and their bounds in the output files. "
-                "'float64' is what the CMIP7 coordinate table asks for ('type': 'double'); "
-                "'keep' leaves them as they are. Can be overridden per rule."
+                "Data type of the coordinates and their bounds in the output files: 'table' for the type "
+                "in the CMIP7 coordinate table, 'keep' to leave them as they are, or a NumPy floating "
+                "point type such as 'float32' for all of them. Can be overridden per rule."
             ),
-            parser=ChoiceOf(str, choices=["float64", "keep"]),
+            parser=parse_coordinate_dtype,
         )
-        latlon_names = Option(
-            default=(
-                "lat,lon,latitude,longitude,"
-                "lat_bnds,lon_bnds,lat_bounds,lon_bounds,"
-                "latitude_bnds,longitude_bnds,latitude_bounds,longitude_bounds"
+        coordinate_names = Option(
+            default="",
+            doc=(
+                "Comma-separated names of further coordinates that coordinate_dtype applies to, for models "
+                "that do not use the names of the CMIP7 coordinate table. Can be overridden per rule."
             ),
-            doc="Names of the variables that latlon_dtype applies to. Can be overridden per rule.",
             parser=ListOf(str),
         )
         netcdf_enable_chunking = Option(

@@ -39,30 +39,39 @@ The full list of possibilities for the frequency strings can be found here: http
 This can also be changed globally and overridden on a per-rule basis. You can either do this in the inherit section, or, in the ``pycmor`` configuration as
 the key ``file_timespan``. Note that the ``pycmor`` configuration can also be shared across runs, see the detailed information in :ref:`pycmor_configuration`
 
-Data Type of Latitude and Longitude
------------------------------------
+Data Type of Coordinates
+------------------------
 
-Latitude, longitude and their bounds are written as ``float64``. This is the type of both axes in the CMIP7 coordinate
-table (``"type": "double"``), and CMOR takes it from there as well. Only the file is affected, not the data in memory.
+Coordinates and their bounds are written in the type that the CMIP7 coordinate table gives for the axis, for example
+``float64`` for latitude, longitude and pressure levels (``"type": "double"``). Only the file is affected, not the data in
+memory. Time and text coordinates are not touched.
 
-Use ``latlon_dtype: keep`` to write them in the type they have:
+The key ``coordinate_dtype`` changes this:
+
+``table``
+    The type in the coordinate table. This is the default.
+``keep``
+    The type the coordinates already have.
+``float32`` or ``float64``
+    This type for all of them.
 
 .. code-block::  yaml
 
     rules:
       - ... other rule configuration ...
-        latlon_dtype: keep
+        coordinate_dtype: keep
         ... other rule configuration ...
       - ...another rule...
 
-For all rules, put the key into the ``inherit`` section, or set the environment variable ``PYCMOR_LATLON_DTYPE=keep``.
+For all rules, put the key into the ``inherit`` section, or set the environment variable ``PYCMOR_COORDINATE_DTYPE=keep``.
 
-The option applies to ``lat``, ``lon``, ``latitude``, ``longitude`` and their bounds (``lat_bnds``, ``lat_bounds``, ...).
-If yours have other names, list them all, bounds included:
+Coordinates are found by their name in the table (``lat`` or ``latitude``), and bounds by the ``bounds`` attribute of the
+coordinate or the endings ``_bnds`` and ``_bounds``. If your model uses other names, add them; they are written as
+``float64``:
 
 .. code-block::  yaml
 
     rules:
       - ... other rule configuration ...
-        latlon_names: [nav_lat, nav_lon, nav_lat_bnds, nav_lon_bnds]
+        coordinate_names: [nav_lat, nav_lon]
         ... other rule configuration ...

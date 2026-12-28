@@ -168,6 +168,7 @@ def test_save_dataset(mocker):
     rule.variant_label = "r1i1p1f1"
     rule.source_id = "AWI-CM-1-1-MR"
     rule.experiment_id = "historical"
+    rule.coordinate_dtype = "keep"
     rule.institution = "AWI"
     rule.adjust_timestamp = None
     rule.file_timespan = "6MS"

@@ -51,6 +51,7 @@ from .chunking import (
     calculate_chunks_simple,
     get_encoding_with_chunks,
 )
+from .coordinate_dtypes import coordinate_encoding, set_coordinate_encoding
 from .dataset_helpers import get_time_label, has_time_axis
 
 
@@ -445,7 +446,7 @@ def _calculate_netcdf_chunks(ds: xr.Dataset, rule) -> dict:
             enable_compression=enable_compression,
         )
         # to_netcdf replaces a variable's own encoding with this one, so repeat the type here
-        for name, enc in _latlon_encoding(ds, rule).items():
+        for name, enc in coordinate_encoding(ds, rule).items():
             if name in encoding:
                 encoding[name].update(enc)
         logger.info(f"Calculated NetCDF chunks: {chunks}")
@@ -453,38 +454,6 @@ def _calculate_netcdf_chunks(ds: xr.Dataset, rule) -> dict:
     except Exception as e:
         logger.warning(f"Failed to calculate chunks: {e}. Proceeding without chunking.")
         return {}
-
-
-def _latlon_encoding(ds, rule) -> dict:
-    """The encoding that writes latitude, longitude and their bounds in the configured type.
-
-    Two options control it, globally or on a rule: ``latlon_dtype`` is either
-    ``float64``, the type of both axes in the CMIP7 coordinate table, or ``keep``,
-    which leaves them as they are. ``latlon_names`` lists the variables it is for.
-    """
-    dtype = rule._pycmor_cfg("latlon_dtype")
-    rule_dtype = getattr(rule, "latlon_dtype", None)
-    if isinstance(rule_dtype, str):
-        if rule_dtype not in ("float64", "keep"):
-            raise ValueError(f"latlon_dtype must be 'float64' or 'keep', not {rule_dtype!r}")
-        dtype = rule_dtype
-    if dtype != "float64":
-        return {}
-    names = getattr(rule, "latlon_names", None)
-    if not isinstance(names, (list, tuple)):
-        names = rule._pycmor_cfg("latlon_names")
-    present = set(ds.coords) | set(getattr(ds, "data_vars", ()))
-    return {name: {"dtype": dtype} for name in names if name in present and ds[name].dtype.kind in "fiu"}
-
-
-def _set_latlon_encoding(da, rule):
-    """Return ``da`` with the encoding of ``_latlon_encoding`` set; the data and the input stay as they are."""
-    encoding = _latlon_encoding(da, rule)
-    if encoding:
-        da = da.copy(deep=False)
-        for name, enc in encoding.items():
-            da[name].encoding.update(enc)
-    return da
 
 
 def save_dataset(da: xr.DataArray, rule):
@@ -545,7 +514,7 @@ def save_dataset(da: xr.DataArray, rule):
     if time_encoding.get("calendar") is None:
         time_encoding["calendar"] = "standard"
 
-    da = _set_latlon_encoding(da, rule)
+    da = set_coordinate_encoding(da, rule)
 
     if not has_time_axis(da):
         filepath = create_filepath(da, rule)
@@ -592,6 +561,7 @@ def save_dataset(da: xr.DataArray, rule):
         if da.name is None:
             da = da.rename("data")
         da = da.to_dataset()
+
     # Set time variable attributes
     if rule._pycmor_cfg("xarray_time_set_standard_name"):
         da[time_label].attrs["standard_name"] = "time"

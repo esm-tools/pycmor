@@ -66,6 +66,7 @@ import pytest
 import xarray as xr
 
 from pycmor.core.config import PycmorConfigManager
+from pycmor.std_lib.coordinate_dtypes import coordinate_encoding
 from pycmor.std_lib.files import _filename_time_range, save_dataset
 from pycmor.std_lib.timeaverage import _get_time_method  # noqa: F401
 
@@ -181,6 +182,7 @@ def test_save_dataset_saves_to_single_file_when_no_time_axis(tmp_path):
     rule.experiment_id = "historical"
     rule.file_timespan = "1YE"
     rule.output_directory = t
+    rule.coordinate_dtype = "keep"
     # rule["institution"] = "AWI"
     save_dataset(da, rule)
 
@@ -376,7 +378,7 @@ def test_save_dataset_writes_geo_bounds_as_float64(tmp_path, bounds_name):
     assert ds[bounds_name].dtype == np.float32
 
 
-def _latlon_dataset_and_rule(tmp_path):
+def _coordinate_dataset_and_rule(tmp_path):
     """A float32 dataset with lat bounds, and a rule that really uses the chunking options."""
     ds = xr.Dataset(
         {
@@ -397,8 +399,8 @@ def _latlon_dataset_and_rule(tmp_path):
         "netcdf_chunk_prefer_time",
         "netcdf_compression_level",
         "netcdf_enable_compression",
-        "latlon_dtype",
-        "latlon_names",
+        "coordinate_dtype",
+        "coordinate_names",
         "time_units",
         "time_calendar",
     ):
@@ -423,8 +425,8 @@ def _written_dtypes(tmp_path):
         return ds["lat"].dtype, ds["lat_bnds"].dtype
 
 
-def test_latlon_dtype_default_survives_chunk_encoding(tmp_path):
-    ds, rule = _latlon_dataset_and_rule(tmp_path)
+def test_coordinate_dtype_default_survives_chunk_encoding(tmp_path):
+    ds, rule = _coordinate_dataset_and_rule(tmp_path)
     returned = save_dataset(ds, rule)
     assert _written_dtypes(tmp_path) == (np.float64, np.float64)
     # only the file is different, not the data in memory
@@ -433,10 +435,10 @@ def test_latlon_dtype_default_survives_chunk_encoding(tmp_path):
         assert "dtype" not in ds[name].encoding
 
 
-def test_latlon_dtype_with_native_timespan_and_no_time(tmp_path):
+def test_coordinate_dtype_with_native_timespan_and_no_time(tmp_path):
     for name, select in {"native": lambda ds: ds, "fixed": lambda ds: ds.isel(time=0, drop=True)}.items():
         (tmp_path / name).mkdir()
-        ds, rule = _latlon_dataset_and_rule(tmp_path / name)
+        ds, rule = _coordinate_dataset_and_rule(tmp_path / name)
         rule.file_timespan = "file_native"
         rule.adjust_timestamp = None
         rule.netcdf_enable_chunking = name == "native"  # the chunks of a small dataset without time are too large
@@ -451,32 +453,65 @@ def test_latlon_dtype_with_native_timespan_and_no_time(tmp_path):
                 assert written["lat"].dtype == written["lat_bnds"].dtype == np.float64, path
 
 
-def test_latlon_names_global_and_on_the_rule(tmp_path, monkeypatch):
-    monkeypatch.setenv("PYCMOR_LATLON_NAMES", "lat")
-    ds, rule = _latlon_dataset_and_rule(tmp_path)
-    save_dataset(ds, rule)
-    assert _written_dtypes(tmp_path) == (np.float64, np.float32)
-    rule.latlon_names = ["lat_bnds"]
-    save_dataset(ds, rule)
-    assert _written_dtypes(tmp_path) == (np.float32, np.float64)
-
-
-def test_latlon_dtype_keep_leaves_the_data_alone(tmp_path, monkeypatch):
-    monkeypatch.setenv("PYCMOR_LATLON_DTYPE", "keep")
-    ds, rule = _latlon_dataset_and_rule(tmp_path)
+def test_coordinate_dtype_keep_leaves_the_data_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYCMOR_COORDINATE_DTYPE", "keep")
+    ds, rule = _coordinate_dataset_and_rule(tmp_path)
     save_dataset(ds, rule)
     assert _written_dtypes(tmp_path) == (np.float32, np.float32)
 
 
-def test_latlon_dtype_on_the_rule_wins(tmp_path):
-    ds, rule = _latlon_dataset_and_rule(tmp_path)
-    rule.latlon_dtype = "keep"
+def test_coordinate_dtype_on_the_rule_wins(tmp_path):
+    ds, rule = _coordinate_dataset_and_rule(tmp_path)
+    rule.coordinate_dtype = "keep"
     save_dataset(ds, rule)
     assert _written_dtypes(tmp_path) == (np.float32, np.float32)
 
 
-def test_latlon_dtype_rejects_other_values(tmp_path):
-    ds, rule = _latlon_dataset_and_rule(tmp_path)
-    rule.latlon_dtype = "float16"
-    with pytest.raises(ValueError, match="latlon_dtype"):
+def test_coordinate_dtype_accepts_a_numpy_type(tmp_path):
+    ds, rule = _coordinate_dataset_and_rule(tmp_path)
+    rule.coordinate_dtype = "float32"
+    save_dataset(ds.assign_coords(lat=ds["lat"].astype("float64")), rule)
+    assert _written_dtypes(tmp_path) == (np.float32, np.float32)
+
+
+@pytest.mark.parametrize("value", ["", "float16", "int32", "tabel"])
+def test_coordinate_dtype_rejects_other_values(tmp_path, value):
+    ds, rule = _coordinate_dataset_and_rule(tmp_path)
+    rule.coordinate_dtype = value
+    with pytest.raises(ValueError, match="coordinate_dtype"):
         save_dataset(ds, rule)
+
+
+def test_coordinate_encoding_follows_the_table(tmp_path):
+    _, rule = _coordinate_dataset_and_rule(tmp_path)
+    ds = xr.Dataset(
+        {"hur": (("time", "plev", "site"), np.zeros((1, 2, 2), dtype=np.float32))},
+        coords={
+            "time": [0.5],
+            "plev": ("plev", np.array([100000, 92500]), {"bounds": "p_edges"}),
+            "p_edges": (("plev", "bnds"), np.zeros((2, 2), dtype=np.float32)),
+            "site": np.array([1, 2], dtype=np.int64),
+            "lev": np.float32(1),  # some of its entries in the table have no type
+            "basin": "global_ocean",
+        },
+    )
+    # not in it: time, text, and the variable hur, which shares its name with an axis
+    assert coordinate_encoding(ds, rule) == {
+        "plev": {"dtype": "float64"},
+        "p_edges": {"dtype": "float64"},
+        "site": {"dtype": "int32"},
+        "lev": {"dtype": "float64"},
+    }
+
+
+def test_coordinate_names_global_and_on_the_rule(tmp_path, monkeypatch):
+    _, rule = _coordinate_dataset_and_rule(tmp_path)
+    values = np.zeros((2, 2), dtype=np.float32)
+    names = ("nav_lat", "nav_lat_bnds", "nav_lon")
+    ds = xr.Dataset({name: (("y", "x"), values) for name in names})
+    assert coordinate_encoding(ds, rule) == {}
+    monkeypatch.setenv("PYCMOR_COORDINATE_NAMES", "nav_lat, nav_lon")
+    rule._pycmor_cfg = PycmorConfigManager.from_pycmor_cfg({})
+    assert set(coordinate_encoding(ds, rule)) == set(names)
+    rule.coordinate_names = ["nav_lon"]
+    assert coordinate_encoding(ds, rule) == {"nav_lon": {"dtype": "float64"}}
