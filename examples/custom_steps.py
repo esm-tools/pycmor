@@ -7952,3 +7952,110 @@ def add_hybrid_sigma_coordinate(data, rule):
     )
 
     return ds[da_name] if was_dataarray and da_name in ds else ds
+
+
+def _stamp_key(t):
+    """(year, month, day, hour, minute, second) of a cftime, numpy or pandas time."""
+    if isinstance(t, np.datetime64):
+        import pandas as pd
+
+        t = pd.Timestamp(t).to_pydatetime()
+    elif hasattr(t, "to_pydatetime"):
+        t = t.to_pydatetime()
+    return (t.year, t.month, t.day, t.hour, t.minute, t.second)
+
+
+def mask_below_surface(data, rule):
+    """Set pressure levels below the surface to missing ("where air").
+
+    The CMIP7 pressure-level products with the ``-air`` branding carry
+    ``time: mean where air`` (or ``time: point``) in their cell_methods.
+    OpenIFS writes every requested level everywhere and extrapolates below
+    the ground, so without this the files hold 1000 hPa values over Tibet
+    and Antarctica.
+
+    Surface pressure comes from ``surface_pressure_path`` /
+    ``surface_pressure_pattern`` (variable ``surface_pressure_variable``,
+    default sp) on the same horizontal grid as the data. With
+    ``surface_pressure_point: true`` a snapshot is masked exactly with the
+    instantaneous surface pressure at the same time stamp. Otherwise a daily
+    or monthly mean is masked where the level lies below the mean surface
+    pressure of that interval, from every sample of the stream in it; the
+    mean over only the times with air cannot be recovered from a mean that
+    already includes the extrapolated values. Values above the ground are
+    not changed. Runs after timeavg, on the raw dimension names.
+    """
+    import cftime
+
+    level = [d for d in data.dims if str(d).startswith(("pressure_levels", "plev"))]
+    if len(level) != 1:
+        raise ValueError(f"mask_below_surface: expected one pressure dimension, got {dict(data.sizes)}")
+    level = level[0]
+    units = str(data[level].attrs.get("units", "Pa")).strip()
+    scale = {"Pa": 1.0, "hPa": 100.0, "mbar": 100.0}.get(units)
+    if scale is None:
+        raise ValueError(f"mask_below_surface: pressure in {units!r}, expected Pa or hPa")
+    p = data[level].values.astype(float) * scale
+
+    sp = _load_secondary_mf(rule, "surface_pressure_path", "surface_pressure_pattern", "surface_pressure_variable")
+    if sp.attrs.get("units", "Pa") not in ("Pa", "pa"):
+        raise ValueError(f"mask_below_surface: surface pressure in {sp.attrs.get('units')!r}, expected Pa")
+    stamps = sp["time"].values
+    keys = [_stamp_key(t) for t in stamps]
+    times = data["time"].values
+    if rule.get("surface_pressure_point"):
+        index = {k: i for i, k in enumerate(keys)}
+        missing = [t for t in times if _stamp_key(t) not in index]
+        if missing:
+            raise ValueError(f"mask_below_surface: no surface pressure at {missing[:3]} ({len(missing)} stamps)")
+        ps = sp.isel(time=[index[_stamp_key(t)] for t in times]).drop_vars("time", errors="ignore")
+    else:
+        frequency = str(rule.get("compound_name")).split(".")[3]
+        if frequency not in ("day", "mon"):
+            raise ValueError(f"mask_below_surface: mean masking for {frequency} is not defined")
+        width = 3 if frequency == "day" else 2
+        label = np.array(["-".join("%02d" % v for v in k[:width]) for k in keys])
+        if len(stamps) > 1:
+            calendar = getattr(stamps[0], "calendar", "standard")
+            seconds = cftime.date2num(list(stamps), "seconds since 1800-01-01", calendar)
+            step = float(np.median(np.diff(seconds)))
+        else:
+            calendar, step = "standard", None
+        wanted = []
+        for t in times:
+            k = _stamp_key(t)[:width]
+            lo = (
+                cftime.datetime(*k, calendar=calendar)
+                if width == 3
+                else cftime.datetime(k[0], k[1], 1, calendar=calendar)
+            )
+            if width == 3:
+                hi = lo + (
+                    cftime.datetime(2001, 1, 2, calendar=calendar) - cftime.datetime(2001, 1, 1, calendar=calendar)
+                )
+            else:
+                hi = cftime.datetime(k[0] + (k[1] == 12), k[1] % 12 + 1, 1, calendar=calendar)
+            expected = round((hi - lo).total_seconds() / step) if step and step <= 86400 else 1
+            name = "-".join("%02d" % v for v in k)
+            inside = np.flatnonzero(label == name)
+            if inside.size != expected:
+                raise ValueError(
+                    f"mask_below_surface: {inside.size} surface pressure samples in {name}, expected {expected}"
+                )
+            if inside[-1] - inside[0] + 1 != inside.size:
+                raise ValueError(f"mask_below_surface: surface pressure samples of {name} are not contiguous")
+            wanted.append(slice(int(inside[0]), int(inside[-1]) + 1))
+        # Plain slices, no groupby: flox/numbagg JIT-compile in the dask
+        # threads and abort the process when two threads compile at once.
+        ps = xr.concat([sp.isel(time=w).mean("time") for w in wanted], dim="time")
+    horizontal = [d for d in data.dims if d not in ("time", level)]
+    if sorted(horizontal) != sorted(d for d in ps.dims if d != "time") or any(
+        data.sizes[d] != ps.sizes[d] for d in horizontal
+    ):
+        raise ValueError(f"mask_below_surface: surface pressure {dict(ps.sizes)} does not fit {dict(data.sizes)}")
+    ps = ps.drop_vars([c for c in ps.coords], errors="ignore").assign_coords(time=data["time"])
+    air = xr.DataArray(p, dims=(level,), coords={level: data[level]}) <= ps
+    if isinstance(data, xr.Dataset):
+        return data.assign({k: v.where(air) for k, v in data.data_vars.items() if set(air.dims) <= set(v.dims)})
+    with xr.set_options(keep_attrs=True):
+        return data.where(air)

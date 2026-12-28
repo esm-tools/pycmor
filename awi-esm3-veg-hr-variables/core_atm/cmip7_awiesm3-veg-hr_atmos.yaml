@@ -30,6 +30,48 @@ jobqueue:
     walltime: '00:30:00'
 
 pipelines:
+  # "where air" pressure-level products (-air branding). DefaultPipeline
+  # plus mask_below_surface, which sets the levels below the ground to
+  # missing; OpenIFS extrapolates them. Snapshots use the instantaneous sp
+  # of the same stamp, means the mean sp of the same interval.
+  - name: plev_air_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - pycmor.std_lib.add_vertical_bounds
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_below_surface
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+  # hur_plev_pipeline plus mask_below_surface, for the -air product.
+  - name: hur_plev_air_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:compute_hur_plev
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_below_surface
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # Model-level (alevel) variables. DefaultPipeline plus the hybrid
   # sigma-pressure coordinate, which turns the bare OIFS model-level index
   # into the CMIP7 alternate_hybrid_sigma coordinate (lev, ap, b, ap_bnds,
@@ -557,6 +599,11 @@ rules:
       - path: *dp
         pattern: atm_remapped_1m_pl_t_.*\.nc
     compound_name: atmos.ta.tavg-p19-hxy-air.mon.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atm_remapped_1m_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     model_variable: t
     lazy_write: true
 
@@ -567,6 +614,11 @@ rules:
       - path: *dp
         pattern: atm_remapped_1m_pl_u_.*\.nc
     compound_name: atmos.ua.tavg-p19-hxy-air.mon.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atm_remapped_1m_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     model_variable: u
     lazy_write: true
 
@@ -577,6 +629,11 @@ rules:
       - path: *dp
         pattern: atm_remapped_1m_pl_v_.*\.nc
     compound_name: atmos.va.tavg-p19-hxy-air.mon.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atm_remapped_1m_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     model_variable: v
     lazy_write: true
 
@@ -597,6 +654,11 @@ rules:
       - path: *dp
         pattern: atm_remapped_1m_pl_w_.*\.nc
     compound_name: atmos.wap.tavg-p19-hxy-air.mon.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atm_remapped_1m_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     model_variable: w
     lazy_write: true
 
@@ -605,6 +667,11 @@ rules:
       - path: *dp
         pattern: atmos_mon_pl_zg_.*\.nc
     compound_name: atmos.zg.tavg-p19-hxy-air.mon.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_1h_sfc_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     model_variable: zg
     lazy_write: true
 
@@ -613,11 +680,15 @@ rules:
       - path: *dp
         pattern: atmos_mon_pl_ta_.*\.nc
     compound_name: atmos.hur.tavg-p19-hxy-air.mon.glb
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_1h_sfc_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     model_variable: ta
     second_input_path: *dp
     second_input_pattern: atmos_mon_pl_hus_.*\.nc
     second_variable: hus
-    pipelines: [hur_plev_pipeline]
+    pipelines: [hur_plev_air_pipeline]
     lazy_write: true
 
   # ============================================================
@@ -743,6 +814,11 @@ rules:
       - path: *dp
         pattern: atm_remapped_1d_pl_t_.*\.nc
     compound_name: atmos.ta.tavg-p19-hxy-air.day.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atm_remapped_1d_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     model_variable: t
     lazy_write: true
 
@@ -753,6 +829,11 @@ rules:
       - path: *dp
         pattern: atm_remapped_1d_pl_u_.*\.nc
     compound_name: atmos.ua.tavg-p19-hxy-air.day.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atm_remapped_1d_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     model_variable: u
     lazy_write: true
 
@@ -763,6 +844,11 @@ rules:
       - path: *dp
         pattern: atm_remapped_1d_pl_v_.*\.nc
     compound_name: atmos.va.tavg-p19-hxy-air.day.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atm_remapped_1d_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     model_variable: v
     lazy_write: true
 
@@ -791,6 +877,11 @@ rules:
       - path: *dp
         pattern: atmos_day_pl_zg_.*\.nc
     compound_name: atmos.zg.tavg-p19-hxy-air.day.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_1h_sfc_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     model_variable: zg
     lazy_write: true
 
@@ -982,6 +1073,11 @@ rules:
       - path: *dp
         pattern: atmos_6h_pl3_t_.*\.nc
     compound_name: atmos.ta.tpt-p3-hxy-air.6hr.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_6h_pt_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: true
     model_variable: t
     first_year: &plev3_fixed {historical: 1935, piControl: 2083, abrupt-4xCO2: 2002}
     lazy_write: true
@@ -991,6 +1087,11 @@ rules:
       - path: *dp
         pattern: atmos_6h_pl3_u_.*\.nc
     compound_name: atmos.ua.tpt-p3-hxy-air.6hr.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_6h_pt_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: true
     model_variable: u
     first_year: *plev3_fixed
     lazy_write: true
@@ -1000,6 +1101,11 @@ rules:
       - path: *dp
         pattern: atmos_6h_pl3_v_.*\.nc
     compound_name: atmos.va.tpt-p3-hxy-air.6hr.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_6h_pt_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: true
     model_variable: v
     first_year: *plev3_fixed
     lazy_write: true

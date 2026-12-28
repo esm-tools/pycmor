@@ -31,6 +31,29 @@ jobqueue:
     walltime: '00:30:00'
 
 pipelines:
+  # "where air" pressure-level products (-air branding). DefaultPipeline
+  # plus mask_below_surface, which sets the levels below the ground to
+  # missing; OpenIFS extrapolates them. Snapshots use the instantaneous sp
+  # of the same stamp, means the mean sp of the same interval.
+  - name: plev_air_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - pycmor.std_lib.add_vertical_bounds
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_below_surface
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # DefaultPipeline plus the two masks for OpenIFS land streams, which cover
   # every cell: missing outside OpenIFS land for *-lnd products, and on
   # snow-free days for rules with snow_mask_stream (LR review F64/F65).
@@ -734,6 +757,11 @@ rules:
       - path: *dp
         pattern: atmos_6h_pl7h_ta_.*\.nc
     compound_name: atmos.ta.tpt-p7h-hxy-air.6hr.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_6h_pt_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: true
     model_variable: ta
     first_year: &plev7h_fixed {historical: 1935, piControl: 2083, abrupt-4xCO2: 2002}
     lazy_write: true
@@ -743,6 +771,11 @@ rules:
       - path: *dp
         pattern: atmos_6h_pl7h_ua_.*\.nc
     compound_name: atmos.ua.tpt-p7h-hxy-air.6hr.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_6h_pt_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: true
     model_variable: ua
     first_year: *plev7h_fixed
     lazy_write: true
@@ -752,6 +785,11 @@ rules:
       - path: *dp
         pattern: atmos_6h_pl7h_va_.*\.nc
     compound_name: atmos.va.tpt-p7h-hxy-air.6hr.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_6h_pt_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: true
     model_variable: va
     first_year: *plev7h_fixed
     lazy_write: true
@@ -761,6 +799,11 @@ rules:
       - path: *dp
         pattern: atmos_6h_pl7h_hus_.*\.nc
     compound_name: atmos.hus.tpt-p7h-hxy-air.6hr.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_6h_pt_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: true
     model_variable: hus
     first_year: *plev7h_fixed
     lazy_write: true
@@ -770,6 +813,11 @@ rules:
       - path: *dp
         pattern: atmos_6h_pl7h_zg_.*\.nc
     compound_name: atmos.zg.tpt-p7h-hxy-air.6hr.glb
+    pipelines: [plev_air_pipeline]
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atmos_6h_pt_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: true
     model_variable: zg
     first_year: *plev7h_fixed
     lazy_write: true
