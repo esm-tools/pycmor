@@ -136,7 +136,7 @@ def _hr_rules():
 def test_every_hr_where_air_plev_rule_masks_with_the_right_stream():
     import re
 
-    air = re.compile(r"\.(tavg|tpt)-p\d+[a-z]*-hxy-air\.")
+    air = re.compile(r"\.(tavg|tpt)-(p\d+[a-z]*|\d+hPa)-hxy-air\.")
     seen = 0
     for path, rule, pipelines, inherit in _hr_rules():
         compound = rule.get("compound_name", "")
@@ -162,4 +162,18 @@ def test_every_hr_where_air_plev_rule_masks_with_the_right_stream():
                 assert pattern == {"day": r"atm_remapped_1d_sp_.*\.nc", "mon": r"atm_remapped_1m_sp_.*\.nc"}[frequency]
             else:
                 assert pattern == r"atmos_1h_sfc_sp_.*\.nc"
-    assert seen == 18
+    assert seen == 20
+
+
+def test_single_level_dataset_with_time_bounds(tmp_path):
+    # ta700/wap500: extract_single_plevel drops the level, set_time_bounds adds time_bnds
+    hours = np.arange(12.0, 3 * 24, 24.0)
+    _sp_stream(tmp_path / f"atm_remapped_1d_sp_{YEAR}-{YEAR}.nc", hours, [[60000.0, 1e5]] * 3)
+    times = [cftime.DatetimeProlepticGregorian(YEAR, 1, d, 12) for d in (1, 2, 3)]
+    ta = xr.DataArray(np.ones((3, 2)), dims=("time", "cell"), coords={"time": times}, name="ta")
+    ds = xr.Dataset({"ta": ta, "time_bnds": xr.DataArray(np.zeros((3, 2)), dims=("time", "bnds"))})
+    rule = _rule(tmp_path, r"atm_remapped_1d_sp_.*\.nc", "atmos.ta.tavg-700hPa-hxy-air.day.glb")
+    rule["target_plevel"] = 70000
+    out = cs.mask_below_surface(ds, rule)
+    assert np.isnan(out["ta"].values[:, 0]).all() and not np.isnan(out["ta"].values[:, 1]).any()
+    assert (out["time_bnds"].values == 0).all()

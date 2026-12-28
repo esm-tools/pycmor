@@ -259,7 +259,8 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
-  # extract single pressure level (ta@700, wap@500)
+  # extract single pressure level (ta@700, wap@500); both are "where air"
+  # products, so the level is masked where it lies below the surface
   - name: single_plevel_pipeline
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
@@ -268,6 +269,7 @@ pipelines:
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.units.handle_unit_conversion
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_below_surface
       - pycmor.std_lib.attributes.set_global
       - pycmor.std_lib.attributes.set_variable
       - pycmor.std_lib.attributes.set_coordinates
@@ -551,6 +553,10 @@ rules:
     compound_name: atmos.ta.tavg-700hPa-hxy-air.day.glb
     model_variable: t
     target_plevel: 70000
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atm_remapped_1d_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     pipelines:
       - single_plevel_pipeline
 
@@ -563,6 +569,10 @@ rules:
     compound_name: atmos.wap.tavg-500hPa-hxy-air.day.glb
     model_variable: w
     target_plevel: 50000
+    surface_pressure_path: *dp
+    surface_pressure_pattern: atm_remapped_1d_sp_.*\.nc
+    surface_pressure_variable: sp
+    surface_pressure_point: false
     pipelines:
       - single_plevel_pipeline
 

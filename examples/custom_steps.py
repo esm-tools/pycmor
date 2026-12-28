@@ -7988,14 +7988,18 @@ def mask_below_surface(data, rule):
     import cftime
 
     level = [d for d in data.dims if str(d).startswith(("pressure_levels", "plev"))]
-    if len(level) != 1:
+    if not level and rule.get("target_plevel") is not None:
+        # single-level products (ta700, wap500): extract_single_plevel dropped the level
+        level, p = None, np.array([float(rule.get("target_plevel"))])
+    elif len(level) != 1:
         raise ValueError(f"mask_below_surface: expected one pressure dimension, got {dict(data.sizes)}")
-    level = level[0]
-    units = str(data[level].attrs.get("units", "Pa")).strip()
-    scale = {"Pa": 1.0, "hPa": 100.0, "mbar": 100.0}.get(units)
-    if scale is None:
-        raise ValueError(f"mask_below_surface: pressure in {units!r}, expected Pa or hPa")
-    p = data[level].values.astype(float) * scale
+    else:
+        level = level[0]
+        units = str(data[level].attrs.get("units", "Pa")).strip()
+        scale = {"Pa": 1.0, "hPa": 100.0, "mbar": 100.0}.get(units)
+        if scale is None:
+            raise ValueError(f"mask_below_surface: pressure in {units!r}, expected Pa or hPa")
+        p = data[level].values.astype(float) * scale
 
     sp = _load_secondary_mf(rule, "surface_pressure_path", "surface_pressure_pattern", "surface_pressure_variable")
     if sp.attrs.get("units", "Pa") not in ("Pa", "pa"):
@@ -8048,13 +8052,19 @@ def mask_below_surface(data, rule):
         # Plain slices, no groupby: flox/numbagg JIT-compile in the dask
         # threads and abort the process when two threads compile at once.
         ps = xr.concat([sp.isel(time=w).mean("time") for w in wanted], dim="time")
-    horizontal = [d for d in data.dims if d not in ("time", level)]
+    # a Dataset also has time_bnds; take the dimensions of its widest timed variable
+    main = (
+        data
+        if isinstance(data, xr.DataArray)
+        else max((v for v in data.data_vars.values() if "time" in v.dims), key=lambda v: v.ndim)
+    )
+    horizontal = [d for d in main.dims if d not in ("time", level)]
     if sorted(horizontal) != sorted(d for d in ps.dims if d != "time") or any(
         data.sizes[d] != ps.sizes[d] for d in horizontal
     ):
         raise ValueError(f"mask_below_surface: surface pressure {dict(ps.sizes)} does not fit {dict(data.sizes)}")
     ps = ps.drop_vars([c for c in ps.coords], errors="ignore").assign_coords(time=data["time"])
-    air = xr.DataArray(p, dims=(level,), coords={level: data[level]}) <= ps
+    air = (p[0] <= ps) if level is None else (xr.DataArray(p, dims=(level,), coords={level: data[level]}) <= ps)
     if isinstance(data, xr.Dataset):
         return data.assign({k: v.where(air) for k, v in data.data_vars.items() if set(air.dims) <= set(v.dims)})
     with xr.set_options(keep_attrs=True):
