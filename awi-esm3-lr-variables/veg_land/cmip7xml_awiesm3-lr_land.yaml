@@ -108,6 +108,26 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # LPJ-GUESS litter pools without the coarse woody debris that CMIPoutput.cpp
+  # adds to them; CMIP7 litter is distinct from coarse wood debris
+  - name: lpjg_monthly_minus_cwd_pipeline
+    throttle_group: veg_land_serial
+    steps:
+      - script://$PYCMOR_HOME/examples/custom_steps.py:load_lpjguess_monthly
+      - script://$PYCMOR_HOME/examples/custom_steps.py:subtract_lpjguess_cwd
+      - script://$PYCMOR_HOME/examples/custom_steps.py:clip_small_negatives
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # LPJ-GUESS yearly loader (Lon/Lat/Year/Total format)
   - name: lpjg_yearly_pipeline
     throttle_group: veg_land_serial
@@ -730,10 +750,11 @@ rules:
       - path: *ldp
         pattern: "**/nLitter_monthly.out"
     compound_name: land.nLitter.tavg-u-hxy-lnd.mon.glb
+    cwd_file: nLitterCwd_monthly.out
     model_variable: Total
     source_units: "kg m-2"
     pipelines:
-      - lpjg_monthly_pipeline
+      - lpjg_monthly_minus_cwd_pipeline
 
   - name: nMineral_mon
     inputs:

@@ -47,6 +47,25 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # LPJ-GUESS litter pools without the coarse woody debris that CMIPoutput.cpp
+  # adds to them; CMIP7 litter is distinct from coarse wood debris
+  - name: lpjg_monthly_minus_cwd_pipeline
+    steps:
+      - script://$PYCMOR_HOME/examples/custom_steps.py:load_lpjguess_monthly
+      - script://$PYCMOR_HOME/examples/custom_steps.py:subtract_lpjguess_cwd
+      - script://$PYCMOR_HOME/examples/custom_steps.py:clip_small_negatives
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # added by LASZLO - 29.04.2026
   # LPJ-GUESS monthly depth-layered loader (Lon/Lat/Year/Mth/Depth0.1..Depth1.5 format)
   - name: lpjg_monthly_depth_pipeline
@@ -217,10 +236,11 @@ rules:
       - path: *ldp
         pattern: "**/cLitter_monthly.out"
     compound_name: land.cLitter.tavg-u-hxy-lnd.mon.glb
+    cwd_file: cLitterCwd_monthly.out
     model_variable: Total
     source_units: "kg m-2"
     pipelines:
-      - lpjg_monthly_pipeline
+      - lpjg_monthly_minus_cwd_pipeline
 
   - name: cLitterCwd_mon
     inputs:
@@ -247,10 +267,11 @@ rules:
       - path: *ldp
         pattern: "**/cLitterSurf_monthly.out"
     compound_name: land.cLitterSurf.tavg-u-hxy-lnd.mon.glb
+    cwd_file: cLitterCwd_monthly.out
     model_variable: Total
     source_units: "kg m-2"
     pipelines:
-      - lpjg_monthly_pipeline
+      - lpjg_monthly_minus_cwd_pipeline
 
   - name: cOther_mon
     inputs:
@@ -1041,10 +1062,11 @@ rules:
       - path: *ldp
         pattern: "**/nLitterSurf_monthly.out"
     compound_name: land.nLitterSurf.tavg-u-hxy-lnd.mon.glb
+    cwd_file: nLitterCwd_monthly.out
     model_variable: Total
     source_units: kg m-2
     pipelines:
-      - lpjg_monthly_pipeline
+      - lpjg_monthly_minus_cwd_pipeline
   - name: nMineralNH4_mon
     inputs:
       - path: *ldp

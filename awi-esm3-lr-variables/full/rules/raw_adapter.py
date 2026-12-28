@@ -480,8 +480,16 @@ def verify_recom_production(rule, namelist=None):
                        json.dumps(evidence, sort_keys=True)).strip()
 
 
+# CMIPoutput.cpp adds the coarse woody debris to these litter tables. Only the
+# catalogue route (lpjg_monthly_minus_cwd_pipeline) takes it out again.
+LITTER_WITH_DEBRIS = {f'land.{v}.tavg-u-hxy-lnd.mon.glb' for v in ('cLitter', 'cLitterSurf', 'nLitter', 'nLitterSurf')}
+
+
 def materialize(rule, gridpaths, *, namelist=None):
     rule=copy.deepcopy(rule)
+    if rule['compound_name'] in LITTER_WITH_DEBRIS:
+        raise ValueError('SUPERSEDED: the raw LPJ-GUESS litter table includes the coarse woody debris; '
+                         'use the catalogue route that subtracts it')
     verify_recom_production(rule, namelist)
     # A monthly product may be averaged from a daily stream (lr_source_frequency).
     source_frequency = rule.get('lr_source_frequency', rule['compound_name'].split('.')[-2])

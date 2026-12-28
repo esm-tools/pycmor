@@ -5134,6 +5134,59 @@ def load_lpjguess_yearly(data, rule):
     return _stamp_lpjguess_time_epoch(da.to_dataset(), base_path)
 
 
+class _LpjgSibling:
+    """The rule with its first input pointed at another .out file in the same period directories."""
+
+    def __init__(self, rule, filename):
+        from types import SimpleNamespace
+
+        first = rule.inputs[0]
+        pattern = first.pattern_str.rsplit("/", 1)
+        pattern = filename if len(pattern) == 1 else f"{pattern[0]}/{filename}"
+        self._rule = rule
+        self.inputs = [SimpleNamespace(path=first.path, pattern_str=pattern)]
+
+    def get(self, key, default=None):
+        return self._rule.get(key, default)
+
+    def __getattr__(self, key):
+        return getattr(self._rule, key)
+
+
+def subtract_lpjguess_cwd(data, rule):
+    """Take the coarse woody debris out of an LPJ-GUESS litter pool.
+
+    CMIPoutput.cpp adds the coarse woody debris to cLitter, cLitterSurf and
+    cLitterCwd alike (nLitter, nLitterSurf and nLitterCwd for nitrogen), but
+    CMIP7 litter "is distinct from coarse wood debris". This subtracts the
+    table in ``cwd_file`` (e.g. cLitterCwd_monthly.out) of the same periods,
+    after load_lpjguess_monthly. Values below zero by more than the table
+    rounding are an error; the rounding itself is set to zero.
+    """
+    filename = rule.get("cwd_file")
+    if not filename:
+        raise ValueError("subtract_lpjguess_cwd: the rule needs cwd_file, e.g. cLitterCwd_monthly.out")
+    cwd = load_lpjguess_monthly(None, _LpjgSibling(rule, filename))
+    name = rule.get("model_variable", "Total")
+    litter, debris = data[name], cwd[name]
+    if litter.shape != debris.shape or not (
+        np.array_equal(litter["lon"].values, debris["lon"].values)
+        and np.array_equal(litter["lat"].values, debris["lat"].values)
+        and np.array_equal(litter["time"].values, debris["time"].values)
+    ):
+        raise ValueError(f"subtract_lpjguess_cwd: {filename} does not cover the same cells and months")
+    new = litter - debris.values
+    lowest = float(new.min())
+    # The tables carry 4 decimals for carbon and 6 for nitrogen.
+    rounding = 1.5e-6 if pathlib.Path(filename).name.startswith("n") else 1.5e-4
+    if lowest < -rounding:
+        raise ValueError(f"subtract_lpjguess_cwd: litter minus {filename} down to {lowest:.4g}")
+    out = data.copy()
+    out[name] = new.clip(min=0.0)
+    out[name].attrs = dict(litter.attrs)
+    return out
+
+
 def clip_small_negatives(data, rule):
     """
     Set explicitly selected tiny negative roundoff values to zero.

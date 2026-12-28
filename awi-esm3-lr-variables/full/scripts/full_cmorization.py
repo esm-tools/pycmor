@@ -680,6 +680,12 @@ def dependencies(doc, year, repointer, config=None):
             if any('compute_square' in s for s in steps) and any(
                     stream['frequency'] in ('yr','mon') for stream in streams.values()):
                 raise ValueError('MISSING_FREQUENCY: mean of squares cannot be recovered by squaring monthly means')
+    if r.get('cwd_file'):
+        # subtract_lpjguess_cwd reads the debris table next to each litter table.
+        debris = {p.with_name(r['cwd_file']) for p in primary_files}
+        if absent := sorted(p for p in debris if not p.is_file()):
+            raise ValueError(f'MISSING_SECONDARY: {absent[0]}')
+        paths.update(debris)
     if name in ('dslw', 'dsw', 'mrtws', 'mrsow', 'dcw', 'dsn'):
         if name in ('dcw', 'dsn'):
             required = ['src'] if name == 'dcw' else ['sd']
