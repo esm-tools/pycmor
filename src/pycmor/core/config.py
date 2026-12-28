@@ -430,6 +430,15 @@ class PycmorConfig:
             doc="Whether the time axis is unlimited in xarray.",
             parser=_parse_bool,
         )
+        latlon_dtype = Option(
+            default="float64",
+            doc=(
+                "Data type of latitude, longitude and their bounds in the output files. "
+                "'float64' is what the CMIP7 coordinate table asks for ('type': 'double'); "
+                "'keep' leaves them as they are. Can be overridden per rule."
+            ),
+            parser=ChoiceOf(str, choices=["float64", "keep"]),
+        )
         netcdf_enable_chunking = Option(
             default="yes",
             doc="Whether to enable internal NetCDF chunking for optimized I/O performance.",

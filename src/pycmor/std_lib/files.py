@@ -470,28 +470,44 @@ _GEO_COORD_NAMES = frozenset(
 )
 
 
-def _set_geo_coords_encoding_float64(da):
-    """Set float64 encoding on geographic coordinate variables (CMOR3 / CF requirement).
+def _latlon_as_configured(da, rule):
+    """Return ``da`` with latitude, longitude and their bounds in the configured type.
 
-    Defers the cast to write time via xarray's encoding mechanism — in-memory data
-    is unchanged; NetCDF output lands as float64.  Accepts both xr.DataArray and
-    xr.Dataset.
+    The option ``latlon_dtype`` (global, or on a rule) is either ``float64``, the
+    type of both axes in the CMIP7 coordinate table and in the files CMOR writes,
+    or ``keep``, which leaves them as they are.
+
+    The object passed in is not changed. The values are cast, rather than only the
+    encoding set, because an ``encoding`` given to ``to_netcdf`` (for the chunks)
+    replaces the encoding stored on a variable.
     """
-    for name in _GEO_COORD_NAMES:
-        if name in da.coords and da.coords[name].dtype != np.float64:
-            logger.debug(
-                f"Setting encoding dtype=float64 for coord {name!r} "
-                f"(in-memory dtype: {da.coords[name].dtype})"
-            )
-            da[name].encoding["dtype"] = np.float64
+    dtype = rule._pycmor_cfg("latlon_dtype")
+    rule_dtype = getattr(rule, "latlon_dtype", None)
+    if isinstance(rule_dtype, str):
+        if rule_dtype not in ("float64", "keep"):
+            raise ValueError(f"latlon_dtype must be 'float64' or 'keep', not {rule_dtype!r}")
+        dtype = rule_dtype
+    if dtype != "float64":
+        return da
+
+    def cast(var):
+        logger.debug(f"Writing {var.name!r} as float64 (was {var.dtype})")
+        new = var.astype(np.float64)
+        new.encoding = {k: v for k, v in var.encoding.items() if k != "dtype"}
+        return new
+
+    def needs_cast(var):
+        stored = np.dtype(var.encoding.get("dtype") or var.dtype)
+        return var.dtype.kind in "fiu" and (var.dtype != np.float64 or stored != np.float64)
+
+    coords = {n: cast(da[n]) for n in da.coords if n in _GEO_COORD_NAMES and needs_cast(da[n])}
+    if coords:
+        da = da.assign_coords(coords)
     if isinstance(da, xr.Dataset):
-        for name in da.data_vars:
-            if name in _GEO_COORD_NAMES and da[name].dtype != np.float64:
-                logger.debug(
-                    f"Setting encoding dtype=float64 for data_var {name!r} "
-                    f"(in-memory dtype: {da[name].dtype})"
-                )
-                da[name].encoding["dtype"] = np.float64
+        bounds = {n: cast(da[n]) for n in da.data_vars if n in _GEO_COORD_NAMES and needs_cast(da[n])}
+        if bounds:
+            da = da.assign(bounds)
+    return da
 
 
 def save_dataset(da: xr.DataArray, rule):
@@ -552,8 +568,7 @@ def save_dataset(da: xr.DataArray, rule):
     if time_encoding.get("calendar") is None:
         time_encoding["calendar"] = "standard"
 
-    # CMOR3 / CF requirement: geographic coordinates must be float64 on disk
-    _set_geo_coords_encoding_float64(da)
+    da = _latlon_as_configured(da, rule)
 
     if not has_time_axis(da):
         filepath = create_filepath(da, rule)

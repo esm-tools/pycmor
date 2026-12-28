@@ -133,6 +133,7 @@ def test_save_dataset(mocker):
     mock_cfg = mocker.Mock()
     configs = {
         "xarray_time_dtype": "float64",
+        "latlon_dtype": "float64",
         "xarray_time_unlimited": False,
         "xarray_time_set_standard_name": False,
         "xarray_time_set_long_name": False,

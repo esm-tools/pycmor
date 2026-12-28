@@ -38,3 +38,21 @@ The full list of possibilities for the frequency strings can be found here: http
 
 This can also be changed globally and overridden on a per-rule basis. You can either do this in the inherit section, or, in the ``pycmor`` configuration as
 the key ``file_timespan``. Note that the ``pycmor`` configuration can also be shared across runs, see the detailed information in :ref:`pycmor_configuration`
+
+Data Type of Latitude and Longitude
+-----------------------------------
+
+Latitude, longitude and their bounds are written as ``float64``. This is the type of both axes in the CMIP7 coordinate
+table (``"type": "double"``), and CMOR takes it from there as well. The cast is done on a copy when the file is written.
+
+Use ``latlon_dtype: keep`` to write them in the type they have:
+
+.. code-block::  yaml
+
+    rules:
+      - ... other rule configuration ...
+        latlon_dtype: keep
+        ... other rule configuration ...
+      - ...another rule...
+
+For all rules, put the key into the ``inherit`` section, or set the environment variable ``PYCMOR_LATLON_DTYPE=keep``.
