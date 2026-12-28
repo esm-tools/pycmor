@@ -1729,6 +1729,43 @@
           "excerpt": "if (r == SURFMETA || r == SURFSTRUCT || r == SOILMETA || r == SOILSTRUCT || r == SURFFWD || r == SURFCWD) { acLitterLut[LCT] += soil.sompool[r].cmass * to_gridcell_average;"
         }
       ]
+    },
+    {
+      "id": "F70",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Leaf area on land-use tiles disagrees with the repaired lai",
+      "detail": "lai was repaired from lai_daily.out (repair_lai.py), but LPJ-GUESS writes no daily leaf area per land-use tile, so laiLut stays about 7 % below the corrected lai (Pavan, 2026-12-28) and cannot be corrected the same way. Withdrawn (Jan, 2026-12-28).",
+      "products": [
+        "land.laiLut.tavg-u-hxy-multi.mon.glb"
+      ],
+      "action": "blocked_invalid_mapping",
+      "evidence": [
+        {
+          "path": "lpj_guess/modules/CMIPoutput.cpp",
+          "line": 1109,
+          "excerpt": "mlaiLut[LCT][m] += indiv.mlai[m] * to_gridcell_average;"
+        }
+      ]
+    },
+    {
+      "id": "F71",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "NPP allocation to plant parts is annual, written into December",
+      "detail": "LPJ-GUESS allocates NPP to leaves, roots, stems and other tissue once a year in growth(), so the monthly nppLeaf, nppRoot, nppStem and nppOther tables are zero from January to November and hold the whole year in December (checked in the historical 1990-1994 tables). A monthly mean flux cannot be made from that without inventing a seasonal cycle. Withdrawn (Jan, 2026-12-28).",
+      "products": [
+        "land.nppLeaf.tavg-u-hxy-lnd.mon.glb",
+        "land.nppRoot.tavg-u-hxy-lnd.mon.glb",
+        "land.nppStem.tavg-u-hxy-lnd.mon.glb",
+        "land.nppOther.tavg-u-hxy-lnd.mon.glb"
+      ],
+      "action": "blocked_invalid_mapping",
+      "evidence": [
+        {
+          "path": "lpj_guess/modules/growth.cpp",
+          "line": 1359,
+          "excerpt": "indiv.report_flux(Fluxes::NPPLEAF, max(0.0, cmass_leaf_inc * indiv.densindiv));"
+        }
+      ]
     }
   ],
   "compatible_profiles": {

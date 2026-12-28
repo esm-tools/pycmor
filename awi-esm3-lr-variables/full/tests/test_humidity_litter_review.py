@@ -39,6 +39,15 @@ class HumidityAndLitterReviewTests(unittest.TestCase):
             review_document({'rules': [dict(compound_name='land.cLitterLut.tpt-u-hxy-multi.yr.glb')]},
                             IDENTITY, CONFIG)
 
+    def test_lai_on_land_use_tiles_and_npp_parts_are_withdrawn(self):
+        for compound, finding in (('land.laiLut.tavg-u-hxy-multi.mon.glb', 'F70'),
+                                  ('land.nppLeaf.tavg-u-hxy-lnd.mon.glb', 'F71'),
+                                  ('land.nppRoot.tavg-u-hxy-lnd.mon.glb', 'F71'),
+                                  ('land.nppStem.tavg-u-hxy-lnd.mon.glb', 'F71'),
+                                  ('land.nppOther.tavg-u-hxy-lnd.mon.glb', 'F71')):
+            with self.assertRaisesRegex(ValueError, f'SCIENTIFIC_MAPPING_DISABLED: {finding}'):
+                review_document({'rules': [dict(compound_name=compound)]}, IDENTITY, CONFIG)
+
 
 if __name__ == '__main__':
     unittest.main()
