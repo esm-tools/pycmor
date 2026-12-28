@@ -398,6 +398,7 @@ def _latlon_dataset_and_rule(tmp_path):
         "netcdf_compression_level",
         "netcdf_enable_compression",
         "latlon_dtype",
+        "latlon_names",
         "time_units",
         "time_calendar",
     ):
@@ -424,9 +425,40 @@ def _written_dtypes(tmp_path):
 
 def test_latlon_dtype_default_survives_chunk_encoding(tmp_path):
     ds, rule = _latlon_dataset_and_rule(tmp_path)
-    save_dataset(ds, rule)
+    returned = save_dataset(ds, rule)
     assert _written_dtypes(tmp_path) == (np.float64, np.float64)
-    assert ds["lat"].dtype == ds["lat_bnds"].dtype == np.float32
+    # only the file is different, not the data in memory
+    for name in ("lat", "lat_bnds"):
+        assert ds[name].dtype == returned[name].dtype == np.float32
+        assert "dtype" not in ds[name].encoding
+
+
+def test_latlon_dtype_with_native_timespan_and_no_time(tmp_path):
+    for name, select in {"native": lambda ds: ds, "fixed": lambda ds: ds.isel(time=0, drop=True)}.items():
+        (tmp_path / name).mkdir()
+        ds, rule = _latlon_dataset_and_rule(tmp_path / name)
+        rule.file_timespan = "file_native"
+        rule.adjust_timestamp = None
+        rule.netcdf_enable_chunking = name == "native"  # the chunks of a small dataset without time are too large
+        source = tmp_path / f"{name}_source.nc"
+        ds.to_netcdf(source)
+        rule.inputs = [Mock(files=[source])]
+        save_dataset(select(ds), rule)
+        paths = list((tmp_path / name).glob("*.nc"))
+        assert paths, name
+        for path in paths:
+            with xr.open_dataset(path) as written:
+                assert written["lat"].dtype == written["lat_bnds"].dtype == np.float64, path
+
+
+def test_latlon_names_global_and_on_the_rule(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYCMOR_LATLON_NAMES", "lat")
+    ds, rule = _latlon_dataset_and_rule(tmp_path)
+    save_dataset(ds, rule)
+    assert _written_dtypes(tmp_path) == (np.float64, np.float32)
+    rule.latlon_names = ["lat_bnds"]
+    save_dataset(ds, rule)
+    assert _written_dtypes(tmp_path) == (np.float32, np.float64)
 
 
 def test_latlon_dtype_keep_leaves_the_data_alone(tmp_path, monkeypatch):

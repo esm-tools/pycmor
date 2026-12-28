@@ -40,7 +40,6 @@ Table 2: Precision of time labels used in file names
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import xarray as xr
 from xarray.core.utils import is_scalar
@@ -445,6 +444,10 @@ def _calculate_netcdf_chunks(ds: xr.Dataset, rule) -> dict:
             compression_level=compression_level,
             enable_compression=enable_compression,
         )
+        # to_netcdf replaces a variable's own encoding with this one, so repeat the type here
+        for name, enc in _latlon_encoding(ds, rule).items():
+            if name in encoding:
+                encoding[name].update(enc)
         logger.info(f"Calculated NetCDF chunks: {chunks}")
         return encoding
     except Exception as e:
@@ -452,34 +455,12 @@ def _calculate_netcdf_chunks(ds: xr.Dataset, rule) -> dict:
         return {}
 
 
-_GEO_COORD_NAMES = frozenset(
-    {
-        "lat",
-        "lon",
-        "latitude",
-        "longitude",
-        "lat_bnds",
-        "lon_bnds",
-        "lat_bounds",
-        "lon_bounds",
-        "latitude_bnds",
-        "longitude_bnds",
-        "latitude_bounds",
-        "longitude_bounds",
-    }
-)
+def _latlon_encoding(ds, rule) -> dict:
+    """The encoding that writes latitude, longitude and their bounds in the configured type.
 
-
-def _latlon_as_configured(da, rule):
-    """Return ``da`` with latitude, longitude and their bounds in the configured type.
-
-    The option ``latlon_dtype`` (global, or on a rule) is either ``float64``, the
-    type of both axes in the CMIP7 coordinate table and in the files CMOR writes,
-    or ``keep``, which leaves them as they are.
-
-    The object passed in is not changed. The values are cast, rather than only the
-    encoding set, because an ``encoding`` given to ``to_netcdf`` (for the chunks)
-    replaces the encoding stored on a variable.
+    Two options control it, globally or on a rule: ``latlon_dtype`` is either
+    ``float64``, the type of both axes in the CMIP7 coordinate table, or ``keep``,
+    which leaves them as they are. ``latlon_names`` lists the variables it is for.
     """
     dtype = rule._pycmor_cfg("latlon_dtype")
     rule_dtype = getattr(rule, "latlon_dtype", None)
@@ -488,25 +469,21 @@ def _latlon_as_configured(da, rule):
             raise ValueError(f"latlon_dtype must be 'float64' or 'keep', not {rule_dtype!r}")
         dtype = rule_dtype
     if dtype != "float64":
-        return da
+        return {}
+    names = getattr(rule, "latlon_names", None)
+    if not isinstance(names, (list, tuple)):
+        names = rule._pycmor_cfg("latlon_names")
+    present = set(ds.coords) | set(getattr(ds, "data_vars", ()))
+    return {name: {"dtype": dtype} for name in names if name in present and ds[name].dtype.kind in "fiu"}
 
-    def cast(var):
-        logger.debug(f"Writing {var.name!r} as float64 (was {var.dtype})")
-        new = var.astype(np.float64)
-        new.encoding = {k: v for k, v in var.encoding.items() if k != "dtype"}
-        return new
 
-    def needs_cast(var):
-        stored = np.dtype(var.encoding.get("dtype") or var.dtype)
-        return var.dtype.kind in "fiu" and (var.dtype != np.float64 or stored != np.float64)
-
-    coords = {n: cast(da[n]) for n in da.coords if n in _GEO_COORD_NAMES and needs_cast(da[n])}
-    if coords:
-        da = da.assign_coords(coords)
-    if isinstance(da, xr.Dataset):
-        bounds = {n: cast(da[n]) for n in da.data_vars if n in _GEO_COORD_NAMES and needs_cast(da[n])}
-        if bounds:
-            da = da.assign(bounds)
+def _set_latlon_encoding(da, rule):
+    """Return ``da`` with the encoding of ``_latlon_encoding`` set; the data and the input stay as they are."""
+    encoding = _latlon_encoding(da, rule)
+    if encoding:
+        da = da.copy(deep=False)
+        for name, enc in encoding.items():
+            da[name].encoding.update(enc)
     return da
 
 
@@ -568,7 +545,7 @@ def save_dataset(da: xr.DataArray, rule):
     if time_encoding.get("calendar") is None:
         time_encoding["calendar"] = "standard"
 
-    da = _latlon_as_configured(da, rule)
+    da = _set_latlon_encoding(da, rule)
 
     if not has_time_axis(da):
         filepath = create_filepath(da, rule)

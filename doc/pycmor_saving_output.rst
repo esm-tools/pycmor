@@ -43,7 +43,7 @@ Data Type of Latitude and Longitude
 -----------------------------------
 
 Latitude, longitude and their bounds are written as ``float64``. This is the type of both axes in the CMIP7 coordinate
-table (``"type": "double"``), and CMOR takes it from there as well. The cast is done on a copy when the file is written.
+table (``"type": "double"``), and CMOR takes it from there as well. Only the file is affected, not the data in memory.
 
 Use ``latlon_dtype: keep`` to write them in the type they have:
 
@@ -56,3 +56,13 @@ Use ``latlon_dtype: keep`` to write them in the type they have:
       - ...another rule...
 
 For all rules, put the key into the ``inherit`` section, or set the environment variable ``PYCMOR_LATLON_DTYPE=keep``.
+
+The option applies to ``lat``, ``lon``, ``latitude``, ``longitude`` and their bounds (``lat_bnds``, ``lat_bounds``, ...).
+If yours have other names, list them all, bounds included:
+
+.. code-block::  yaml
+
+    rules:
+      - ... other rule configuration ...
+        latlon_names: [nav_lat, nav_lon, nav_lat_bnds, nav_lon_bnds]
+        ... other rule configuration ...

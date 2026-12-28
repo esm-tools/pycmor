@@ -77,7 +77,16 @@ from importlib.resources import files
 
 from everett import InvalidKeyError
 from everett.ext.yamlfile import ConfigYamlEnv
-from everett.manager import ChoiceOf, ConfigDictEnv, ConfigManager, ConfigOSEnv, Option, _get_component_name, parse_bool
+from everett.manager import (
+    ChoiceOf,
+    ConfigDictEnv,
+    ConfigManager,
+    ConfigOSEnv,
+    ListOf,
+    Option,
+    _get_component_name,
+    parse_bool,
+)
 
 DIMENSIONLESS_MAPPING_TABLE = files("pycmor.data").joinpath("dimensionless_mappings.yaml")
 
@@ -438,6 +447,15 @@ class PycmorConfig:
                 "'keep' leaves them as they are. Can be overridden per rule."
             ),
             parser=ChoiceOf(str, choices=["float64", "keep"]),
+        )
+        latlon_names = Option(
+            default=(
+                "lat,lon,latitude,longitude,"
+                "lat_bnds,lon_bnds,lat_bounds,lon_bounds,"
+                "latitude_bnds,longitude_bnds,latitude_bounds,longitude_bounds"
+            ),
+            doc="Names of the variables that latlon_dtype applies to. Can be overridden per rule.",
+            parser=ListOf(str),
         )
         netcdf_enable_chunking = Option(
             default="yes",
