@@ -15,9 +15,9 @@ import custom_steps as cs  # noqa: E402
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
 
 
-def _table(d, name, rows):
+def _table(d, name, rows, decimals=4):
     lines = [f"Lon Lat Year {MONTHS}"] + [
-        f"{lon} {lat} 1900 " + " ".join(f"{v:.4f}" for v in vals) for lon, lat, vals in rows
+        f"{lon} {lat} 1900 " + " ".join(f"{v:.{decimals}f}" for v in vals) for lon, lat, vals in rows
     ]
     (d / f"{name}_monthly.out").write_text("\n".join(lines) + "\n")
 
@@ -57,6 +57,19 @@ def test_more_debris_than_litter_is_an_error(run):
     d = run / "19000101-19001231" / "run1"
     _table(d, "cLitterCwd", [(10.0, 50.0, [3.5] * 12), (20.0, 40.0, [0.0] * 12)])
     rule = _rule(run, "cLitter", "cLitterCwd")
+    with pytest.raises(ValueError, match="down to"):
+        cs.subtract_lpjguess_cwd(cs.load_lpjguess_monthly(None, rule), rule)
+
+
+def test_nitrogen_allows_only_its_own_rounding(run):
+    d = run / "19000101-19001231" / "run1"
+    _table(d, "nLitter", [(10.0, 50.0, [0.01] * 12), (20.0, 40.0, [0.01] * 12)], decimals=6)
+    _table(d, "nLitterCwd", [(10.0, 50.0, [0.009] * 12), (20.0, 40.0, [0.010001] * 12)], decimals=6)
+    rule = _rule(run, "nLitter", "nLitterCwd")
+    out = cs.subtract_lpjguess_cwd(cs.load_lpjguess_monthly(None, rule), rule)
+    assert (out["Total"].values[:, 1] == 0.0).all()
+    # 2e-6 below zero is within the carbon rounding but not the nitrogen one
+    _table(d, "nLitterCwd", [(10.0, 50.0, [0.009] * 12), (20.0, 40.0, [0.010002] * 12)], decimals=6)
     with pytest.raises(ValueError, match="down to"):
         cs.subtract_lpjguess_cwd(cs.load_lpjguess_monthly(None, rule), rule)
 

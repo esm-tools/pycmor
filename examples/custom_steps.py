@@ -4690,7 +4690,9 @@ def subtract_lpjguess_cwd(data, rule):
         raise ValueError(f"subtract_lpjguess_cwd: {filename} does not cover the same cells and months")
     new = litter - debris.values
     lowest = float(new.min())
-    if lowest < -1.5e-4:
+    # The tables carry 4 decimals for carbon and 6 for nitrogen.
+    rounding = 1.5e-6 if pathlib.Path(filename).name.startswith("n") else 1.5e-4
+    if lowest < -rounding:
         raise ValueError(f"subtract_lpjguess_cwd: litter minus {filename} down to {lowest:.4g}")
     out = data.copy()
     out[name] = new.clip(min=0.0)
