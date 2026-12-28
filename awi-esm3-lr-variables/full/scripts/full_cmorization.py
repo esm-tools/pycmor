@@ -915,6 +915,48 @@ def install_review_steps(doc, year, experiment, period, full_grid, campaign, con
     return files
 
 
+EXACT_BOUNDS_STEP = 'pycmor.awiesm3_lr.exact_vertical_bounds'
+
+
+def install_exact_layer_bounds(doc, config):
+    """Ocean-level catalogue products get the CORE3 mesh interfaces as lev_bnds.
+
+    add_vertical_bounds puts them halfway between the lev values, but the mesh
+    layers end elsewhere: 27 of 47 were off, by up to 25 m (Pavan, 2026-12-28).
+    exact_vertical_bounds fails unless lev is the 47 layer centres, so a product
+    still on the interfaces cannot pass with layer bounds.
+    """
+    rule = doc['rules'][0]
+    realm, _, branded = rule['compound_name'].split('.')[:3]
+    # Only gridded fields: the overturning streamfunctions (-ol-hyb-) are on
+    # the interfaces by construction and keep their own axis.
+    if realm not in ('ocean', 'ocnBgchem') or not {'ol', 'hxy'} <= set(branded.split('-')):
+        return []
+    geometry = rule.get('ocean_geometry_file') or str(Path(config['mesh_dir']) / 'fesom.mesh.diag.nc')
+    if not Path(geometry).is_file():
+        raise ValueError(f'MISSING_AUXILIARY: {geometry}')
+    rule.update(lr_exact_ocean_depth=True, ocean_geometry_file=geometry)
+    from pycmor.core.pipeline import DefaultPipeline
+    names = []
+    for name in rule['pipelines']:
+        pipeline = copy.deepcopy(next(p for p in doc['pipelines'] if p['name'] == name))
+        if pipeline.get('uses') == 'pycmor.core.pipeline.DefaultPipeline':
+            pipeline.pop('uses')
+            pipeline['steps'] = list(DefaultPipeline.STEPS)
+        elif 'steps' not in pipeline:
+            raise ValueError(f'UNRESOLVED_REVIEW_STEP: pipeline {name} has no explicit steps')
+        if EXACT_BOUNDS_STEP not in pipeline['steps']:
+            if 'pycmor.std_lib.files.save_dataset' not in pipeline['steps']:
+                raise ValueError(f'UNRESOLVED_REVIEW_STEP: pipeline {name} does not save')
+            at = pipeline['steps'].index('pycmor.std_lib.files.save_dataset')
+            pipeline['steps'].insert(at, EXACT_BOUNDS_STEP)
+        pipeline['name'] = f'{name}_exact_layers'
+        doc['pipelines'].append(pipeline)
+        names.append(pipeline['name'])
+    rule['pipelines'] = names
+    return [geometry]
+
+
 FILE_YEARS = re.compile(r'(?<!\d)(\d{4})(?:-(\d{4}))?\.nc$')
 
 
@@ -1374,6 +1416,7 @@ def build_catalog(config, experiment, period, identity, campaign, legs=None):
                     inputs += [str(p) for p in scenario_inputs if str(p) not in inputs]
                     inputs += [p for p in install_review_steps(one, year, experiment, leg, full_grid, campaign,
                                                                config, requested_land) if p not in inputs]
+                    inputs += [p for p in install_exact_layer_bounds(one, config) if p not in inputs]
                     item.update(doc=one, inputs=inputs, status='READY')
                 except (ValueError,KeyError,OSError) as e:
                     item.update(status='BLOCKED',reason=str(e))

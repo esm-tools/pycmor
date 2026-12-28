@@ -46,6 +46,28 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # FESOM N2 and Kv are on the 48 layer interfaces; CMIP7 wants them on the
+  # 47 layers (olevel, cell_measures volcello). Mean of each layer's two
+  # interfaces. FESOM copies N2 to the surface and seabed interfaces from the
+  # next one in; Kv is zero there (no flux), which halves the top and bottom layer.
+  - name: interfaces_to_layers_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:average_w_interfaces_to_midpoints
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # Basin-integrated overturning streamfunction (depth space, Sv → kg/s)
   - name: msftmz_pipeline
     steps:
@@ -800,6 +822,8 @@ rules:
     compound_name: ocean.obvfsq.tavg-ol-hxy-sea.mon.glb
     model_variable: N2
     lazy_write: true
+    pipelines:
+      - interfaces_to_layers_pipeline
 
   # wfo — water flux into sea water (-fw × rho_0)
   # FESOM fw is positive upward and divided by 1025 (rhowat of the FESOM ice model, applied in ice_oce_coupling):
@@ -1184,6 +1208,8 @@ rules:
     compound_name: ocean.difvho.tavg-ol-hxy-sea.yr.glb
     model_variable: Kv
     lazy_write: true
+    pipelines:
+      - interfaces_to_layers_pipeline
     # NOTE: monthly data, CMIP wants yearly average — needs yearly timeavg
 
   # difvso — vertical salt diffusivity (same Kv)
@@ -1194,6 +1220,8 @@ rules:
     compound_name: ocean.difvso.tavg-ol-hxy-sea.yr.glb
     model_variable: Kv
     lazy_write: true
+    pipelines:
+      - interfaces_to_layers_pipeline
 
   # difmxylo — momentum XY Laplacian diffusivity (Av from namelist.io)
   - name: difmxylo
