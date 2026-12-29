@@ -944,6 +944,70 @@ def install_review_steps(doc, year, experiment, period, full_grid, campaign, con
     return files
 
 
+TIMEAVG_STEP = 'pycmor.std_lib.timeaverage.timeavg'
+SEAICE_MASK_STEP = ':mask_where_no_seaice'
+
+
+def install_seaice_steps(doc, config):
+    """Install the monthly sea-ice means that the scientific review set (F74-F77).
+
+    ice_area_weighted replaces the time mean, ice_time_share scales the FESOM
+    ice-step mean before it, ice_free_days_zero sets the days without ice to 0
+    in place of the per-day ice mask, zero_without_ice keeps cells missing that
+    had ice (the masked growth rates). Budget sums add their second term after
+    reading, period masks and the cap follow the time mean.
+    """
+    rule = doc['rules'][0]
+    mean = rule.get('lr_seaice_mean')
+    flags = (mean, rule.get('lr_seaice_mask_period'), rule.get('addend_pattern'), rule.get('clip_maximum'))
+    if not any(f is not None and f is not False for f in flags):
+        return
+    if mean not in (None, 'ice_area_weighted', 'ice_time_share', 'ice_free_days_zero', 'zero_without_ice'):
+        raise ValueError(f'UNRESOLVED_SEAICE_MEAN: {mean}')
+    if (mean or rule.get('lr_seaice_mask_period')) and not rule.get('aice_pattern'):
+        raise ValueError('UNRESOLVED_SEAICE_MEAN: no a_ice input')
+    custom = f"script://{config['repo']}/examples/custom_steps.py"
+    from pycmor.core.pipeline import DefaultPipeline
+    name, = rule['pipelines']
+    pipeline = copy.deepcopy(next(p for p in doc['pipelines'] if p['name'] == name))
+    if pipeline.get('uses') == 'pycmor.core.pipeline.DefaultPipeline':
+        pipeline.pop('uses')
+        pipeline['steps'] = list(DefaultPipeline.STEPS)
+    elif 'steps' not in pipeline:
+        raise ValueError(f'UNRESOLVED_REVIEW_STEP: pipeline {name} has no explicit steps')
+    steps = pipeline['steps']
+    if steps.count(TIMEAVG_STEP) != 1:
+        raise ValueError(f'UNRESOLVED_SEAICE_MEAN: pipeline {name} needs exactly one time mean')
+    masks = [i for i, s in enumerate(steps) if s.endswith(SEAICE_MASK_STEP)]
+    if mean == 'ice_time_share':
+        for i in reversed(masks):
+            del steps[i]
+        steps.insert(steps.index(TIMEAVG_STEP), f'{custom}:scale_by_ice_time_share')
+    elif mean == 'ice_free_days_zero':
+        if len(masks) != 1:
+            raise ValueError(f'UNRESOLVED_SEAICE_MEAN: pipeline {name} needs one daily ice mask')
+        steps[masks[0]] = f'{custom}:nan_to_zero'
+    elif mean == 'zero_without_ice':
+        zeros = [i for i, s in enumerate(steps) if s.endswith(':nan_to_zero')]
+        if len(zeros) != 1:
+            raise ValueError(f'UNRESOLVED_SEAICE_MEAN: pipeline {name} needs one nan_to_zero step')
+        steps[zeros[0]] = f'{custom}:zero_where_no_seaice_in_period'
+    after = []
+    if rule.get('lr_seaice_mask_period'):
+        after.append(f'{custom}:mask_where_no_seaice_in_period')
+    if rule.get('clip_maximum') is not None:
+        after.append(f'{custom}:clip_to_maximum')
+    at = steps.index(TIMEAVG_STEP)
+    if mean == 'ice_area_weighted':
+        steps[at] = f'{custom}:ice_area_weighted_time_mean'
+    steps[at+1:at+1] = after
+    if rule.get('addend_pattern'):
+        steps.insert(steps.index('pycmor.std_lib.generic.get_variable')+1, f'{custom}:add_secondary_field')
+    pipeline['name'] = f'{name}_seaice_mean'
+    doc['pipelines'].append(pipeline)
+    rule['pipelines'] = [pipeline['name']]
+
+
 EXACT_BOUNDS_STEP = 'pycmor.awiesm3_lr.exact_vertical_bounds'
 
 
@@ -1446,6 +1510,7 @@ def build_catalog(config, experiment, period, identity, campaign, legs=None):
                     inputs += [p for p in install_review_steps(one, year, experiment, leg, full_grid, campaign,
                                                                config, requested_land) if p not in inputs]
                     inputs += [p for p in install_exact_layer_bounds(one, config) if p not in inputs]
+                    install_seaice_steps(one, config)
                     item.update(doc=one, inputs=inputs, status='READY')
                 except (ValueError,KeyError,OSError) as e:
                     item.update(status='BLOCKED',reason=str(e))
@@ -1507,6 +1572,7 @@ def build_catalog(config, experiment, period, identity, campaign, legs=None):
                 support_module('grid_auxiliary').apply_grid_metadata(doc)
                 sources.update(install_review_steps(doc, year, experiment, leg, full_grid, campaign, config,
                                                     requested_land))
+                install_seaice_steps(doc, config)
                 item.update(tier=group,doc=doc,inputs=sorted(sources),status='READY')
             except (ValueError,KeyError,OSError) as e:
                 item.update(status='BLOCKED',reason=str(e))

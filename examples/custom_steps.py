@@ -6474,7 +6474,9 @@ def combine_with_ice_concentration(data, rule):
     field is combined with the monthly mean of daily concentration.
     """
     op = rule.get("ice_concentration_operation")
-    a_ice = _mean_on_time_axis_of(_load_secondary_mf(rule, "aice_path", "aice_pattern", "aice_variable"), data)
+    # Days without ice are missing in a_ice and count as 0 in its mean.
+    a_ice = _load_secondary_mf(rule, "aice_path", "aice_pattern", "aice_variable").fillna(0.0)
+    a_ice = _mean_on_time_axis_of(a_ice, data)
     if op == "multiply":
         result = data * a_ice
     elif op == "divide":
@@ -9185,4 +9187,114 @@ def as_monthly_climatology(data, rule):
     if tdim != "time":
         result = result.rename({tdim: "time"})
     rule.climatology_years = (first, last)
+    return result
+
+
+# --- Monthly sea-ice means (Pavan, 2026-12-29) --------------------------------
+# FESOM averages an ice field over all steps of its XIOS freq_op, ice-free ones
+# included, and sends missing where a_ice < 1e-6 at the end of that window
+# (io_meandata.F90, io_xios_apply_ice_mask_*). XIOS then averages what it got:
+# - freq_op 1d (a_ice, m_ice, m_snow, h_ice, ...): a monthly mean, stored or
+#   computed here, covers the days with ice only;
+# - freq_op 1mo (apnd, thdgrarea, dyngrarea, ...): a whole-month mean, missing
+#   where the ice is gone at the end of the month.
+
+
+def _aice_on_records(data, rule):
+    """Daily a_ice on the records of ``data``, as mask_where_no_seaice aligns it.
+
+    A daily record is matched to itself, an hourly one to the a_ice of its day.
+    Missing where the day had no ice.
+    """
+    a_ice = _load_secondary_mf(rule, "aice_path", "aice_pattern", "aice_variable")
+    a_ice = a_ice.reset_coords(drop=True).reindex(time=data["time"], method="nearest")
+    if getattr(data, "chunks", None) and "time" in data.dims:
+        a_ice = a_ice.chunk({"time": data.chunks[data.dims.index("time")]})
+    return a_ice
+
+
+def _ice_record_share(data, rule):
+    """Share of the daily a_ice records of each record period of ``data`` that had ice."""
+    a_ice = _load_secondary_mf(rule, "aice_path", "aice_pattern", "aice_variable").reset_coords(drop=True)
+    return _mean_on_time_axis_of(a_ice.notnull().astype("f8"), data)
+
+
+def ice_area_weighted_time_mean(data, rule):
+    """Time mean weighted by sea-ice concentration: sum(A*x)/sum(A) per period.
+
+    Replaces timeavg for intensive sea-ice quantities (SIMIP, Notz et al. 2016,
+    Appendix C). A is the daily a_ice; records without ice have weight 0.
+    Missing where the period had no ice. Variation within a day is not
+    recoverable from daily records.
+    """
+    from pycmor.std_lib.timeaverage import timeavg
+
+    weight = _aice_on_records(data, rule).fillna(0.0).where(data.notnull(), 0.0)
+    total = (data.fillna(0.0) * weight).assign_coords(time=data["time"])
+    weight = weight.assign_coords(time=data["time"])
+    total.attrs, weight.attrs = data.attrs.copy(), {}
+    total.name = weight.name = data.name
+    total, weight = timeavg(total, rule), timeavg(weight, rule)
+    result = total / weight.where(weight > 0)
+    result = result.assign_coords(time=total["time"])
+    result["time"].encoding = total["time"].encoding
+    result.attrs = data.attrs.copy()
+    result.attrs["processing_note"] = "time mean weighted by the daily sea-ice area fraction, sum(A*x)/sum(A)"
+    result.name = data.name
+    return result
+
+
+def scale_by_ice_time_share(data, rule):
+    """Whole-period mean of an extensive ice field that FESOM sends daily (m_ice).
+
+    The stored monthly mean covers the days with ice; times their share of the
+    month the other days count as 0. A field sent monthly is a whole-month mean
+    already; it is recognised by its missing values in cells that had ice.
+    """
+    share = _ice_record_share(data, rule).reset_coords(drop=True).assign_coords(time=data["time"])
+    lost = int(((share > 0) & data.isnull()).sum())
+    if lost > 1e-3 * int((share > 0).sum()):
+        raise ValueError(f"scale_by_ice_time_share: {lost} cells with ice are missing, the field was not sent daily")
+    result = data * share
+    result.attrs = data.attrs.copy()
+    result.attrs["processing_note"] = "mean over the days with ice times their share of the month"
+    result.name = data.name
+    return result
+
+
+def mask_where_no_seaice_in_period(data, rule):
+    """Missing where the record period of ``data`` had no day with ice."""
+    share = _ice_record_share(data, rule)
+    result = data.where(share.reset_coords(drop=True).assign_coords(time=data["time"]) > 0)
+    result.attrs = data.attrs.copy()
+    result.name = data.name
+    return result
+
+
+def zero_where_no_seaice_in_period(data, rule):
+    """0 where the record period had no ice; missing values in cells that had ice stay missing."""
+    share = _ice_record_share(data, rule).reset_coords(drop=True).assign_coords(time=data["time"])
+    result = data.where(data.notnull() | (share > 0), 0.0)
+    result.attrs = data.attrs.copy()
+    result.name = data.name
+    return result
+
+
+def add_secondary_field(data, rule):
+    """``data`` plus the field at ``addend_path``/``addend_pattern`` on the same records."""
+    other = _load_secondary_mf(rule, "addend_path", "addend_pattern", "addend_variable").reset_coords(drop=True)
+    if not np.array_equal(other["time"].values, data["time"].values):
+        raise ValueError("add_secondary_field: the two fields have different records")
+    result = data + other.assign_coords(time=data["time"])
+    result.attrs = data.attrs.copy()
+    result.name = data.name
+    return result
+
+
+def clip_to_maximum(data, rule):
+    """Values above ``clip_maximum`` become ``clip_maximum``; missing values stay missing."""
+    top = float(rule.get("clip_maximum"))
+    result = data.where(~(data > top), top)
+    result.attrs = data.attrs.copy()
+    result.name = data.name
     return result

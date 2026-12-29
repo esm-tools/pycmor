@@ -622,22 +622,14 @@
       "detail": "The official description explicitly requests concentration-weighted averages of intensive sea-ice quantities. Native fields and masking after averaging do not in general give sum(A*q)/sum(A). This audit found generic time averaging or post-mean masking rather than a verified online concentration-weighted diagnostic for these routes.",
       "products": [
         "seaIce.prra.tavg-u-hxy-si.mon.glb",
-        "seaIce.rlds.tavg-u-hxy-si.mon.glb",
-        "seaIce.rlus.tavg-u-hxy-si.mon.glb",
         "seaIce.rsds.tavg-u-hxy-si.day.glb",
-        "seaIce.rsds.tavg-u-hxy-si.mon.glb",
         "seaIce.rsus.tavg-u-hxy-si.day.glb",
-        "seaIce.rsus.tavg-u-hxy-si.mon.glb",
         "seaIce.sfdsi.tavg-u-hxy-si.mon.glb",
         "seaIce.sicompstren.tavg-u-hxy-si.mon.glb",
         "seaIce.sidragbot.tavg-u-hxy-si.mon.glb",
         "seaIce.sidragtop.tavg-u-hxy-si.mon.glb",
-        "seaIce.sifb.tavg-u-hxy-si.mon.glb",
         "seaIce.siflcondbot.tavg-u-hxy-si.mon.glb",
-        "seaIce.siflcondtop.tavg-u-hxy-si.mon.glb",
         "seaIce.siflfwbot.tavg-u-hxy-si.mon.glb",
-        "seaIce.sifllattop.tavg-u-hxy-si.mon.glb",
-        "seaIce.siflsenstop.tavg-u-hxy-si.mon.glb",
         "seaIce.simprefrozen.tavg-u-hxy-simp.mon.glb",
         "seaIce.simpthick.tavg-u-hxy-simp.mon.glb",
         "seaIce.sispeed.tavg-u-hxy-si.day.glb",
@@ -646,17 +638,11 @@
         "seaIce.sistrxubot.tavg-u-hxy-si.mon.glb",
         "seaIce.sistrydtop.tavg-u-hxy-si.mon.glb",
         "seaIce.sistryubot.tavg-u-hxy-si.mon.glb",
-        "seaIce.sitempbot.tavg-u-hxy-si.mon.glb",
         "seaIce.sithick.tavg-u-hxy-si.day.glb",
-        "seaIce.sithick.tavg-u-hxy-si.mon.glb",
         "seaIce.siu.tavg-u-hxy-si.day.glb",
-        "seaIce.siu.tavg-u-hxy-si.mon.glb",
         "seaIce.siv.tavg-u-hxy-si.day.glb",
-        "seaIce.siv.tavg-u-hxy-si.mon.glb",
         "seaIce.snd.tavg-u-hxy-sn.day.glb",
-        "seaIce.snd.tavg-u-hxy-sn.mon.glb",
-        "seaIce.ts.tavg-u-hxy-si.day.glb",
-        "seaIce.ts.tavg-u-hxy-si.mon.glb"
+        "seaIce.ts.tavg-u-hxy-si.day.glb"
       ],
       "action": "review_required",
       "evidence": [
@@ -1820,6 +1806,111 @@
         {
           "check": "historical fort.4",
           "detail": "LESNML = .true., NCSNEC = 5"
+        }
+      ]
+    },
+    {
+      "id": "F74",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Monthly means of intensive sea-ice quantities are not weighted by ice area",
+      "detail": "The request asks for sum(A*x)/sum(A) over the time samples with ice (SIMIP, Notz et al. 2016, Appendix C). The monthly products were plain means of the days (hours for the OpenIFS fluxes) with ice. They are now weighted by the daily FESOM a_ice; missing where the month had no ice. Variation within a day cannot be recovered from daily records. Products whose only input is a FESOM monthly mean stay under F23.",
+      "products": [
+        "seaIce.sithick.tavg-u-hxy-si.mon.glb",
+        "seaIce.siu.tavg-u-hxy-si.mon.glb",
+        "seaIce.siv.tavg-u-hxy-si.mon.glb",
+        "seaIce.snd.tavg-u-hxy-sn.mon.glb",
+        "seaIce.ts.tavg-u-hxy-si.mon.glb",
+        "seaIce.sifb.tavg-u-hxy-si.mon.glb",
+        "seaIce.siflcondtop.tavg-u-hxy-si.mon.glb",
+        "seaIce.sitempbot.tavg-u-hxy-si.mon.glb",
+        "seaIce.rlds.tavg-u-hxy-si.mon.glb",
+        "seaIce.rlus.tavg-u-hxy-si.mon.glb",
+        "seaIce.rsds.tavg-u-hxy-si.mon.glb",
+        "seaIce.rsus.tavg-u-hxy-si.mon.glb",
+        "seaIce.sifllattop.tavg-u-hxy-si.mon.glb",
+        "seaIce.siflsenstop.tavg-u-hxy-si.mon.glb"
+      ],
+      "action": "ice_area_weighted_mean",
+      "evidence": [
+        {
+          "path": "fesom-2.8/src/io_xios.F90",
+          "line": 588,
+          "function": "io_xios_is_ice_field",
+          "detail": "ice fields are averaged over all steps of their XIOS freq_op, then sent as missing where a_ice < 1e-6 at the end of that window"
+        },
+        {
+          "check": "historical 1990, daily a_ice weights against the plain mean of ice days (Pavan, 2026-12-29)",
+          "detail": "5 % of the cells with ice change by more than 0.23 m (sithick), 1.8 K (ts), 0.04 m (snd), 0.07 m s-1 (siu, siv)"
+        }
+      ]
+    },
+    {
+      "id": "F75",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Extensive sea-ice fields are means over the days with ice only",
+      "detail": "sieqthick, simass and snw are over all_area_types, so days without ice count as 0. FESOM sends m_ice and m_snow daily and as missing on days that end without ice, so their monthly means covered the days with ice only. snw now counts the other days as 0; sieqthick and simass multiply the monthly m_ice by the share of days with ice, which is the same mean. simass no longer takes the mask of the a_ice record nearest the monthly time stamp, which removed 9 % of its cells with ice. Missing where the month had no ice.",
+      "products": [
+        "seaIce.sieqthick.tavg-u-hxy-si.mon.glb",
+        "seaIce.simass.tavg-u-hxy-si.mon.glb",
+        "seaIce.snw.tavg-u-hxy-si.mon.glb"
+      ],
+      "action": "whole_month_mean",
+      "evidence": [
+        {
+          "path": "fesom-2.8/src/io_xios.F90",
+          "line": 588,
+          "function": "io_xios_is_ice_field",
+          "detail": "ice fields are averaged over all steps of their XIOS freq_op, then sent as missing where a_ice < 1e-6 at the end of that window"
+        },
+        {
+          "check": "historical 1990 (Pavan, 2026-12-29)",
+          "detail": "cells with ice for part of the month: sieqthick 1.70 and snw 1.63 times the whole-month mean (median); m_ice times the share of days with ice is 1.008 times the mean of daily a_ice*h_ice. simass missing in 78286 of 868654 cell-months with ice, all of them where the nearest daily a_ice record had none."
+        }
+      ]
+    },
+    {
+      "id": "F76",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Ice tendencies are missing where the ice is gone at the end of the month",
+      "detail": "thdgrarea, dyngrarea and dyngrice are sent monthly and are missing (sidconcth and sidconcdyn then 0) wherever a cell has no ice at the end of the month, 6386 of 76311 cells with ice in June 1990. FESOM's budget terms are not masked and equal them elsewhere: sidc_th = thdgrarea, sidc_dyn + sidc_cut = dyngrarea, sidm_dyn + sidm_cut = 910 * dyngrice. They are used where the run wrote them (historical, abrupt-127k); the cut-off after advection belongs to the dynamics. The other runs keep the growth rates: the lost cells cannot be recovered and are missing instead of 0.",
+      "products": [
+        "seaIce.sidconcth.tavg-u-hxy-sea.mon.glb",
+        "seaIce.sidconcdyn.tavg-u-hxy-sea.mon.glb",
+        "seaIce.sidmassdyn.tavg-u-hxy-si.mon.glb"
+      ],
+      "action": "budget_terms_or_missing",
+      "evidence": [
+        {
+          "path": "fesom-2.8/src/ice_setup_step.F90",
+          "line": 292,
+          "excerpt": "sidc_cut(i) = (ice%data(1)%values(i)-sidc_apre(i))/ice%ice_dt - sidc_dyn(i)"
+        },
+        {
+          "check": "historical 1990 monthly fields where the old ones have values (2026-12-29)",
+          "detail": "thdgrarea - sidc_th: 0; dyngrarea - (sidc_dyn + sidc_cut): 1e-7 of the largest; 910*dyngrice - (sidm_dyn + sidm_cut): 9e-8 of the largest. sidc_dyn alone differs by 60 %."
+        }
+      ]
+    },
+    {
+      "id": "F77",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Monthly ice concentration factor left out the days without ice",
+      "detail": "simpconc divides the monthly apnd by a_ice and prsn multiplies the monthly snowfall by a_ice. Both monthly fields are whole-month means, but a_ice was averaged over the days with ice only. Days without ice now count as 0. simpconc above 100 % (two cells in September 1990 with a_ice below 0.005) is set to 100 %. simpconc stays missing where the ice is gone at the end of the month: apnd is not stored there.",
+      "products": [
+        "seaIce.prsn.tavg-u-hxy-si.mon.glb",
+        "seaIce.simpconc.tavg-u-hxy-si.mon.glb"
+      ],
+      "action": "whole_month_ice_concentration",
+      "evidence": [
+        {
+          "path": "fesom-2.8/src/io_xios.F90",
+          "line": 588,
+          "function": "io_xios_is_ice_field",
+          "detail": "ice fields are averaged over all steps of their XIOS freq_op, then sent as missing where a_ice < 1e-6 at the end of that window"
+        },
+        {
+          "check": "historical 1990 (2026-12-29)",
+          "detail": "prsn 1.58 times snowfall times the whole-month a_ice (median, June, cells with ice for part of the month); simpconc 356 % and 325 % in two cells"
         }
       ]
     }

@@ -21,6 +21,26 @@ def finding_action(finding, compound, rule=None):
     return 'repaired_recipe' if repaired else finding['action']
 
 
+def seaice_means(rule, name, ids):
+    """F74-F77: monthly sea-ice means. The steps are installed by
+    full_cmorization.install_seaice_steps; here only inputs and flags."""
+    if not ids&{'F74','F75','F76','F77'}:
+        return
+    path=(rule.get('inputs') or [{}])[0].get('path')
+    if 'aice_path' not in rule and path:
+        rule.update(aice_path=path,aice_pattern=r'a_ice\.fesom\.\d{4}\.nc')
+    if 'F74' in ids:rule['lr_seaice_mean']='ice_area_weighted'
+    if 'F75' in ids:
+        rule['lr_seaice_mean']='ice_time_share' if name in ('sieqthick','simass') else 'ice_free_days_zero'
+        rule['lr_seaice_mask_period']=True
+    if 'F76' in ids:
+        # The budget routes (first in the rules) have values everywhere. Runs
+        # without those streams fall back to the masked growth rates.
+        if rule.get('model_variable')=='sidm_dyn':rule['lr_seaice_mask_period']=True
+        if rule.get('model_variable') in ('thdgrarea','dyngrarea'):rule['lr_seaice_mean']='zero_without_ice'
+    if 'F77' in ids and name=='simpconc':rule['clip_maximum']=100.
+
+
 def review_document(doc, identity, config):
     profile=config.get('scientific_profile')
     if not profile:
@@ -100,6 +120,7 @@ def review_document(doc, identity, config):
         rule.update(lr_mask_where_no_snow=True,snow_mask_threshold=1e-3)
     if any(r['id']=='F72' for r in findings):rule['lr_mask_to_land_or_sea_ice']=True
     if any(r['id']=='F66' for r in findings):rule['lr_remove_global_area_mean']=True
+    seaice_means(rule,name,{r['id'] for r in findings})
     rule['lr_scientific_review']=[dict(id=r['id'],action=finding_action(r,compound,rule),verdict=r['verdict'],
                                        **({'repair':r['repaired'][compound]}
                                           if finding_action(r,compound,rule)=='repaired_recipe' else {}))

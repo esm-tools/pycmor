@@ -793,6 +793,23 @@ rules:
 
   # --- Thermodynamic/dynamic area fraction tendencies ---
 
+  # Preferred: FESOM's unmasked budget terms (their sum is the growth rate below).
+  # The growth rates are missing where the ice is gone at the end of the month (F76).
+  - name: sidconcdyn_budget
+    inputs:
+      - path: *dp
+        pattern: sidc_dyn\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sidconcdyn.tavg-u-hxy-sea.mon.glb
+    model_variable: sidc_dyn
+    model_unit: "s-1"
+    addend_path: *dp
+    addend_pattern: sidc_cut\.fesom\.\d{4}\.nc
+    addend_variable: sidc_cut
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - nan_to_zero_pipeline
+
   - name: sidconcdyn
     inputs:
       - path: *dp
@@ -800,6 +817,18 @@ rules:
     compound_name: seaIce.sidconcdyn.tavg-u-hxy-sea.mon.glb
     model_variable: dyngrarea
     model_unit: "s-1"
+    pipelines:
+      - nan_to_zero_pipeline
+
+  - name: sidconcth_budget
+    inputs:
+      - path: *dp
+        pattern: sidc_th\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sidconcth.tavg-u-hxy-sea.mon.glb
+    model_variable: sidc_th
+    model_unit: "s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
       - nan_to_zero_pipeline
 
@@ -869,6 +898,22 @@ rules:
   # ============================================================
 
   # --- Mass change from dynamics: dyngrice [m/s] × rho_ice → kg m-2 s-1 ---
+
+  - name: sidmassdyn_budget
+    inputs:
+      - path: *dp
+        pattern: sidm_dyn\.fesom\.\d{4}\.nc
+    compound_name: seaIce.sidmassdyn.tavg-u-hxy-si.mon.glb
+    model_variable: sidm_dyn
+    scale_factor: 1.0
+    scaled_units: "kg m-2 s-1"
+    addend_path: *dp
+    addend_pattern: sidm_cut\.fesom\.\d{4}\.nc
+    addend_variable: sidm_cut
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - scale_mask_pipeline
 
   - name: sidmassdyn
     inputs:
