@@ -1000,7 +1000,14 @@ def install_seaice_steps(doc, config):
     at = steps.index(TIMEAVG_STEP)
     if mean == 'ice_area_weighted':
         steps[at] = f'{custom}:ice_area_weighted_time_mean'
-    steps[at+1:at+1] = after
+        # The daily a_ice is one weight for all hours of a day, so daily means of
+        # an hourly OpenIFS flux give the same result with 24 times less to regrid.
+        regrid = [i for i, s in enumerate(steps) if s.endswith(':regrid_oifs_to_fesom')]
+        if regrid and not any(s.endswith(':reduce_to_ice_concentration_records') for s in steps):
+            steps.insert(regrid[0], f'{custom}:reduce_to_ice_concentration_records')
+    if after:
+        at = next(i for i, s in enumerate(steps) if s in (TIMEAVG_STEP, f'{custom}:ice_area_weighted_time_mean'))
+        steps[at+1:at+1] = after
     if rule.get('addend_pattern'):
         steps.insert(steps.index('pycmor.std_lib.generic.get_variable')+1, f'{custom}:add_secondary_field')
     pipeline['name'] = f'{name}_seaice_mean'

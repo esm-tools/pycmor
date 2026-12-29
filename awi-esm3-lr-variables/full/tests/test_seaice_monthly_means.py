@@ -141,6 +141,10 @@ class InstallTests(unittest.TestCase):
         mask = self.CUSTOM+':mask_where_no_seaice'
         self.assertEqual(self.install(['load', get, t, 'save'], lr_seaice_mean='ice_area_weighted'),
                          ['load', get, 'ice_area_weighted_time_mean', 'save'])
+        self.assertEqual(self.install(['load', get, self.CUSTOM+':regrid_oifs_to_fesom', mask, t, 'save'],
+                                      lr_seaice_mean='ice_area_weighted'),
+                         ['load', get, 'reduce_to_ice_concentration_records', 'regrid_oifs_to_fesom', 'mask_where_no_seaice',
+                          'ice_area_weighted_time_mean', 'save'])
         self.assertEqual(self.install(['load', get, 'scale', mask, t, 'save'], lr_seaice_mean='ice_time_share',
                                       lr_seaice_mask_period=True),
                          ['load', get, 'scale', 'scale_by_ice_time_share', t, 'mask_where_no_seaice_in_period', 'save'])
