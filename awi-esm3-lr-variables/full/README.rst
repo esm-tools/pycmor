@@ -91,6 +91,31 @@ and ``submission_wait.json`` records the room it found. Several decades in
 flight at once need either more accounts or fewer, longer array tasks
 (``batch_products``).
 
+Publish finished spans without a separate job
+---------------------------------------------
+
+With a ``publish`` block in the config the report job, which is the last job of
+every span, moves the span from staging into the ESGF buffer once every
+conversion task has passed::
+
+    "publish": {"root": "/work/ik1017/ESGF_Buff/CMIP7", "fx_year": 1850},
+    "mail": "you@example.org"
+
+``root`` replaces ``MIP-DRS7/CMIP7`` in the paths. ``fx_year`` is the first
+year of the run; only the span holding it delivers the fixed files, the others
+leave their copies in staging. For a rerun of products that are published
+already add ``"replace": true`` and ``"withdrawn": "<folder>"``: every file
+must then replace one at exactly its path, and the old file moves to
+``withdrawn``. Without ``replace`` an existing target stops the span.
+
+All of this is checked before the first file moves. A span with a failed or
+missing product, or with any unexpected file, stays in staging as a whole, the
+report job fails and Slurm writes to ``mail``. After a repair, or when the job
+was killed while moving, run the report again
+(``full_cmorization.py --report SPAN``). ``published.json`` in the run record
+marks a finished span. Staging (``data_root``) has to be in the same Lustre
+project as ``root``, because the moves are renames.
+
 Install a reviewed checkout
 --------------------------
 

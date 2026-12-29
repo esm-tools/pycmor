@@ -50,6 +50,8 @@
   },
   "metadata_overrides": {},
   "publication_ready": false,
+  "publish": null,
+  "mail": null,
   "time_units": "days since 1850-01-01",
   "qc_tests": [
     "cf",

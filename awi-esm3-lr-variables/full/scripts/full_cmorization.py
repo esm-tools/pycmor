@@ -176,6 +176,13 @@ def load_config(path):
         raise ValueError('decadal_window must be null, "aligned" or [first_year, last_year] covering exactly ten years')
     if config.get('first_published_year') is not None and type(config['first_published_year']) is not int:
         raise ValueError('first_published_year must be null or an integer year')
+    if config.get('publish') is not None:
+        config['publish'] = support_module('publish_span').check_config(config['publish'], path.parent)
+        for key in ('results', 'data_root'):
+            if config.get(key) and Path(config['publish']['root']) in (Path(config[key]), *Path(config[key]).parents[:1]):
+                raise ValueError(f'{key} must be a folder of its own, not publish.root')
+    if config.get('mail') is not None and (not isinstance(config['mail'], str) or '@' not in config['mail']):
+        raise ValueError('mail must be null or an address for failed report jobs')
     return config
 
 
@@ -2379,6 +2386,9 @@ def run_lanes(campaign, shard, shards, lanes, tasks):
 
 def work(campaign, shard, shards, batched=False, lane=None):
     config=verify_campaign(campaign)
+    if (campaign/'publish_plan.json').is_file():
+        # The files have left staging; converting again would write them a second time.
+        raise ValueError(f'This span is published, or being published: {campaign}')
     tasks=read(campaign/'tasks.json')
     lanes=1
     if batched:
@@ -2507,6 +2517,33 @@ def report(campaign):
             support_module('scientific_review').write_report(campaign, rows)
     print(state,dict(counts),str(target/'products.csv'),flush=True)
     return 0 if conversion_state=='COMPLETE' else (1 if counts.get('FAILED') or counts.get('PENDING') else 3)
+
+
+def report_and_publish(campaign):
+    """The report, then the move into the ESGF buffer when the config asks for it and every task passed."""
+    campaign=Path(campaign)
+    settings=read(campaign/'plan.json')['signature']['config'].get('publish') if (campaign/'plan.json').is_file() else None
+    if not settings:
+        return report(campaign)
+    module_=support_module('publish_span')
+    if module_.is_published(campaign):
+        # The report checks the files in staging, which are gone by now.
+        print(f'Already published: {campaign}',flush=True)
+        return 0
+    if not (campaign/module_.PLAN).is_file():
+        code=report(campaign)
+        state=read(campaign/'report/summary.json')['conversion_status']
+        if state!='COMPLETE':
+            print(f'NOT PUBLISHED: conversion is {state}; nothing was moved',flush=True)
+            return code or 1
+    files=set()
+    for path in (campaign/'status').glob('*.json'):
+        record=read(path)
+        if record.get('status')=='PASS':
+            files.update(record.get('validation',{}).get('files',[]))
+    count=module_.publish(campaign,settings,files)
+    print(f"PUBLISHED {count} files into {settings['root']}",flush=True)
+    return 0
 
 
 def light_job(config):
@@ -2643,7 +2680,9 @@ def submit_workers(campaign, config, retry=False):
                           worker_arrays=[dict(job=j,memory=m,first=a,last=b,account=acc)
                                          for j,(m,a,b),acc in zip(jobs,arrays,placement)]))
         cmd=shlex.join([config['python'],str(driver),'--report',str(campaign)])
-        rep=batch(config,cmd,campaign/'logs/report-%j.log','cmor-report',[f'--dependency=afterany:{job}'],
+        rep=batch(config,cmd,campaign/'logs/report-%j.log','cmor-report',
+                  [f'--dependency=afterany:{job}',
+                   *(['--mail-type=FAIL',f"--mail-user={config['mail']}"] if config.get('mail') else [])],
                   account=placement[-1],**light_job(config))
         write(marker,dict(read(marker),report=rep))
         print(f'Workers {job}; report {rep}; results {campaign}',flush=True)
@@ -2676,7 +2715,7 @@ def main():
     if a.worker:
         return work(a.worker,int(os.environ.get('SLURM_ARRAY_TASK_ID',0)),a.shards,a.batched,a.lane)
     if a.report:
-        return report(a.report)
+        return report_and_publish(a.report)
     if a.submit_workers:
         return submit_workers(a.submit_workers,verify_campaign(a.submit_workers),retry=True)
     config=load_config(a.config)
@@ -2699,7 +2738,7 @@ def main():
             raise ValueError('--run requires a Slurm allocation; use default submission on a login node')
         campaign=plan(a,config)
         if a.run:
-            work(campaign,0,1);return report(campaign)
+            work(campaign,0,1);return report_and_publish(campaign)
         if a.plan_and_submit:
             submit_workers(campaign,config)
         print('Campaign:',campaign,flush=True)
