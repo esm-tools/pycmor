@@ -396,23 +396,30 @@ def mask_to_model_land(data, rule):
     (surfbc_ctl_mod). The regular grid uses its remapped lsm > 0.5, the field
     its sftlf is made from. Values on land are not changed.
     """
+    return _on_cells(data, _model_land(rule))
+
+
+def _model_land(rule):
     if rule.get('land_mask_file'):
         with netCDF4.Dataset(rule.get('land_mask_file')) as ds:
             lsm = np.ma.filled(ds['lsm'][:], np.nan).astype(float)
         if np.nanmax(np.abs(lsm - lsm[:1])) > 0:
             raise ValueError('The remapped land-sea mask changes within the year')
-        land = lsm[0] > .5
-    else:
-        land, _, _ = _geography(rule.get('land_grib_program'), rule.get('land_grib_file'), rule.get('land_grid_file'))
-    return _on_cells(data, land)
+        return lsm[0] > .5
+    land, _, _ = _geography(rule.get('land_grib_program'), rule.get('land_grib_file'), rule.get('land_grid_file'))
+    return land
 
 
 def mask_where_no_snow(data, rule):
     """Set days without snow to missing (area: time: mean where snow on land).
 
-    The daily OpenIFS snow mass decides. Daily means cannot carry the CMIP
-    weighting by snow mass within a day, so a day counts as snow-covered when
-    its mean snow mass is positive. Values on snow are not changed.
+    The OpenIFS snow mass of the same day (or month, for monthly products)
+    decides. A day counts as snow-covered when its mean snow mass is above
+    ``snow_mask_threshold`` (kg m-2, default 0). OpenIFS keeps a residue of
+    snow far below 0.001 kg m-2 on most land, where its snow temperature is the
+    273.16 K placeholder, so the review sets 0.001 kg m-2. Daily means cannot
+    carry the CMIP weighting by snow mass within a day. Values on snow are not
+    changed.
     """
     with netCDF4.Dataset(rule.get('snow_mask_file')) as ds:
         snow = np.ma.filled(ds[rule.get('snow_mask_variable', 'snw')][:], 0.).astype(float)
@@ -432,4 +439,108 @@ def mask_where_no_snow(data, rule):
     horizontal = [d for d in data.dims if data.sizes[d] == snow.shape[1]]
     if len(horizontal) != 1:
         raise ValueError(f'A snow mask of {snow.shape[1]} cells does not fit dimensions {dict(data.sizes)}')
-    return _where(data, xr.DataArray(snow > 0, dims=('time', horizontal[0])))
+    threshold = float(rule.get('snow_mask_threshold', 0.) or 0.)
+    return _where(data, xr.DataArray(snow > threshold, dims=('time', horizontal[0])))
+
+
+def _remap_matrix(weights, lat, lon):
+    """OASIS SCRIP weights as a sparse matrix from the points ``lat``, ``lon`` to the destination cells.
+
+    The coupler numbers its source points in its own order, so they are matched
+    to the given points by position; every one must have its own point within 1 km.
+    """
+    from scipy import sparse
+    with netCDF4.Dataset(weights) as ds:
+        def degrees(name):
+            v = ds[name]
+            values = np.asarray(v[:], dtype='f8')
+            return np.rad2deg(values) if getattr(v, 'units', 'radians').startswith('rad') else values
+        slat, slon = degrees('src_grid_center_lat'), degrees('src_grid_center_lon')
+        src = np.asarray(ds['src_address'][:], dtype='i8') - 1
+        dst = np.asarray(ds['dst_address'][:], dtype='i8') - 1
+        w = np.asarray(ds['remap_matrix'][:, 0], dtype='f8')
+        ncell = len(ds.dimensions['dst_grid_size'])
+    lat, lon = np.asarray(lat, dtype='f8').ravel(), np.asarray(lon, dtype='f8').ravel()
+    if len(lat) != len(slat):
+        raise ValueError(f'The weights have {len(slat)} source points; the sea-ice field has {len(lat)}')
+    dist, idx = cKDTree(_xyz(lat, lon)).query(_xyz(slat, slon))
+    if dist.max() * 6371. > 1. or len(np.unique(idx)) != len(idx):
+        raise ValueError(f'The sea-ice points do not match the source grid of {weights}')
+    return sparse.csr_matrix((w, (dst, idx[src])), shape=(ncell, len(lat)))
+
+
+def _day_of(t):
+    """(year, month, day) of the day a time stamp closes or lies in; 00:00 belongs to the day before."""
+    t = pd.Timestamp(t).to_pydatetime() if isinstance(t, np.datetime64) else t
+    t = t - timedelta(seconds=1)
+    return t.year, t.month, t.day
+
+
+def _fesom_ice(rule, days):
+    with netCDF4.Dataset(rule.get('sea_ice_file')) as ds:
+        time = ds['time']
+        stamps = [_day_of(t + timedelta(seconds=1)) for t in netCDF4.num2date(
+            time[:], time.units, getattr(time, 'calendar', 'standard'), only_use_cftime_datetimes=True)]
+        index = {d: i for i, d in enumerate(stamps)}
+        missing = sorted(set(days) - set(index))
+        if missing:
+            raise ValueError(f'The sea-ice file has no day {missing[0]}')
+        matrix = _remap_matrix(rule.get('sea_ice_weights'), ds['lat'][:], ds['lon'][:])
+        ice = {d: matrix @ np.ma.filled(ds['a_ice'][index[d]], 0.).astype('f8') > 0 for d in set(days)}
+    return ice
+
+
+def _amip_ice(rule, days):
+    """Sea ice of the amip forcing on each day: the forcing interpolates linearly between its
+    records, so a cell has ice on a day when either record around that day has ice there. A
+    forcing that does not cover the year (a climatology) is read at the same date of its own year."""
+    with netCDF4.Dataset(rule.get('sea_ice_file')) as ds:
+        time = ds['time']
+        stamps = netCDF4.num2date(time[:], time.units, getattr(time, 'calendar', 'standard'),
+                                  only_use_cftime_datetimes=True)
+        keys = [(t.year, t.month, t.day, t.hour) for t in stamps]
+        name = next(k for k in ('siconc', 'sic') if k in ds.variables)
+        lat, lon = np.meshgrid(ds['lat'][:], ds['lon'][:], indexing='ij')
+        matrix = _remap_matrix(rule.get('sea_ice_weights'), lat, lon)
+        years = sorted({k[0] for k in keys})
+        own = years[len(years) // 2]
+        records, ice = {}, {}
+        for day in set(days):
+            key = day + (12,)
+            if not keys[0] <= key <= keys[-1]:
+                month, mday = day[1], min(day[2], 28) if day[1] == 2 else day[2]
+                key = (own, month, mday, 12)
+            after = next((i for i, k in enumerate(keys) if k > key), len(keys))
+            around = sorted({max(after - 1, 0), min(after, len(keys) - 1)})
+            for i in around:
+                if i not in records:
+                    records[i] = matrix @ np.ma.filled(ds[name][i], 0.).astype('f8').ravel() > 0
+            ice[day] = np.logical_or.reduce([records[i] for i in around])
+    return ice
+
+
+def mask_to_land_or_sea_ice(data, rule):
+    """Set open-sea cells to missing (area: mean over land and sea ice).
+
+    A cell stays where it is OpenIFS land (as for mask_to_model_land) or where
+    the sea ice OpenIFS receives covers part of it that day: the coupled FESOM
+    a_ice (daily mean) or the amip forcing, remapped with the coupler's own
+    weights. Point samples at 00:00 belong to the day they close. Values that
+    stay are not changed.
+    """
+    land = _model_land(rule)
+    if 'time' not in data.dims:
+        raise ValueError(f'The sea-ice mask needs a time dimension; the data has {dict(data.sizes)}')
+    days = [_day_of(t) for t in data['time'].values]
+    source = rule.get('sea_ice_source')
+    if source == 'fesom':
+        ice = _fesom_ice(rule, days)
+    elif source == 'amip':
+        ice = _amip_ice(rule, days)
+    else:
+        raise ValueError(f'Unknown sea-ice source {source!r}')
+    keep = np.stack([land | ice[d] for d in days])
+    horizontal = [d for d in data.dims if data.sizes[d] == keep.shape[1]]
+    if len(horizontal) != 1:
+        raise ValueError(f'A mask of {keep.shape[1]} cells does not fit dimensions {dict(data.sizes)}')
+    return _where(data, xr.DataArray(keep, dims=('time', horizontal[0])))

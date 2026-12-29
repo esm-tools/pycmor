@@ -105,10 +105,18 @@ class ReviewStepTests(unittest.TestCase):
     def test_review_flags_the_masks_and_the_zos_mean(self):
         def flags(compound):
             rule=review_document({'rules':[dict(compound_name=compound)]},IDENTITY,CONFIG)['rules'][0]
-            return {k for k in ('lr_mask_to_model_land','lr_mask_where_no_snow','lr_remove_global_area_mean')
+            return {k for k in ('lr_mask_to_model_land','lr_mask_where_no_snow','lr_remove_global_area_mean',
+                                'lr_mask_to_land_or_sea_ice')
                     if rule.get(k)}
         self.assertEqual(flags('land.mrro.tavg-u-hxy-lnd.mon.glb'),{'lr_mask_to_model_land'})
-        self.assertEqual(flags('landIce.tsn.tavg-u-hxy-lnd.day.glb'),{'lr_mask_to_model_land','lr_mask_where_no_snow'})
+        self.assertEqual(flags('atmos.ts.tavg-u-hxy-lnd.day.glb'),{'lr_mask_to_model_land','lr_mask_where_no_snow'})
+        self.assertEqual(flags('landIce.sbl.tavg-u-hxy-lnd.mon.glb'),{'lr_mask_to_model_land','lr_mask_where_no_snow'})
+        self.assertEqual(flags('land.tslsi.tavg-u-hxy-lsi.day.glb'),{'lr_mask_to_land_or_sea_ice'})
+        self.assertEqual(flags('land.tslsi.tpt-u-hxy-lsi.3hr.glb'),{'lr_mask_to_land_or_sea_ice'})
+        rule=review_document({'rules':[dict(compound_name='atmos.ts.tavg-u-hxy-lnd.day.glb')]},IDENTITY,CONFIG)['rules'][0]
+        self.assertEqual(rule['snow_mask_threshold'],1e-3)
+        with self.assertRaisesRegex(ValueError,'SCIENTIFIC_MAPPING_DISABLED: F73'):
+            review_document({'rules':[dict(compound_name='landIce.tsn.tavg-u-hxy-lnd.day.glb')]},IDENTITY,CONFIG)
         self.assertEqual(flags('ocean.zos.tavg-u-hxy-sea.mon.glb'),{'lr_remove_global_area_mean'})
         # LPJ-GUESS output is land-only already and zossq is left as it is.
         self.assertEqual(flags('land.gpp.tavg-u-hxy-lnd.mon.glb'),set())

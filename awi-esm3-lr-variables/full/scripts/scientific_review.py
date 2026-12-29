@@ -95,7 +95,10 @@ def review_document(doc, identity, config):
     # Masks and the zos mean are pipeline steps; full_cmorization.install_review_steps
     # adds them once it knows the leg's files.
     if any(r['id']=='F64' for r in findings):rule['lr_mask_to_model_land']=True
-    if any(r['id']=='F65' for r in findings):rule['lr_mask_where_no_snow']=True
+    if any(r['id']=='F65' for r in findings):
+        # Below 0.001 kg m-2 OpenIFS snow is residue with the 273.16 K placeholder (Pavan, 2026-12-29).
+        rule.update(lr_mask_where_no_snow=True,snow_mask_threshold=1e-3)
+    if any(r['id']=='F72' for r in findings):rule['lr_mask_to_land_or_sea_ice']=True
     if any(r['id']=='F66' for r in findings):rule['lr_remove_global_area_mean']=True
     rule['lr_scientific_review']=[dict(id=r['id'],action=finding_action(r,compound,rule),verdict=r['verdict'],
                                        **({'repair':r['repaired'][compound]}

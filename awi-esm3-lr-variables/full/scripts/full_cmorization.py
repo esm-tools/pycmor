@@ -873,8 +873,10 @@ def install_review_steps(doc, year, experiment, period, full_grid, campaign, con
     reproduce = Path(campaign)/'reproduce'
     steps, files = [], []
     source = Path(rule['inputs'][0]['path'])
-    if rule.get('lr_mask_to_model_land'):
+    if rule.get('lr_mask_to_model_land') or rule.get('lr_mask_to_land_or_sea_ice'):
         if rule.get('grid_label', doc['inherit'].get('grid_label')) == 'g271':
+            if rule.get('lr_mask_to_land_or_sea_ice'):
+                raise ValueError('The land or sea-ice mask is for the native grid only')
             rule['land_mask_file'] = land._check_file(source/f'atm_remapped_1m_lsm_{year}-{year}.nc')
             files.append(rule['land_mask_file'])
         else:
@@ -888,9 +890,29 @@ def install_review_steps(doc, year, experiment, period, full_grid, campaign, con
                             support_module('leg_files').leg_file(experiment, period, 'ICMGGawi3INIT')),
                         land_grid_file=land._check_file(full_grid))
             files += [log, rule['land_grib_program'], rule['land_grib_file'], rule['land_grid_file']]
+    if rule.get('lr_mask_to_model_land'):
         steps.append(f'script://{reproduce/"requested_land.py"}:mask_to_model_land')
+    if rule.get('lr_mask_to_land_or_sea_ice'):
+        # OpenIFS gets its sea ice through OASIS: from FESOM in the coupled runs,
+        # from the amip forcing in the atmosphere-only ones.
+        amip = Path(experiment)/'input/amip'
+        oasis = Path(experiment)/'restart/oasis3mct'
+        if amip.is_dir():
+            forcing = sorted(amip.glob('siconc_*.nc'))
+            if len(forcing) != 1:
+                raise ValueError(f'Expected one siconc forcing file in {amip}, found {len(forcing)}')
+            rule.update(sea_ice_source='amip', sea_ice_file=land._check_file(forcing[0]),
+                        sea_ice_weights=land._check_file(oasis/'rmp_AMIP_to_A096_GAUSWGT_25.nc'))
+        else:
+            rule.update(sea_ice_source='fesom',
+                        sea_ice_file=land._check_file(Path(experiment)/'outdata/fesom'/f'a_ice.fesom.{year}.nc'),
+                        sea_ice_weights=land._check_file(oasis/'rmp_feom_to_A096_GAUSWGT_25.nc'))
+        files += [rule['sea_ice_file'], rule['sea_ice_weights']]
+        steps.append(f'script://{reproduce/"requested_land.py"}:mask_to_land_or_sea_ice')
     if rule.get('lr_mask_where_no_snow'):
-        rule['snow_mask_file'] = land._check_file(source/f'atmos_day_snw_{year}-{year}.nc')
+        # The snow of the same day, or of the same month for monthly products.
+        stream = 'atmos_mon_land_snw' if rule['compound_name'].split('.')[-2] == 'mon' else 'atmos_day_snw'
+        rule['snow_mask_file'] = land._check_file(source/f'{stream}_{year}-{year}.nc')
         files.append(rule['snow_mask_file'])
         steps.append(f'script://{reproduce/"requested_land.py"}:mask_where_no_snow')
     below = below_surface_stream(rule, doc)

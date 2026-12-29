@@ -165,3 +165,77 @@ class TestReviewMasks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'outside snow-mask day'):
                 land.mask_where_no_snow(data.assign_coords(time=days + pd.Timedelta('1D')),
                                         Rule(snow_mask_file=str(path)))
+            # The residue below the threshold counts as no snow.
+            out = land.mask_where_no_snow(data, Rule(snow_mask_file=str(path), snow_mask_threshold=1.5))
+            np.testing.assert_array_equal(np.isnan(out.values), [[1, 1, 1, 0], [0, 1, 1, 0], [1, 1, 1, 1]])
+
+    @staticmethod
+    def _weights(path, src_lat, src_lon, links, ncell=4):
+        """SCRIP weights; the source points listed in the coupler's own order."""
+        with netCDF4.Dataset(path, 'w') as ds:
+            ds.createDimension('src_grid_size', len(src_lat)); ds.createDimension('dst_grid_size', ncell)
+            ds.createDimension('num_links', len(links)); ds.createDimension('num_wgts', 1)
+            for name, values in (('src_grid_center_lat', src_lat), ('src_grid_center_lon', src_lon)):
+                v = ds.createVariable(name, 'f8', ('src_grid_size',)); v.units = 'radians'; v[:] = np.deg2rad(values)
+            ds.createVariable('src_address', 'i4', ('num_links',))[:] = [a + 1 for a, _, _ in links]
+            ds.createVariable('dst_address', 'i4', ('num_links',))[:] = [b + 1 for _, b, _ in links]
+            ds.createVariable('remap_matrix', 'f8', ('num_links', 'num_wgts'))[:] = [[w] for _, _, w in links]
+
+    def test_land_or_fesom_sea_ice_keeps_land_and_ice_cells(self):
+        land_cells = np.array([True, False, False, False])
+        with TemporaryDirectory() as tmp:
+            # FESOM nodes at lat 0, 10, 20; the coupler lists them as 20, 0, 10.
+            self._weights(Path(tmp)/'w.nc', [20., 0., 10.], [0., 0., 0.],
+                          [(1, 1, 1.), (2, 2, 1.), (0, 3, .5), (2, 3, .5)])
+            with netCDF4.Dataset(Path(tmp)/'a_ice.nc', 'w') as ds:
+                ds.createDimension('time', 2); ds.createDimension('nod2', 3)
+                t = ds.createVariable('time', 'f8', ('time',)); t.units = 'seconds since 2000-01-01'
+                t[:] = [43200, 129600]
+                ds.createVariable('lat', 'f4', ('nod2',))[:] = [0, 10, 20]
+                ds.createVariable('lon', 'f4', ('nod2',))[:] = [0, 0, 0]
+                ds.createVariable('a_ice', 'f4', ('time', 'nod2'))[:] = [[0, .3, 0], [0, 0, .2]]
+            rule = Rule(sea_ice_source='fesom', sea_ice_file=str(Path(tmp)/'a_ice.nc'),
+                        sea_ice_weights=str(Path(tmp)/'w.nc'))
+            # 3-hourly points: Jan 1 03:00, Jan 2 00:00 (closes Jan 1), Jan 2 03:00.
+            times = pd.to_datetime(['2000-01-01T03:00', '2000-01-02T00:00', '2000-01-02T03:00'])
+            data = self.values.assign_coords(time=times)
+            original = land._geography
+            land._geography = lambda *args: (land_cells, None, None)
+            try:
+                out = land.mask_to_land_or_sea_ice(data, rule)
+            finally:
+                land._geography = original
+        # Cell 1 gets node 0 (no ice), cell 2 node 10, cell 3 half of nodes 20 and 10.
+        np.testing.assert_array_equal(np.isnan(out.values), [[0, 1, 0, 0], [0, 1, 0, 0], [0, 1, 1, 0]])
+        np.testing.assert_array_equal(out.values[~np.isnan(out.values)], data.values[~np.isnan(out.values)])
+
+    def test_amip_sea_ice_uses_the_records_around_the_day_and_reads_a_climatology_at_its_own_year(self):
+        land_cells = np.array([False, False, False, False])
+        with TemporaryDirectory() as tmp:
+            self._weights(Path(tmp)/'w.nc', [0., 0., 10., 10.], [0., 10., 0., 10.],
+                          [(0, 0, 1.), (1, 1, 1.), (2, 2, 1.), (3, 3, 1.)])
+            with netCDF4.Dataset(Path(tmp)/'siconc.nc', 'w') as ds:
+                ds.createDimension('time', 3); ds.createDimension('lat', 2); ds.createDimension('lon', 2)
+                t = ds.createVariable('time', 'f8', ('time',)); t.units = 'days since 1871-01-01'
+                t[:] = [14.5, 45, 73.5]
+                ds.createVariable('lat', 'f8', ('lat',))[:] = [0, 10]
+                ds.createVariable('lon', 'f8', ('lon',))[:] = [0, 10]
+                ds.createVariable('siconc', 'f4', ('time', 'lat', 'lon'))[:] = [
+                    [[50, 0], [0, 0]], [[0, 20, ], [0, 0]], [[0, 0], [5, 0]]]
+            rule = Rule(sea_ice_source='amip', sea_ice_file=str(Path(tmp)/'siconc.nc'),
+                        sea_ice_weights=str(Path(tmp)/'w.nc'))
+            # Jan 20 lies between the January and February records, Mar 1 between February and March.
+            times = pd.to_datetime(['1990-01-20T12:00', '1990-03-01T12:00', '1990-03-30T12:00'])
+            original = land._geography
+            land._geography = lambda *args: (land_cells, None, None)
+            try:
+                out = land.mask_to_land_or_sea_ice(self.values.assign_coords(time=times), rule)
+            finally:
+                land._geography = original
+        np.testing.assert_array_equal(np.isnan(out.values), [[0, 0, 1, 1], [1, 0, 0, 1], [1, 1, 0, 1]])
+
+    def test_sea_ice_points_that_miss_the_coupler_grid_are_refused(self):
+        with TemporaryDirectory() as tmp:
+            self._weights(Path(tmp)/'w.nc', [0., 10.], [0., 0.], [(0, 0, 1.)])
+            with self.assertRaisesRegex(ValueError, 'do not match'):
+                land._remap_matrix(str(Path(tmp)/'w.nc'), np.array([0., 11.]), np.array([0., 0.]))

@@ -625,6 +625,36 @@ class ReviewStepTests(unittest.TestCase):
         self.assertEqual([s.rsplit(':', 1)[1] for s in doc['pipelines'][1]['steps'][2:4]],
                          ['mask_to_model_land', 'mask_where_no_snow'])
 
+    def test_monthly_snow_mask_and_the_land_or_sea_ice_mask(self):
+        steps = ['load', 'pycmor.std_lib.attributes.set_global', 'save']
+
+        def install(compound, experiment, **flags):
+            doc = dict(inherit=dict(grid_label='g235'),
+                       rules=[dict(compound_name=compound, inputs=[dict(path='/out/oifs', pattern='x')],
+                                   pipelines=['p'], **flags)],
+                       pipelines=[dict(name='p', steps=list(steps))])
+            with patch.object(f.shutil, 'which', return_value='/bin/grib_get_data'):
+                files = f.install_review_steps(doc, 3150, experiment, '31500101-31591231', '/grid.nc', '/camp', {},
+                                               self.land())
+            return doc, files
+
+        doc, files = install('landIce.sbl.tavg-u-hxy-lnd.mon.glb', '/exp', lr_mask_to_model_land=True,
+                             lr_mask_where_no_snow=True)
+        self.assertIn('/out/oifs/atmos_mon_land_snw_3150-3150.nc', files)
+        doc, files = install('land.tslsi.tpt-u-hxy-lsi.3hr.glb', '/exp', lr_mask_to_land_or_sea_ice=True)
+        rule = doc['rules'][0]
+        self.assertEqual((rule['sea_ice_source'], rule['sea_ice_file'], rule['sea_ice_weights']),
+                         ('fesom', '/exp/outdata/fesom/a_ice.fesom.3150.nc',
+                          '/exp/restart/oasis3mct/rmp_feom_to_A096_GAUSWGT_25.nc'))
+        self.assertIn('/exp/run_31500101-31591231/work/ICMGGawi3INIT', files)
+        self.assertEqual([s.rsplit(':', 1)[1] for s in doc['pipelines'][1]['steps'][1:2]], ['mask_to_land_or_sea_ice'])
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/'input/amip').mkdir(parents=True)
+            (Path(tmp)/'input/amip/siconc_clim.nc').touch()
+            rule = install('land.tslsi.tavg-u-hxy-lsi.day.glb', tmp, lr_mask_to_land_or_sea_ice=True)[0]['rules'][0]
+            self.assertEqual((rule['sea_ice_source'], Path(rule['sea_ice_weights']).name),
+                             ('amip', 'rmp_AMIP_to_A096_GAUSWGT_25.nc'))
+
     def test_where_air_pressure_levels_get_the_surface_mask(self):
         cases = [('atmos.ta.tpt-p3-hxy-air.6hr.glb', 'g235', 'atmos_6h_pt_sp', True),
                  ('atmos.ua.tpt-p6-hxy-air.3hr.glb', 'g235', 'atmos_3h_pt_sp', True),

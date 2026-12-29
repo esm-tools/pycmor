@@ -1657,16 +1657,20 @@
       "id": "F65",
       "verdict": "CONFIRMED_MISMATCH",
       "title": "Snow temperatures are reported on snow-free land",
-      "detail": "ts (area: time: mean where snow (on land)) and tsn (reported as missing in regions free of snow on land) held 273.16 K on snow-free cells. Days whose mean OpenIFS snow mass is zero are now missing; values with snow are unchanged. The weighting by snow mass within a day cannot be recovered from daily means.",
+      "detail": "ts (area: time: mean where snow (on land)) held 273.16 K on snow-free cells, and the monthly sbl, which the request reports as missing for snow-free land regions, held zero there. Days (months for sbl) whose mean OpenIFS snow mass is at most 0.001 kg m-2 are now missing; other values are unchanged. Below that OpenIFS keeps a residue of snow on most land where tsns is its 273.16 K placeholder: with a limit of 0 69 % of the daily land values were exactly 273.16 K, with 0.001 kg m-2 15 %, and the share hardly drops further (historical 1990, Pavan 2026-12-29). The weighting by snow mass within a day cannot be recovered from daily means. tsn moved to F73.",
       "products": [
         "atmos.ts.tavg-u-hxy-lnd.day.glb",
-        "landIce.tsn.tavg-u-hxy-lnd.day.glb"
+        "landIce.sbl.tavg-u-hxy-lnd.mon.glb"
       ],
       "action": "masked_where_no_snow",
       "evidence": [
         {
           "check": "Final check of esm-piControl 3170-3179 at 5662f6c0 (2026-11-30)",
           "detail": "ts identical to tsn; 273.16 K on every snow-free and ocean cell"
+        },
+        {
+          "check": "historical 1990 daily snw against tsns, all land cell-days (2026-12-29)",
+          "detail": "snw > 0: 3847926 kept, 68.9 % exactly 273.16 K; > 1e-4: 17.0 %; > 1e-3: 15.4 %; > 1e-2: 13.6 %. Median snw where tsns is 273.16 K: 1.4e-6 kg m-2. sbl mon 1990: 81558 of 135780 land values zero, 169 left with the limit; dropped non-zero values below 0.7 % of the largest."
         }
       ]
     },
@@ -1774,6 +1778,48 @@
           "path": "lpj_guess/modules/growth.cpp",
           "line": 1359,
           "excerpt": "indiv.report_flux(Fluxes::NPPLEAF, max(0.0, cmass_leaf_inc * indiv.densindiv));"
+        }
+      ]
+    },
+    {
+      "id": "F72",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "tslsi has values over open sea",
+      "detail": "tslsi is area: mean over land and sea ice, but the OpenIFS skin temperature stream covers every cell, so all 29007 sea cells held the open-water skin temperature (Pavan, 2026-12-29). Cells that are neither OpenIFS land (as in F64) nor covered by sea ice that day are now missing. The sea ice is the field OpenIFS receives: the daily FESOM a_ice (amip forcing in atmosphere-only runs) remapped with the coupler's own weights. In cells that keep a value, skt still includes the open-water part; it cannot be separated.",
+      "products": [
+        "land.tslsi.tavg-u-hxy-lsi.day.glb",
+        "land.tslsi.tpt-u-hxy-lsi.3hr.glb"
+      ],
+      "action": "masked_to_land_or_sea_ice",
+      "evidence": [
+        {
+          "path": "restart/oasis3mct/rmp_feom_to_A096_GAUSWGT_25.nc",
+          "detail": "same file (md5 a8ae26e6) in all six Levante coupled runs; the 11313 land cells have no links"
+        },
+        {
+          "check": "historical 1990-02-15 (2026-12-29)",
+          "detail": "daily a_ice remapped with these weights against the regular OpenIFS ci at the nearest point: correlation 0.997, no cell with remapped ice where OpenIFS has none"
+        }
+      ]
+    },
+    {
+      "id": "F73",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "tsn is the top snow layer, not the mass-weighted snowpack",
+      "detail": "CMIP7 tsn is depth: area: time: mean where land (weighted by snow mass). The OpenIFS tsns output is the temperature of the top of its five snow layers; the mass-weighted mean is commented out in hpos.F90 and the layer temperatures and masses are not written, so tsn cannot be computed. ts keeps the top-layer temperature (F65). Withdrawn (Jan, 2026-12-29).",
+      "products": [
+        "landIce.tsn.tavg-u-hxy-lnd.day.glb"
+      ],
+      "action": "blocked_invalid_mapping",
+      "evidence": [
+        {
+          "path": "oifs-48r1/ifs-source/arpifs/fullpos/hpos.F90",
+          "line": 398,
+          "excerpt": "ZTSN(JI)=PSP_SG(JI,1,YSP_SG%YT%MP0)"
+        },
+        {
+          "check": "historical fort.4",
+          "detail": "LESNML = .true., NCSNEC = 5"
         }
       ]
     }
