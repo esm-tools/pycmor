@@ -124,6 +124,25 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(last.get('lr_seaice_mean'), None if mass else 'zero_without_ice')
             self.assertEqual(first.get('scale_factor'), 1.0 if mass else None)
 
+    def test_snm_is_a_loss(self):
+        # CMIP7: "Always negative or zero" (F81). The melt term first, the clipped growth rate as fallback.
+        doc = yaml.safe_load((REPO/'awi-esm3-lr-variables/lrcs_seaice/cmip7xml_awiesm3-lr_lrcs_seaice.yaml').read_text())
+        routes = [r for r in doc['rules'] if r['compound_name'].startswith('seaIce.snm.')]
+        self.assertEqual([r['model_variable'] for r in routes], ['sisn_mlt', 'thdgrsnw'])
+        first, last = (self.review(r['compound_name'], **{k: v for k, v in r.items() if k != 'compound_name'}) for r in routes)
+        self.assertEqual((first['scale_factor'], first['lr_seaice_mask_period']), (1.0, True))
+        self.assertEqual((last['scale_factor'], last.get('lr_seaice_mask_period')), (290., None))
+        steps, = [p['steps'] for p in doc['pipelines'] if p['name'] == routes[1]['pipelines'][0]]
+        self.assertTrue(any(s.endswith(':clip_positive_to_zero') for s in steps))
+        self.assertFalse(any(s.endswith(':clip_negative_to_zero') for s in steps))
+
+    def test_clip_positive_to_zero(self):
+        data = xr.DataArray([-2., 0., 3., np.nan], dims='x', attrs={'units': 'kg m-2 s-1'}, name='snm')
+        out = CUSTOM.clip_positive_to_zero(data, {})
+        np.testing.assert_array_equal(out.values, [-2., 0., 0., np.nan])
+        self.assertEqual((out.name, out.attrs), ('snm', data.attrs))
+
+
 
 class InstallTests(unittest.TestCase):
     CUSTOM = 'script:///repo/examples/custom_steps.py'

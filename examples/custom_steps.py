@@ -8420,6 +8420,14 @@ def load_lpjguess_monthly_pool(data, rule):
     return _stamp_lpjguess_time_epoch(ds, base_path)
 
 
+def clip_positive_to_zero(data, rule):
+    """Values above 0 become 0; missing values stay missing (loss terms such as LR ``snm``)."""
+    result = data.where(~(data > 0), 0.0)
+    result.attrs = data.attrs.copy()
+    result.name = data.name
+    return result
+
+
 def clip_negative_to_zero(data, rule):
     """Clip values < 0 to 0 (used for melt-only diagnostics).
 

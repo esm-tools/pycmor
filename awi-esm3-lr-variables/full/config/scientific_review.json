@@ -1996,6 +1996,22 @@
           "detail": "net mineralisation + deposition + fixation + fertiliser - gases - leaching - change of nMineral = 863 TgN/yr, fNup 799"
         }
       ]
+    },
+    {
+      "id": "F81",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Snow melt over sea ice had the opposite sign",
+      "detail": "The CMIP7 comment of seaIce.snm is \"Rate of change of snow mass through melt divided by grid-cell area. Always negative or zero.\" (Notz et al. 2016, Appendix E, sndmassmelt). The recipe published it positive for melt. It is now the FESOM term sisn_mlt where the run wrote it, which also has the melt of cells whose ice is gone at the end of the month (4 % in historical 1990), and 290 * thdgrsnw otherwise. snm over land stays positive. Published files were repaired with repair_snm.py (Jan, 2026-12-29).",
+      "products": [
+        "seaIce.snm.tavg-u-hxy-si.mon.glb"
+      ],
+      "action": "corrected_sign",
+      "evidence": [
+        {
+          "check": "historical 1990 (2026-12-29)",
+          "detail": "published snm = -sisn_mlt to 3e-6 of the maximum in every published cell; 789385 of 868654 cell-months with ice were published"
+        }
+      ]
     }
   ],
   "compatible_profiles": {

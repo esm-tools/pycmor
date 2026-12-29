@@ -22,9 +22,9 @@ def finding_action(finding, compound, rule=None):
 
 
 def seaice_means(rule, name, ids):
-    """F74-F77: monthly sea-ice means. The steps are installed by
+    """F74-F77, F81: monthly sea-ice means. The steps are installed by
     full_cmorization.install_seaice_steps; here only inputs and flags."""
-    if not ids&{'F74','F75','F76','F77'}:
+    if not ids&{'F74','F75','F76','F77','F81'}:
         return
     path=(rule.get('inputs') or [{}])[0].get('path')
     if 'aice_path' not in rule and path:
@@ -38,6 +38,7 @@ def seaice_means(rule, name, ids):
         # without those streams fall back to the masked growth rates.
         if rule.get('model_variable')=='sidm_dyn':rule['lr_seaice_mask_period']=True
         if rule.get('model_variable') in ('thdgrarea','dyngrarea'):rule['lr_seaice_mean']='zero_without_ice'
+    if 'F81' in ids and rule.get('model_variable')=='sisn_mlt':rule['lr_seaice_mask_period']=True
     if 'F77' in ids and name=='simpconc':rule['clip_maximum']=100.
 
 
@@ -69,7 +70,7 @@ def review_document(doc, identity, config):
     if any(r['id']=='F11' for r in findings):
         if 'rho_snow' in rule:rule['rho_snow']=290.
         if name=='sisnmass':rule['scale_factor']=290.
-        if name=='snm':rule['scale_factor']=-290.
+        if rule.get('model_variable')=='thdgrsnw':rule['scale_factor']=290.
     if any(r['id']=='F12' for r in findings):rule['scale_factor']=290.
     if any(r['id']=='F13' for r in findings):rule['scale_factor']=910.
     if any(r['id']=='F20' for r in findings):rule['constant_where_positive']=True

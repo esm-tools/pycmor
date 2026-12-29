@@ -284,7 +284,7 @@ pipelines:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
       - script://$PYCMOR_HOME/examples/custom_steps.py:scale_by_constant
-      - script://$PYCMOR_HOME/examples/custom_steps.py:clip_negative_to_zero
+      - script://$PYCMOR_HOME/examples/custom_steps.py:clip_positive_to_zero
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.units.handle_unit_conversion
@@ -1069,20 +1069,32 @@ rules:
 
   # --- Snow melt rate: thdgrsn [m/s] × rho_snow → kg m-2 s-1 ---
 
+  # CMIP7 snm over sea ice: "Rate of change of snow mass through melt divided by
+  # grid-cell area. Always negative or zero." (F81). Preferred: FESOM's snow melt
+  # term, which has values in cells whose ice is gone at the end of the month.
+  - name: snm_budget
+    inputs:
+      - path: *dp
+        pattern: sisn_mlt\.fesom\.\d{4}\.nc
+    compound_name: seaIce.snm.tavg-u-hxy-si.mon.glb
+    model_variable: sisn_mlt
+    scale_factor: 1.0
+    scaled_units: "kg m-2 s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - scale_mask_pipeline
+
+  # Otherwise thdgrsnw, the thermodynamic snow thickness change (< 0 where snow
+  # melts); growth is clipped to 0. Missing where the ice is gone at the end of
+  # the month.
   - name: snm
-    # FESOM `thdgrsnw` is the NET thermodynamic snow thickness change:
-    #   > 0 → snow accumulates (snowfall > melt+sublimation)
-    #   < 0 → snow melts faster than it accumulates
-    # CMIP `snm` is the snow MELT rate, positive when melting and 0
-    # otherwise. So we flip the sign (-330 = -ρ_snow) and clip the
-    # accumulation branch to 0 in the snm_pipeline. hxy-si ⇒ pipeline
-    # also masks to NaN where a_ice == 0.
     inputs:
       - path: *dp
         pattern: thdgrsnw\.fesom\.\d{4}\.nc
     compound_name: seaIce.snm.tavg-u-hxy-si.mon.glb
     model_variable: thdgrsnw
-    scale_factor: -290.0  # FESOM rhosno
+    scale_factor: 290.0  # FESOM rhosno
     scaled_units: "kg m-2 s-1"
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
