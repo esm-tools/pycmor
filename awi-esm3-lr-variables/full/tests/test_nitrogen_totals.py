@@ -107,7 +107,7 @@ class NitrogenTotalsTests(unittest.TestCase):
     def test_wrong_litter_fluxes_stay_blocked(self):
         findings = json.loads((ROOT / 'config/scientific_review.json').read_text())['findings']
         blocked = {p for r in findings if r['id'] == 'F79' for p in r['products'] if r['action'] == 'blocked_invalid_mapping'}
-        self.assertEqual(blocked, {f'land.{v}.tavg-u-hxy-lnd.mon.glb' for v in ('fLitterSoil', 'fNLitterSoil', 'fLitterFire')})
+        self.assertEqual(blocked, {f'land.{v}.tavg-u-hxy-lnd.mon.glb' for v in ('fLitterSoil', 'fNLitterSoil', 'fLitterFire', 'fVegFire')})
 
 
 if __name__ == '__main__':
