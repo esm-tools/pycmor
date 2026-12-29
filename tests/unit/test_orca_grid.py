@@ -122,3 +122,16 @@ def test_orca_cell_area(domain):
     assert area.dims == ("y", "x") and area.name == "areacello"
     np.testing.assert_allclose(area.values, 2.0e10)
     assert area.attrs["units"] == "m2"
+
+
+def test_orca_sea_fraction(tmp_path):
+    mask = np.ones((1, 3, 4), "i1")
+    mask[0, 0] = 0
+    path = tmp_path / "maskutil.nc"
+    xr.Dataset({"tmaskutil": (("time_counter", "y", "x"), mask)}).to_netcdf(path)
+    out = cs.orca_sea_fraction(None, _Rule(model_variable="sftof", mask_file=str(path)))
+    assert out.dims == ("y", "x") and out.name == "sftof"
+    assert out.dtype == np.float32 and out.attrs["units"] == "%"
+    np.testing.assert_array_equal(out.values, mask[0] * 100.0)
+    with pytest.raises(ValueError, match="mask_file"):
+        cs.orca_sea_fraction(None, _Rule(mask_file=str(tmp_path / "none.nc")))

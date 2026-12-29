@@ -58,7 +58,7 @@ Function index (keep this list in sync when adding/removing steps; helps avoid d
     regular_cell_area
 
   ORCA grid (EC-Earth4: NEMO, SI3)
-    orca_grid, orca_vertices, orca_cell_area, _orca_geometry, _orca_domain_fields,
+    orca_grid, orca_vertices, orca_cell_area, orca_sea_fraction, _orca_geometry, _orca_domain_fields,
     _orca_corners
 """
 
@@ -8718,3 +8718,26 @@ def orca_cell_area(data, rule):
     area.attrs = {"units": "m2", "standard_name": "cell_area"}
     area.name = rule.model_variable
     return area
+
+
+def orca_sea_fraction(data, rule):
+    """Sea area percentage (y, x): 100 * tmaskutil from rule option mask_file (maskutil.nc).
+
+    The input data is not used. tmaskutil is 0 on land and on the duplicated halo and
+    north-fold points, so sums of areacello * sftof count each cell once.
+    """
+    path = rule.get("mask_file")
+    if not path or not _os.path.isfile(path):
+        raise ValueError(f"orca_sea_fraction: rule option mask_file (maskutil.nc) not set or not found: {path!r}")
+    with xr.open_dataset(path, decode_times=False) as ds:
+        if "tmaskutil" not in ds:
+            raise ValueError(f"orca_sea_fraction: no tmaskutil in {path}")
+        mask = ds["tmaskutil"]
+        for dim in ("time_counter", "time", "t"):
+            if dim in mask.dims:
+                mask = mask.isel({dim: 0})
+        out = (mask.load().astype("float32") * 100).reset_coords(drop=True)
+    out = out.drop_vars([c for c in out.coords if c not in ("y", "x")])
+    out.attrs = {"units": "%", "standard_name": "sea_area_fraction"}
+    out.name = rule.model_variable
+    return out
