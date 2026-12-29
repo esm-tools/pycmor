@@ -1,9 +1,13 @@
 """Tests for vertical coordinate bounds calculation."""
 
+from types import SimpleNamespace
+
 import numpy as np
+import pytest
 import xarray as xr
 
 from pycmor.std_lib.bounds import add_vertical_bounds
+from pycmor.std_lib.files import _ensure_vertical_bounds
 
 
 def test_add_vertical_bounds_pressure_levels():
@@ -366,3 +370,27 @@ def test_add_vertical_bounds_multiple_vertical_coords():
 
     assert ds_with_bounds["plev_bnds"].shape == (5, 2)
     assert ds_with_bounds["depth_bnds"].shape == (3, 2)
+
+
+@pytest.mark.parametrize(
+    "model_bounds, expected",
+    [
+        ([[0, 1], [1, 2], [2, 4]], [[0, 1], [1, 2], [2, 4]]),
+        # W grid: XIOS starts above the surface, which is clipped
+        ([[-0.5, 0.5], [0.5, 2], [2, 4]], [[0, 0.5], [0.5, 2], [2, 4]]),
+    ],
+)
+def test_vertical_bounds_recovered_from_inputs(tmp_path, model_bounds, expected):
+    """The model's own bounds are used after the axis was renamed to lev."""
+    depth = [0.5, 1.5, 3.0]
+    path = tmp_path / "input.nc"
+    xr.Dataset(
+        {"deptht_bounds": (("deptht", "axis_nbounds"), np.array(model_bounds, dtype=float))},
+        coords={"deptht": ("deptht", depth, {"bounds": "deptht_bounds"})},
+    ).to_netcdf(path)
+    rule = SimpleNamespace(inputs=[SimpleNamespace(files=[path])])
+
+    ds = _ensure_vertical_bounds(xr.Dataset(coords={"lev": depth}), rule)
+
+    np.testing.assert_array_equal(ds["lev_bnds"].values, expected)
+    assert ds["lev"].attrs["bounds"] == "lev_bnds"

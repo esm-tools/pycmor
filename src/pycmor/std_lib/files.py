@@ -1015,7 +1015,7 @@ def _ensure_lat_lon_bounds_and_external_vars(ds, rule=None):
     ds = _denormalise_vertices_naming(ds)
     ds = _ensure_horizontal_aux_coords(ds, rule)
     ds = _ensure_lat_lon_bounds_impl(ds, rule)
-    ds = _ensure_vertical_bounds(ds)
+    ds = _ensure_vertical_bounds(ds, rule)
     ds = _ensure_exact_vertical_bounds(ds)
     ds = _ensure_climatology_bounds(ds, rule)
     ds = _ensure_vertical_coord_attrs(ds)
@@ -1207,7 +1207,33 @@ def _ensure_exact_vertical_bounds(ds):
     return ds
 
 
-def _ensure_vertical_bounds(ds):
+def _recover_vertical_bounds_from_inputs(ds, rule, name):
+    """The model's own bounds for axis ``name``, from the first readable input
+    file of the rule, or None. The axis may have been renamed (``deptht`` ->
+    ``lev``), so the source coordinate is matched by its values.
+    """
+    for input_collection in getattr(rule, "inputs", None) or []:
+        for file_path in getattr(input_collection, "files", None) or []:
+            try:
+                src = xr.open_dataset(str(file_path), decode_times=False)
+            except Exception:
+                continue
+            with src:
+                for var in src.variables.values():
+                    bvar = src.variables.get(var.attrs.get("bounds"))
+                    if (
+                        var.shape == ds[name].shape
+                        and bvar is not None
+                        and bvar.shape == (ds[name].size, 2)
+                        and np.allclose(var.values, ds[name].values, rtol=1e-6)
+                    ):
+                        return np.array(bvar.values)
+            # Only inspect the first file that opens; bounds are time-invariant.
+            return None
+    return None
+
+
+def _ensure_vertical_bounds(ds, rule=None):
     """Safety net: give the vertical coordinate its bounds.
 
     ``add_vertical_bounds`` sits early in the pipeline, before
@@ -1221,6 +1247,9 @@ def _ensure_vertical_bounds(ds):
     which the DKRZ review pointed out ("depth_coord verlangt z.B. auch bounds,
     die hier im File fehlen"). Run the same helper once more here, after the
     rename, for whichever vertical coord actually made it into the file.
+
+    The model's own bounds are taken from the rule's inputs when they can be
+    found; midpoint bounds are only the fallback.
     """
     from .bounds import add_vertical_bounds
 
@@ -1229,11 +1258,25 @@ def _ensure_vertical_bounds(ds):
             continue
         if ds[name].attrs.get("bounds") in ds.variables:
             return ds
+        bounds_name = f"{name}_bnds"
         try:
-            return add_vertical_bounds(ds, vertical_coord_names=[name])
+            recovered = None
+            if bounds_name not in ds.variables:
+                recovered = _recover_vertical_bounds_from_inputs(ds, rule, name)
+            if recovered is None:
+                ds = add_vertical_bounds(ds, vertical_coord_names=[name])
+            else:
+                ds = ds.copy()
+                ds[bounds_name] = xr.DataArray(recovered, dims=(name, "bnds"), attrs={})
+                ds[bounds_name].encoding["_FillValue"] = None
+                ds[name].attrs["bounds"] = bounds_name
+                logger.info(f"  → bounds for {name!r} taken from the input file")
+            if bounds_name in ds.variables and (ds[name].attrs.get("positive") == "down" or (ds[name] >= 0).all()):
+                # A depth cell cannot start above the surface (XIOS W-grid bounds start at -e3w/2).
+                ds[bounds_name] = ds[bounds_name].clip(min=0)
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning(f"could not add vertical bounds for {name!r}: {exc}")
-            return ds
+        return ds
     return ds
 
 
