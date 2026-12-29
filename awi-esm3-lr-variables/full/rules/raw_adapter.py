@@ -509,12 +509,19 @@ def verify_recom_production(rule, namelist=None):
 # catalogue route (lpjg_monthly_minus_cwd_pipeline) takes it out again.
 LITTER_WITH_DEBRIS = {f'land.{v}.tavg-u-hxy-lnd.mon.glb' for v in ('cLitter', 'cLitterSurf', 'nLitter', 'nLitterSurf')}
 
+# CMIPoutput.cpp leaves the nitrogen store out of nVeg, adds the crop organs
+# twice to nLand and harvest to fNloss. The catalogue route sums the parts.
+TOTALS_FROM_PARTS = {f'land.{v}.tavg-u-hxy-lnd.mon.glb' for v in ('nVeg', 'nLand', 'fNloss')}
+
 
 def materialize(rule, gridpaths, *, namelist=None):
     rule=copy.deepcopy(rule)
     if rule['compound_name'] in LITTER_WITH_DEBRIS:
         raise ValueError('SUPERSEDED: the raw LPJ-GUESS litter table includes the coarse woody debris; '
                          'use the catalogue route that subtracts it')
+    if rule['compound_name'] in TOTALS_FROM_PARTS:
+        raise ValueError('SUPERSEDED: the raw LPJ-GUESS table is not the sum of its parts; '
+                         'use the catalogue route that adds them')
     verify_recom_production(rule, namelist)
     # A monthly product may be averaged from a daily stream (lr_source_frequency).
     source_frequency = rule.get('lr_source_frequency', rule['compound_name'].split('.')[-2])

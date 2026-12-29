@@ -5241,6 +5241,33 @@ def subtract_lpjguess_cwd(data, rule):
     return out
 
 
+def add_lpjguess_tables(data, rule):
+    """Add other LPJ-GUESS monthly tables to the loaded one.
+
+    For totals that CMIPoutput.cpp writes with a term missing or counted twice
+    (nVeg, nLand, fNloss). ``add_files`` lists the other tables, e.g.
+    [nRoot_monthly.out, nStem_monthly.out]; they are read from the same periods
+    and must hold the same cells and months.
+    """
+    filenames = rule.get("add_files")
+    if not filenames or isinstance(filenames, str):
+        raise ValueError("add_lpjguess_tables: the rule needs add_files, a list of .out tables")
+    name = rule.get("model_variable", "Total")
+    first = data[name]
+    total = first
+    for filename in filenames:
+        other = load_lpjguess_monthly(None, _LpjgSibling(rule, filename))[name]
+        if first.shape != other.shape or not all(
+            np.array_equal(first[c].values, other[c].values) for c in ("lon", "lat", "time")
+        ):
+            raise ValueError(f"add_lpjguess_tables: {filename} does not cover the same cells and months")
+        total = total + other.values
+    out = data.copy()
+    out[name] = total
+    out[name].attrs = dict(first.attrs)
+    return out
+
+
 def clip_small_negatives(data, rule):
     """
     Set explicitly selected tiny negative roundoff values to zero.

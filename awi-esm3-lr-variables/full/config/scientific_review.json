@@ -1913,6 +1913,88 @@
           "detail": "prsn 1.58 times snowfall times the whole-month a_ice (median, June, cells with ice for part of the month); simpconc 356 % and 325 % in two cells"
         }
       ]
+    },
+    {
+      "id": "F78",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Nitrogen totals of LPJ-GUESS are not the sum of their parts",
+      "detail": "The nVeg table leaves out the nitrogen store of the plants, which is only in nOther. nLand adds nVeg and nOther, and both hold the harvest organs, reserve and dead leaves of the crops. fNloss adds harvest, land-use change, sowing and the decay of products, while the request asks for gases and leaching out of vegetation, litter and soil. All three are now summed from their parts: nVeg = nLeaf + nRoot + nStem + nOther; nLand = these + nLitter (with the coarse woody debris) + nSoil + nProduct + nMineral; fNloss = fNgas + fNleach. Published files repaired the same way (repair_nitrogen.py, 2026-12-29).",
+      "products": [
+        "land.nVeg.tavg-u-hxy-lnd.mon.glb",
+        "land.nLand.tavg-u-hxy-lnd.mon.glb",
+        "land.fNloss.tavg-u-hxy-lnd.mon.glb"
+      ],
+      "action": "summed_from_parts",
+      "evidence": [
+        {
+          "path": "lpj_guess/modules/CMIPoutput.cpp",
+          "line": 1891,
+          "excerpt": "gridcell.mnVeg[date.month] += (indiv.nleafcont() + indiv.nrootcont() + indiv.nmass_wood()) * to_gridcell_average_and_mth;"
+        },
+        {
+          "path": "lpj_guess/modules/CMIPoutput.cpp",
+          "line": 1517,
+          "excerpt": "outlimit_CMIP(out, cmip_nLand, gridcell.mnVeg[m] + gridcell.mnOther[m] + gridcell.mnProduct[m] + ..."
+        },
+        {
+          "path": "lpj_guess/modules/CMIPoutput.cpp",
+          "line": 1380,
+          "excerpt": "mfNloss[m] = mnfLuc[m] + mfNProductDecomp[m] + mfNleach[m] + mfNgas[m] + mnseed[m] + mnharv[m];"
+        },
+        {
+          "check": "historical 1990-1994 tables (2026-12-29)",
+          "detail": "nVeg 10.7 % too low; nLand 0.013 % too high, up to 27 % in one cell; gases and leaching are 46 % of fNloss"
+        }
+      ]
+    },
+    {
+      "id": "F79",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Litter to soil and litter fire fluxes miss the surface litter",
+      "detail": "transferdecomp() collects fLitterSoil and fNLitterSoil for the donors SOILSTRUCT, SOILMETA and SURFHUMUS. Surface humus is part of cSoil and nSoil, and the four surface litter pools are left out. fNLitterSoil also counts the mineral nitrogen immobilised on the way. fLitterFire is zero because BLAZE reports its litter fire only in the total. None of the three can be rebuilt from the tables. Withdrawn (Jan, 2026-12-29). Fixed in LPJ-GUESS on fix/cmip-monthly-lai-from-daily; release them for runs with that fix.",
+      "products": [
+        "land.fLitterSoil.tavg-u-hxy-lnd.mon.glb",
+        "land.fNLitterSoil.tavg-u-hxy-lnd.mon.glb",
+        "land.fLitterFire.tavg-u-hxy-lnd.mon.glb"
+      ],
+      "action": "blocked_invalid_mapping",
+      "evidence": [
+        {
+          "path": "lpj_guess/modules/somdynam.cpp",
+          "line": 547,
+          "excerpt": "if ((donor == SOILSTRUCT || donor == SOILMETA || donor == SURFHUMUS) && (receiver == SLOWSOM || receiver == SOILMICRO)) {"
+        },
+        {
+          "path": "lpj_guess/modules/blaze.cpp",
+          "line": 563,
+          "excerpt": "patch.fluxes.report_flux(Fluxes::FIREC, cmtb2atm + cstr2atm + cfwd2atm + ccwd2atm);"
+        },
+        {
+          "check": "historical 1990-1994 tables (2026-12-29)",
+          "detail": "fNLitterSoil 1465 TgN/yr against 766 into the litter; fLitterSoil 14.4 PgC/yr against at most 21.8; fLitterFire 0 in every cell"
+        }
+      ]
+    },
+    {
+      "id": "F80",
+      "verdict": "APPROXIMATION",
+      "title": "Plant nitrogen uptake leaves out plants in their first year",
+      "detail": "Individual::report_flux skips plants that are not yet alive, but vegetation_n_uptake() takes their nitrogen from the soil. fNup is about 7 % too low globally by the mineral nitrogen budget. It cannot be corrected from the tables and stays published. Fixed in LPJ-GUESS on fix/cmip-monthly-lai-from-daily.",
+      "products": [
+        "land.fNup.tavg-u-hxy-lnd.mon.glb"
+      ],
+      "action": "review_required",
+      "evidence": [
+        {
+          "path": "lpj_guess/modules/somdynam.cpp",
+          "line": 1390,
+          "excerpt": "indiv.report_flux(Fluxes::NUP, nuptake_day);//ece only"
+        },
+        {
+          "check": "historical 1990-1994 tables (2026-12-29)",
+          "detail": "net mineralisation + deposition + fixation + fertiliser - gases - leaching - change of nMineral = 863 TgN/yr, fNup 799"
+        }
+      ]
     }
   ],
   "compatible_profiles": {

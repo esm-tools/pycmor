@@ -686,6 +686,12 @@ def dependencies(doc, year, repointer, config=None):
         if absent := sorted(p for p in debris if not p.is_file()):
             raise ValueError(f'MISSING_SECONDARY: {absent[0]}')
         paths.update(debris)
+    if r.get('add_files'):
+        # add_lpjguess_tables reads the other parts of the total next to each table.
+        parts = {p.with_name(name_) for p in primary_files for name_ in r['add_files']}
+        if absent := sorted(p for p in parts if not p.is_file()):
+            raise ValueError(f'MISSING_SECONDARY: {absent[0]}')
+        paths.update(parts)
     if r.get('subdaily_file'):
         # square_with_subdaily_variance reads the 3-hourly samples of each year next to the daily file.
         samples = {p.with_name(r['subdaily_file'].format(year=y)) for p in primary_files

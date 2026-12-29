@@ -108,6 +108,26 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # Totals built from their parts (add_files): the nVeg, nLand and fNloss tables
+  # leave out the nitrogen store, count crops twice and include harvest
+  - name: lpjg_monthly_sum_pipeline
+    throttle_group: veg_land_serial
+    steps:
+      - script://$PYCMOR_HOME/examples/custom_steps.py:load_lpjguess_monthly
+      - script://$PYCMOR_HOME/examples/custom_steps.py:add_lpjguess_tables
+      - script://$PYCMOR_HOME/examples/custom_steps.py:clip_small_negatives
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # LPJ-GUESS litter pools without the coarse woody debris that CMIPoutput.cpp
   # adds to them; CMIP7 litter is distinct from coarse wood debris
   - name: lpjg_monthly_minus_cwd_pipeline
@@ -718,12 +738,13 @@ rules:
   - name: fNloss_mon
     inputs:
       - path: *ldp
-        pattern: "**/fNloss_monthly.out"
+        pattern: "**/fNgas_monthly.out"
     compound_name: land.fNloss.tavg-u-hxy-lnd.mon.glb
+    add_files: [fNleach_monthly.out]
     model_variable: Total
     source_units: "kg m-2 s-1"
     pipelines:
-      - lpjg_monthly_pipeline
+      - lpjg_monthly_sum_pipeline
 
   - name: fNup_mon
     inputs:
@@ -738,12 +759,13 @@ rules:
   - name: nLand_mon
     inputs:
       - path: *ldp
-        pattern: "**/nLand_monthly.out"
+        pattern: "**/nLeaf_monthly.out"
     compound_name: land.nLand.tavg-u-hxy-lnd.mon.glb
+    add_files: [nRoot_monthly.out, nStem_monthly.out, nOther_monthly.out, nLitter_monthly.out, nSoil_monthly.out, nProduct_monthly.out, nMineral_monthly.out]
     model_variable: Total
     source_units: "kg m-2"
     pipelines:
-      - lpjg_monthly_pipeline
+      - lpjg_monthly_sum_pipeline
 
   - name: nLitter_mon
     inputs:
@@ -789,12 +811,13 @@ rules:
   - name: nVeg_mon
     inputs:
       - path: *ldp
-        pattern: "**/nVeg_monthly.out"
+        pattern: "**/nLeaf_monthly.out"
     compound_name: land.nVeg.tavg-u-hxy-lnd.mon.glb
+    add_files: [nRoot_monthly.out, nStem_monthly.out, nOther_monthly.out]
     model_variable: Total
     source_units: "kg m-2"
     pipelines:
-      - lpjg_monthly_pipeline
+      - lpjg_monthly_sum_pipeline
 
   - name: treeFracBdlDcd_mon
     inputs:
