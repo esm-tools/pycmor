@@ -214,6 +214,27 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # wmo on the 56 layers like wo: w times nod_area (FESOM's area of every
+  # depth) at the interfaces, averaged to the layers. No GM part, Fer_GM is
+  # .false. in HR.
+  - name: w_mass_transport_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:compute_vertical_mass_transport
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # Scale pipeline: multiply variable by a constant (scale_factor on rule)
   - name: scale_pipeline
     steps:
@@ -685,9 +706,9 @@ rules:
     model_variable: w
     lazy_write: true
     reference_density: 1030.0  # FESOM density_0
-    transport_component: z
+    volume_area_file: /work/ab0246/a270092/input/fesom2/dars2/fesom.mesh.diag.nc
     pipelines:
-      - mass_transport_pipeline
+      - w_mass_transport_pipeline
 
   # ============================================================
   # Global thermosteric sea level — zostoga_pipeline

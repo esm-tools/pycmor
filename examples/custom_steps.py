@@ -2356,6 +2356,50 @@ def average_w_interfaces_to_midpoints(data, rule):
     return result
 
 
+def compute_vertical_mass_transport(data, rule):
+    """
+    Upward ocean mass transport (CMIP ``wmo``) on the layers, kg s-1.
+
+    ``wmo = rho_0 * mean over the two interfaces of the layer of (w * nod_area)``
+
+    FESOM's horizontal area shrinks with depth along the coast and the slopes, and the model computes ``w`` with
+    ``nod_area(nz, nod2)`` of the interface. With the surface ``cell_area`` at every depth the global sum of ``wmo``
+    does not vanish; with ``nod_area`` it does.
+
+    Rule attributes:
+      - volume_area_file: fesom.mesh.diag.nc with ``nod_area`` (row k is the area of interface k and of layer k)
+      - grid_file: FESOM mesh netCDF (midpoint depths, see average_w_interfaces_to_midpoints)
+      - reference_density: Boussinesq rho_0 (default 1030.0 kg/m3, FESOM density_0)
+    """
+    if not isinstance(data, xr.DataArray):
+        raise ValueError("compute_vertical_mass_transport expects velocity as xr.DataArray")
+    vertical_dim = next((d for d in ("nz", "nz1", "lev", "depth", "olevel") if d in data.dims), None)
+    horizontal_dim = next((d for d in ("nod2", "ncells", "ncol") if d in data.dims), None)
+    if vertical_dim is None or horizontal_dim is None:
+        raise ValueError(f"Expected a vertical and a node dimension, got {list(data.dims)}")
+    if not rule.get("volume_area_file"):
+        raise ValueError("compute_vertical_mass_transport requires 'volume_area_file' (fesom.mesh.diag.nc)")
+    rho_0 = float(rule.get("reference_density", FESOM_RHO0))
+    # Read lazily for lazy data: on the HR mesh nod_area is 1.4 GB, too much to carry in the task graph.
+    area = xr.open_dataset(rule.get("volume_area_file"), chunks=None if data.chunks is None else {})["nod_area"]
+    sizes = (data.sizes[vertical_dim], data.sizes[horizontal_dim])
+    if area.shape != sizes:
+        raise ValueError(f"nod_area has shape {area.shape}, the data have (interface, node) {sizes}")
+    area = xr.DataArray(area.data, dims=(vertical_dim, horizontal_dim)).fillna(0.0)
+
+    flux = (data.fillna(0.0) * area).transpose(*data.dims)
+    flux.name = data.name
+    transport = average_w_interfaces_to_midpoints(flux, rule) * rho_0
+    wet = area.isel({vertical_dim: slice(0, transport.sizes["nz1"])}) > 0
+    transport = transport.where(wet if vertical_dim == "nz1" else wet.rename({vertical_dim: "nz1"}))
+    transport.name = data.name
+    transport.attrs = {
+        "units": "kg s-1",
+        "processing_note": f"rho_0({rho_0}) * mean over the layer interfaces of w * nod_area(nz, nod2).",
+    }
+    return transport
+
+
 def compute_mass_transport(data, rule):
     """
     Compute ocean mass transport from velocity.
@@ -2371,7 +2415,8 @@ def compute_mass_transport(data, rule):
       face of the cell. (The horizontal formula's `dz * sqrt(cell_area)`
       term is the wrong area for the vertical face — using it for `w`
       undercounts by ~dz/sqrt(cell_area), which at FESOM HR resolution
-      is ~50 m / 1e4 m = ~200x too small.)
+      is ~50 m / 1e4 m = ~200x too small.) cell_area is the area at the
+      surface; compute_vertical_mass_transport uses the area of every depth.
 
     Rule attributes:
       - reference_density: Boussinesq rho_0 (default 1030.0 kg/m3, FESOM density_0)
