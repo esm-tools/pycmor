@@ -426,23 +426,9 @@ rules:
     pipelines:
       - lpjg_monthly_pipeline
 
-  - name: fLitterFire_mon
-    inputs:
-      - path: *ldp
-        pattern: "*/run1/fLitterFire_monthly.out"
-    compound_name: land.fLitterFire.tavg-u-hxy-lnd.mon.glb
-    model_variable: Total
-    pipelines:
-      - lpjg_monthly_pipeline
+  # fLitterFire and fVegFire are not delivered (Jan, 2026-12-29): BLAZE reports its fires only
+  # in the total (fFire), so the first is 0 and the second holds the grass fires alone.
 
-  - name: fVegFire_mon
-    inputs:
-      - path: *ldp
-        pattern: "*/run1/fVegFire_monthly.out"
-    compound_name: land.fVegFire.tavg-u-hxy-lnd.mon.glb
-    model_variable: Total
-    pipelines:
-      - lpjg_monthly_pipeline
 
   # --- Carbon fluxes: litter/soil/product (4) ---
 
@@ -455,14 +441,7 @@ rules:
     pipelines:
       - lpjg_monthly_pipeline
 
-  - name: fLitterSoil_mon
-    inputs:
-      - path: *ldp
-        pattern: "*/run1/fLitterSoil_monthly.out"
-    compound_name: land.fLitterSoil.tavg-u-hxy-lnd.mon.glb
-    model_variable: Total
-    pipelines:
-      - lpjg_monthly_pipeline
+  # fLitterSoil is not delivered (Jan, 2026-12-29): the surface litter is missing in it.
 
   - name: fProductDecomp_mon
     inputs:
@@ -1131,47 +1110,13 @@ rules:
     source_units: kg m-2 s-1
     pipelines:
       - lpjg_monthly_pipeline
-  - name: nppLeaf_mon
-    inputs:
-      - path: *ldp
-        pattern: "*/run1/nppLeaf_monthly.out"
-    compound_name: land.nppLeaf.tavg-u-hxy-lnd.mon.glb
-    model_variable: Total
-    source_units: kg m-2 s-1
-    pipelines:
-      - lpjg_monthly_pipeline
-  - name: nppOther_mon
-    inputs:
-      - path: *ldp
-        pattern: "*/run1/nppOther_monthly.out"
-    compound_name: land.nppOther.tavg-u-hxy-lnd.mon.glb
-    model_variable: Total
-    source_units: kg m-2 s-1
-    pipelines:
-      - lpjg_monthly_pipeline
-  - name: nppRoot_mon
-    inputs:
-      - path: *ldp
-        pattern: "*/run1/nppRoot_monthly.out"
-    compound_name: land.nppRoot.tavg-u-hxy-lnd.mon.glb
-    model_variable: Total
-    source_units: kg m-2 s-1
-    pipelines:
-      - lpjg_monthly_pipeline
+  # nppLeaf, nppRoot, nppStem and nppOther are not delivered (Jan, 2026-12-29): LPJ-GUESS
+  # allocates once a year (growth.cpp:1359), so December holds the whole year.
   - name: nppShrub_mon
     inputs:
       - path: *ldp
         pattern: "*/run1/nppShrub_monthly.out"
     compound_name: land.npp.tavg-u-hxy-shb.mon.glb
-    model_variable: Total
-    source_units: kg m-2 s-1
-    pipelines:
-      - lpjg_monthly_pipeline
-  - name: nppStem_mon
-    inputs:
-      - path: *ldp
-        pattern: "*/run1/nppStem_monthly.out"
-    compound_name: land.nppStem.tavg-u-hxy-lnd.mon.glb
     model_variable: Total
     source_units: kg m-2 s-1
     pipelines:

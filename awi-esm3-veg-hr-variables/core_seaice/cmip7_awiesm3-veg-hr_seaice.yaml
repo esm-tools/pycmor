@@ -157,6 +157,47 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # The same with the ice-area weighted mean (siu, siv).
+  - name: vector_rotation_ice_weighted_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:rotate_vector_to_geographic
+      - pycmor.std_lib.add_vertical_bounds
+      - script://$PYCMOR_HOME/examples/custom_steps.py:ice_area_weighted_time_mean
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
+  # Mean over the days with ice, weighted by the ice area: sum(A*x)/sum(A) with the
+  # daily a_ice. CMIP7 asks for it for every intensive sea-ice quantity (SIMIP, Notz
+  # et al. 2016, Appendix C). Rule must supply aice_path / aice_pattern.
+  - name: ice_weighted_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - pycmor.std_lib.add_vertical_bounds
+      - script://$PYCMOR_HOME/examples/custom_steps.py:ice_area_weighted_time_mean
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
 inherit:
   # Tier-wide throttle: same HDF5-write-lock-wedge protection as the
   # other FESOM-ingesting seaice tiers. cli45 core_seaice_1 TIMEOUTed
@@ -205,18 +246,18 @@ rules:
   # Monthly (SImon) — DefaultPipeline
   # ============================================================
 
+  # Ice density of FESOM is 910 kg m-3. m_ice is a whole-month mean and missing where
+  # the ice is gone at the end of the month, so it needs no further ice mask.
   - name: simass
     inputs:
       - path: *dp
         pattern: m_ice\.fesom\.\d{4}\.nc
     compound_name: seaIce.simass.tavg-u-hxy-si.mon.glb
     model_variable: m_ice
-    scale_factor: 917.0
+    scale_factor: 910.0
     scaled_units: "kg m-2"
-    aice_path: *dp
-    aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
-      - scale_mask_pipeline
+      - scale_pipeline
 
   - name: siu
     inputs:
@@ -230,8 +271,10 @@ rules:
     vector_partner_path: *dp
     vector_partner_pattern: vice\.fesom\.\d{4}\.nc
     vector_partner_variable: vice
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
-      - vector_rotation_pipeline
+      - vector_rotation_ice_weighted_pipeline
 
   - name: siv
     inputs:
@@ -245,8 +288,10 @@ rules:
     vector_partner_path: *dp
     vector_partner_pattern: uice\.fesom\.\d{4}\.nc
     vector_partner_variable: uice
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
-      - vector_rotation_pipeline
+      - vector_rotation_ice_weighted_pipeline
 
   # ============================================================
   # Monthly (SImon) — h_ice, h_snow, ist
@@ -258,6 +303,10 @@ rules:
         pattern: h_ice\.fesom\.\d{4}\.nc
     compound_name: seaIce.sithick.tavg-u-hxy-si.mon.glb
     model_variable: h_ice
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - ice_weighted_pipeline
 
   - name: snd
     inputs:
@@ -265,14 +314,22 @@ rules:
         pattern: h_snow\.fesom\.\d{4}\.nc
     compound_name: seaIce.snd.tavg-u-hxy-sn.mon.glb
     model_variable: h_snow
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - ice_weighted_pipeline
 
-  - name: ts
+  - name: ts_seaice
     inputs:
       - path: *dp
         pattern: ist\.fesom\.\d{4}\.nc
     compound_name: seaIce.ts.tavg-u-hxy-si.mon.glb
     model_variable: ist
     # ist outputs in K, CMIP wants K — no conversion needed
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    pipelines:
+      - ice_weighted_pipeline
 
   # ============================================================
   # Monthly (SImon) — custom pipelines

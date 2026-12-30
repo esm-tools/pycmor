@@ -28,16 +28,13 @@ jobqueue:
     walltime: '00:30:00'
 
 pipelines:
-  # Snow heat content from daily m_snow + a_ice
-  # h_snow = m_snow / (rho_snow * a_ice), sisnhc = -rho_snow * L_f * h_snow.
-  # compute_sisnhc_from_msnow fills 0.0 where a_ice==0; the trailing
-  # mask_where_no_seaice flips those zeros back to NaN so the written
-  # field matches CMIP7 cell_methods ``where sea_ice (mask=siconc)``.
+  # Snow heat content per grid-cell area from the daily m_snow, missing without ice
+  # (CMIP7 cell_methods ``where sea_ice (mask=siconc)``).
   - name: sisnhc_from_msnow_pipeline
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
-      - script://$PYCMOR_HOME/examples/custom_steps.py:compute_sisnhc_from_msnow
+      - script://$PYCMOR_HOME/examples/custom_steps.py:compute_sisnhc
       - script://$PYCMOR_HOME/examples/custom_steps.py:mask_where_no_seaice
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
@@ -96,17 +93,13 @@ inherit:
   parent_experiment_id: no parent
   calendar: proleptic_gregorian
 rules:
-  # Daily snow heat content: derived from daily m_snow and a_ice
-  # sisnhc = -L_f * m_snow / a_ice (latent heat dominates, sensible ≈ 0)
+  # sisnhc = -rho_snow * L_f * m_snow (latent heat dominates, sensible ≈ 0)
   - name: sisnhc_day
     inputs:
       - path: *dp
         pattern: m_snow\.fesom\.\d{4}\.nc
     compound_name: seaIce.sisnhc.tavg-u-hxy-si.day.glb
     model_variable: m_snow
-    second_input_path: *dp
-    second_input_pattern: a_ice\.fesom\.\d{4}\.nc
-    second_variable: a_ice
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     rho_snow: 290.0  # FESOM rhosno (MOD_ICE.F90)

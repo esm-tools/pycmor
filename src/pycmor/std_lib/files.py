@@ -1034,6 +1034,7 @@ def _ensure_lat_lon_bounds_and_external_vars(ds, rule=None):
     ds = _ensure_lat_lon_bounds_impl(ds, rule)
     ds = _ensure_vertical_bounds(ds)
     ds = _ensure_exact_vertical_bounds(ds)
+    ds = _ensure_ocean_layer_bounds(ds, rule)
     ds = _ensure_climatology_bounds(ds, rule)
     ds = _ensure_vertical_coord_attrs(ds)
     ds = _ensure_coordinate_long_names(ds, rule)
@@ -1231,6 +1232,46 @@ def _ensure_exact_vertical_bounds(ds):
         ds[bounds_name] = xr.DataArray(np.asarray(bounds, dtype="float64"), dims=(name, "bnds"), attrs={})
         ds[name].attrs["bounds"] = bounds_name
         logger.info(f"  → exact bounds for {name!r} ({len(bounds)} layers)")
+    return ds
+
+
+def _ensure_ocean_layer_bounds(ds, rule=None):
+    """Bounds of the ocean model layers from the mesh, not from the ``lev`` values.
+
+    ``add_vertical_bounds`` puts the bounds halfway between the levels, but the
+    layers of a stretched mesh end elsewhere (DARS2: 5 to 10 m, not 5 to
+    11.25 m, around lev 7.5). ``layer_interfaces_file`` names fesom.mesh.diag.nc,
+    which holds the interfaces as ``nz``. An axis that holds the layer centres
+    gets them as bounds. An axis that holds the interfaces themselves (Kv, w)
+    keeps the midpoints, cut at the surface and at the lowest interface.
+    """
+    path = rule.get("layer_interfaces_file") if hasattr(rule, "get") else None
+    if not isinstance(path, (str, Path)) or not path or not isinstance(ds, xr.Dataset):
+        return ds
+    if str(path) not in _LAYER_INTERFACES:
+        with xr.open_dataset(path, decode_times=False) as mesh:
+            found = np.abs(mesh["nz"].values.astype("float64"))
+        if found.ndim != 1 or not np.all(np.diff(found) > 0):
+            raise ValueError(f"layer interfaces in {path} do not increase: {found}")
+        _LAYER_INTERFACES[str(path)] = found
+    edges = _LAYER_INTERFACES[str(path)]
+    centres = (edges[:-1] + edges[1:]) / 2
+    for name in ("lev", "olevel", "olevhalf", "depth"):
+        if name not in ds.variables or ds[name].ndim != 1:
+            continue
+        have = np.asarray(ds[name].values, dtype="float64")
+        if have.shape == centres.shape and np.allclose(have, centres, rtol=0, atol=1e-3):
+            bounds = np.column_stack((edges[:-1], edges[1:]))
+        elif have.shape == edges.shape and np.allclose(have, edges, rtol=0, atol=1e-3):
+            bounds = np.column_stack((np.r_[edges[0], centres], np.r_[centres, edges[-1]]))
+        else:
+            continue
+        bounds_name = ds[name].attrs.get("bounds") or f"{name}_bnds"
+        old = ds[bounds_name] if bounds_name in ds.variables else None
+        dim = old.dims[1] if old is not None else "bnds"
+        ds[bounds_name] = xr.DataArray(bounds, dims=(name, dim), attrs={} if old is None else dict(old.attrs))
+        ds[name].attrs["bounds"] = bounds_name
+        logger.info(f"  → mesh layer bounds for {name!r} ({len(bounds)} layers)")
     return ds
 
 
@@ -3524,6 +3565,7 @@ def _calculate_netcdf_chunks(ds: xr.Dataset, rule) -> dict:
 
 
 _OCEAN_MASKS = {}
+_LAYER_INTERFACES = {}
 
 
 def load_ocean_mask(path):

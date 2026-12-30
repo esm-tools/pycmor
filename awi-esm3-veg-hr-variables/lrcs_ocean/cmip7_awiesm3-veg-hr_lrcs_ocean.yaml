@@ -561,6 +561,9 @@ inherit:
   grid_label: g130
   mesh_path: &mp /work/ab0246/a270092/input/fesom2/dars2
   grid_file: /work/ab0246/a270092/input/fesom2/dars2/mesh.nc
+  # nz there are the interfaces of the model layers, they become lev_bnds. Not
+  # depth_bnds of mesh.nc, which has a wrong value (70 m) below the last one.
+  layer_interfaces_file: /work/ab0246/a270092/input/fesom2/dars2/fesom.mesh.diag.nc
   basin_mask_file: /work/ab0246/a270092/input/fesom2/dars2/basin_mask.nc
   grid: "FESOM 2.7 DARS unstructured mesh (~10 km nominal, 3146761 nodes)"
   # nominal_resolution follows the CMIP algorithm (area-weighted mean of the

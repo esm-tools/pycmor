@@ -97,6 +97,69 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # Monthly input, missing where the month had no ice. mask_where_no_seaice would
+  # look at the one day next to the monthly time stamp only.
+  - name: scale_period_mask_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:scale_by_constant
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_where_no_seaice_in_period
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
+  # Daily snow mass per grid-cell area: days without ice count as 0, missing where
+  # the whole month had no ice (over all_area_types).
+  - name: snow_mass_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:scale_by_constant
+      - script://$PYCMOR_HOME/examples/custom_steps.py:nan_to_zero
+      - pycmor.std_lib.timeaverage.timeavg
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_where_no_seaice_in_period
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
+  # Snowfall onto the ice per grid-cell area: FESOM adds A * snow to the ice.
+  - name: snowfall_on_ice_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:combine_with_ice_concentration
+      - script://$PYCMOR_HOME/examples/custom_steps.py:scale_by_constant
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
 inherit:
   # Tier-wide throttle: prevent the HDF5-write-lock parallel-save wedge
   # observed across FESOM-ingesting tiers (cli40/43/45). Cap=1 via
@@ -202,20 +265,21 @@ rules:
     compound_name: seaIce.sieqthick.tavg-u-hxy-si.mon.glb
     model_variable: m_ice
 
-  # snw = m_snow (snow mass per area); m → kg m-2 via ×1000 (water density).
+  # snw = rhosno * m_snow. m_snow is the snow height per grid-cell area (io_meandata.F90),
+  # not a water equivalent, so the factor is the snow density of the model.
   # hxy-si: mask where no sea ice (CMIP7 cell_methods says so).
-  - name: snw
+  - name: snw_seaice
     inputs:
       - path: *dp
         pattern: m_snow\.fesom\.\d{4}\.nc
     compound_name: seaIce.snw.tavg-u-hxy-si.mon.glb
     model_variable: m_snow
-    scale_factor: 1000.0
+    scale_factor: 290.0  # rho_snow, FESOM rhosno (MOD_ICE.F90)
     scaled_units: "kg m-2"
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
-      - scale_mask_pipeline
+      - snow_mass_pipeline
 
   # ============================================================
   # Part 3: Monthly — precipitation/evaporation (need ×1000 scaling)
@@ -223,10 +287,9 @@ rules:
   # FESOM outputs in m/s, CMOR needs kg m-2 s-1 (× rho_water = 1000).
   # All three (evspsbl, prra, prsn) are hxy-si branding with CMIP7
   # cell_methods ``area: time: mean where sea_ice (mask=siconc)`` —
-  # mask the FESOM-grid scaled field to NaN where a_ice == 0 so the
-  # written field only contains values over sea-ice-covered nodes.
+  # missing where the month had no ice.
 
-  - name: evspsbl
+  - name: evspsbl_seaice
     inputs:
       - path: *dp
         pattern: evap\.fesom\.\d{4}\.nc
@@ -237,7 +300,7 @@ rules:
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
-      - scale_mask_pipeline
+      - scale_period_mask_pipeline
 
   - name: prra
     inputs:
@@ -250,9 +313,9 @@ rules:
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
-      - scale_mask_pipeline
+      - scale_period_mask_pipeline
 
-  - name: prsn
+  - name: prsn_seaice
     inputs:
       - path: *dp
         pattern: snow\.fesom\.\d{4}\.nc
@@ -262,5 +325,6 @@ rules:
     scaled_units: "kg m-2 s-1"
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    ice_concentration_operation: multiply
     pipelines:
-      - scale_mask_pipeline
+      - snowfall_on_ice_pipeline

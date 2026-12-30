@@ -157,6 +157,26 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # Totals built from their parts (add_files): the nVeg, nLand and fNloss tables of
+  # CMIPoutput.cpp leave a term out, count one twice or contain terms that do not belong.
+  - name: lpjg_monthly_sum_pipeline
+    throttle_group: veg_land_serial
+    steps:
+      - script://$PYCMOR_HOME/examples/custom_steps.py:load_lpjguess_monthly
+      - script://$PYCMOR_HOME/examples/custom_steps.py:add_lpjguess_tables
+      - script://$PYCMOR_HOME/examples/custom_steps.py:clip_small_negatives
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # LPJ-GUESS yearly loader (Lon/Lat/Year/Total format)
   - name: lpjg_yearly_pipeline
     throttle_group: veg_land_serial
@@ -407,17 +427,8 @@ rules:
     compound_name: landIce.snm.tavg-u-hxy-lnd.day.glb
     model_variable: snm
 
-  - name: tsn_day
-    pipelines:
-      - openifs_land_pipeline
-    snow_mask_stream: atmos_day_land_sd  # missing on snow-free days
-    snow_mask_threshold: 1.0e-8  # m; below it OpenIFS sd is residue and tsns its 273.16 K placeholder
-    inputs:
-      - path: *dp
-        pattern: atmos_day_snow_tsns_.*\.nc
-    compound_name: landIce.tsn.tavg-u-hxy-lnd.day.glb
-    model_variable: tsns
-    time_dimname: time_counter
+  # tsn is not delivered (Jan, 2026-12-29): CMIP7 wants the mass-weighted mean of the
+  # whole snowpack, OpenIFS writes only the top one of its five snow layers (tsns).
 
   # --- Daily fields from custom pipelines ---
 
@@ -636,15 +647,8 @@ rules:
     pipelines:
       - lpjg_monthly_lut_pipeline
 
-  - name: laiLut_mon
-    inputs:
-      - path: *ldp
-        pattern: "*/run1/laiLut_monthly.out"
-    compound_name: land.laiLut.tavg-u-hxy-multi.mon.glb
-    model_variable: psl
-    source_units: "1"
-    pipelines:
-      - lpjg_monthly_lut_pipeline
+  # laiLut is not delivered (Jan, 2026-12-29): LPJ-GUESS writes the LAI per grid cell, not
+  # per land-use tile (CMIPoutput.cpp:1109).
 
   - name: mrsolLut_mon
     inputs:
@@ -771,25 +775,19 @@ rules:
     pipelines:
       - lpjg_monthly_pipeline
 
-  - name: fNLitterSoil_mon
-    inputs:
-      - path: *ldp
-        pattern: "*/run1/fNLitterSoil_monthly.out"
-    compound_name: land.fNLitterSoil.tavg-u-hxy-lnd.mon.glb
-    model_variable: Total
-    source_units: "kg m-2 s-1"
-    pipelines:
-      - lpjg_monthly_pipeline
+  # fNLitterSoil is not delivered (Jan, 2026-12-29): the surface litter is missing in it and
+  # the mineral nitrogen immobilised on the way is counted.
 
   - name: fNloss_mon
     inputs:
       - path: *ldp
-        pattern: "*/run1/fNloss_monthly.out"
+        pattern: "*/run1/fNgas_monthly.out"
     compound_name: land.fNloss.tavg-u-hxy-lnd.mon.glb
+    add_files: [fNleach_monthly.out]
     model_variable: Total
     source_units: "kg m-2 s-1"
     pipelines:
-      - lpjg_monthly_pipeline
+      - lpjg_monthly_sum_pipeline
 
   - name: fNup_mon
     inputs:
@@ -804,12 +802,13 @@ rules:
   - name: nLand_mon
     inputs:
       - path: *ldp
-        pattern: "*/run1/nLand_monthly.out"
+        pattern: "*/run1/nLeaf_monthly.out"
     compound_name: land.nLand.tavg-u-hxy-lnd.mon.glb
+    add_files: [nRoot_monthly.out, nStem_monthly.out, nOther_monthly.out, nLitter_monthly.out, nSoil_monthly.out, nProduct_monthly.out, nMineral_monthly.out]
     model_variable: Total
     source_units: "kg m-2"
     pipelines:
-      - lpjg_monthly_pipeline
+      - lpjg_monthly_sum_pipeline
 
   - name: nLitter_mon
     inputs:
@@ -855,12 +854,13 @@ rules:
   - name: nVeg_mon
     inputs:
       - path: *ldp
-        pattern: "*/run1/nVeg_monthly.out"
+        pattern: "*/run1/nLeaf_monthly.out"
     compound_name: land.nVeg.tavg-u-hxy-lnd.mon.glb
+    add_files: [nRoot_monthly.out, nStem_monthly.out, nOther_monthly.out]
     model_variable: Total
     source_units: "kg m-2"
     pipelines:
-      - lpjg_monthly_pipeline
+      - lpjg_monthly_sum_pipeline
 
   - name: treeFracBdlDcd_mon
     inputs:

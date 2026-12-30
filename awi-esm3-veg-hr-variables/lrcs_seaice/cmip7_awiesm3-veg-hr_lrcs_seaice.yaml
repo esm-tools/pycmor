@@ -196,7 +196,7 @@ pipelines:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
       - script://$PYCMOR_HOME/examples/custom_steps.py:scale_by_constant
-      - script://$PYCMOR_HOME/examples/custom_steps.py:clip_negative_to_zero
+      - script://$PYCMOR_HOME/examples/custom_steps.py:clip_positive_to_zero
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.units.handle_unit_conversion
@@ -361,7 +361,7 @@ pipelines:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_siflcondtop
-      - pycmor.std_lib.timeaverage.timeavg
+      - script://$PYCMOR_HOME/examples/custom_steps.py:ice_area_weighted_time_mean
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.attributes.set_global
       - pycmor.std_lib.attributes.set_variable
@@ -401,7 +401,7 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
-  # Snow heat content: -rho_snow * L_f * h_snow. hxy-si ⇒ mask.
+  # Snow heat content per grid-cell area: -rho_snow * L_f * m_snow. hxy-si ⇒ mask.
   - name: sisnhc_pipeline
     throttle_group: lrcs_seaice_serial
     steps:
@@ -429,8 +429,7 @@ pipelines:
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_sitempbot
       # area: time: mean where sea_ice: daily values under ice only, so the
       # month is the mean over ice-covered days (was filled everywhere).
-      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_where_no_seaice
-      - pycmor.std_lib.timeaverage.timeavg
+      - script://$PYCMOR_HOME/examples/custom_steps.py:ice_area_weighted_time_mean
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.attributes.set_global
       - pycmor.std_lib.attributes.set_variable
@@ -449,7 +448,7 @@ pipelines:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_sifb
-      - pycmor.std_lib.timeaverage.timeavg
+      - script://$PYCMOR_HOME/examples/custom_steps.py:ice_area_weighted_time_mean
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.attributes.set_global
       - pycmor.std_lib.attributes.set_variable
@@ -468,7 +467,9 @@ pipelines:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_simpeffconc
+      - script://$PYCMOR_HOME/examples/custom_steps.py:combine_with_ice_concentration
       - pycmor.std_lib.timeaverage.timeavg
+      - script://$PYCMOR_HOME/examples/custom_steps.py:clip_to_maximum
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.attributes.set_global
       - pycmor.std_lib.attributes.set_variable
@@ -672,6 +673,112 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # apnd is the pond area per grid cell, CMIP7 wants the share of the ice surface.
+  - name: pond_fraction_pipeline
+    throttle_group: lrcs_seaice_serial
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:combine_with_ice_concentration
+      - script://$PYCMOR_HOME/examples/custom_steps.py:fraction_to_percent
+      - pycmor.std_lib.timeaverage.timeavg
+      - script://$PYCMOR_HOME/examples/custom_steps.py:clip_to_maximum
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
+  # Monthly growth rates: 0 where the month had no ice. FESOM also leaves them out
+  # where the ice is gone at the end of the month; there they stay missing.
+  - name: zero_without_ice_pipeline
+    throttle_group: lrcs_seaice_serial
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:zero_where_no_seaice_in_period
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
+  # Mean over the days with ice, weighted by the ice area: sum(A*x)/sum(A) with the
+  # daily a_ice. CMIP7 asks for it for every intensive sea-ice quantity (SIMIP, Notz
+  # et al. 2016, Appendix C). Rule must supply aice_path / aice_pattern.
+  - name: sispeed_ice_weighted_pipeline
+    throttle_group: lrcs_seaice_serial
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:compute_sispeed
+      - script://$PYCMOR_HOME/examples/custom_steps.py:ice_area_weighted_time_mean
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
+  # Hourly OpenIFS flux to daily means on its own grid, nearest neighbour onto the
+  # FESOM nodes, then the ice-area weighted mean with the daily a_ice.
+  - name: regrid_atm_ice_weighted_pipeline
+    throttle_group: lrcs_seaice_serial
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:reduce_to_ice_concentration_records
+      - script://$PYCMOR_HOME/examples/custom_steps.py:regrid_oifs_to_fesom
+      - script://$PYCMOR_HOME/examples/custom_steps.py:ice_area_weighted_time_mean
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
+  # The same with the sign flipped (sifllattop, siflsenstop).
+  - name: regrid_atm_ice_weighted_negate_pipeline
+    throttle_group: lrcs_seaice_serial
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:reduce_to_ice_concentration_records
+      - script://$PYCMOR_HOME/examples/custom_steps.py:regrid_oifs_to_fesom
+      - script://$PYCMOR_HOME/examples/custom_steps.py:scale_by_constant
+      - script://$PYCMOR_HOME/examples/custom_steps.py:ice_area_weighted_time_mean
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
 inherit:
   # Tier-wide throttle: applies to ALL rules (pipelined or default-piped).
   # cli43 lrcs_seaice_3 still timed out after pipeline-level annotation
@@ -733,8 +840,10 @@ rules:
     compound_name: seaIce.sidconcdyn.tavg-u-hxy-sea.mon.glb
     model_variable: dyngrarea
     model_unit: "s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
-      - nan_to_zero_pipeline
+      - zero_without_ice_pipeline
 
   - name: sidconcth
     inputs:
@@ -743,8 +852,10 @@ rules:
     compound_name: seaIce.sidconcth.tavg-u-hxy-sea.mon.glb
     model_variable: thdgrarea
     model_unit: "s-1"
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
-      - nan_to_zero_pipeline
+      - zero_without_ice_pipeline
 
   # --- Ice strength ---
 
@@ -866,19 +977,15 @@ rules:
   # --- Snow melt rate: thdgrsn [m/s] × rho_snow → kg m-2 s-1 ---
 
   - name: snm
-    # FESOM `thdgrsnw` is the NET thermodynamic snow thickness change:
-    #   > 0 → snow accumulates (snowfall > melt+sublimation)
-    #   < 0 → snow melts faster than it accumulates
-    # CMIP `snm` is the snow MELT rate, positive when melting and 0
-    # otherwise. So we flip the sign (-330 = -ρ_snow) and clip the
-    # accumulation branch to 0 in the snm_pipeline. hxy-si ⇒ pipeline
-    # also masks to NaN where a_ice == 0.
+    # thdgrsnw is the net thermodynamic growth of the snow (m s-1, negative where
+    # more melts than falls). CMIP7: "Always negative or zero", so the growth is
+    # set to 0 and the loss keeps its sign.
     inputs:
       - path: *dp
         pattern: thdgrsnw\.fesom\.\d{4}\.nc
     compound_name: seaIce.snm.tavg-u-hxy-si.mon.glb
     model_variable: thdgrsnw
-    scale_factor: -290.0  # FESOM rhosno
+    scale_factor: 290.0  # FESOM rhosno
     scaled_units: "kg m-2 s-1"
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
@@ -960,7 +1067,7 @@ rules:
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
-      - sispeed_pipeline
+      - sispeed_ice_weighted_pipeline
 
   # CMIP7 sidmasstran[xy] are in kg/s (total mass crossing a cell edge
   # per unit time), not kg/(m·s). compute_ice_mass_transport now
@@ -1146,16 +1253,18 @@ rules:
     rho_ice: 910.0
     c_ice: 2090.0
     L_f: 334000.0
+    aice_path: *dp
+    aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
       - sihc_pipeline
 
-  # Snow heat content: -rho_snow * L_f * h_snow (latent heat dominates)
+  # Snow heat content per grid-cell area: -rho_snow * L_f * m_snow (latent heat dominates)
   - name: sisnhc
     inputs:
       - path: *dp
-        pattern: h_snow\.fesom\.\d{4}\.nc
+        pattern: m_snow\.fesom\.\d{4}\.nc
     compound_name: seaIce.sisnhc.tavg-u-hxy-si.mon.glb
-    model_variable: h_snow
+    model_variable: m_snow
     rho_snow: 290.0  # FESOM rhosno (MOD_ICE.F90)
     L_f: 334000.0
     aice_path: *dp
@@ -1269,8 +1378,10 @@ rules:
     model_variable: apnd
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    ice_concentration_operation: divide
+    clip_maximum: 100.0
     pipelines:
-      - fraction_to_percent_mask_pipeline
+      - pond_fraction_pipeline
 
   - name: simpthick
     inputs:
@@ -1298,6 +1409,8 @@ rules:
     hpnd_pattern: hpnd\.fesom\.\d{4}\.nc
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
+    ice_concentration_operation: divide
+    clip_maximum: 100.0
     pipelines:
       - simpeffconc_pipeline
 
@@ -1502,7 +1615,7 @@ rules:
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     lazy_write: true
     pipelines:
-      - regrid_atm_to_fesom_seaice_mask_pipeline
+      - regrid_atm_ice_weighted_pipeline
 
   - name: rsds_seaice_day
     inputs:
@@ -1530,7 +1643,7 @@ rules:
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     lazy_write: true
     pipelines:
-      - regrid_atm_to_fesom_seaice_mask_pipeline
+      - regrid_atm_ice_weighted_pipeline
 
   - name: rsus_seaice_day
     inputs:
@@ -1558,7 +1671,7 @@ rules:
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     lazy_write: true
     pipelines:
-      - regrid_atm_to_fesom_seaice_mask_pipeline
+      - regrid_atm_ice_weighted_pipeline
 
   # Upwelling longwave flux over sea ice: OpenIFS rlus regridded to FESOM nodes.
   # Note: total upwelling LW over all surfaces; no ice-tile-specific diagnostic available.
@@ -1573,7 +1686,7 @@ rules:
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     lazy_write: true
     pipelines:
-      - regrid_atm_to_fesom_seaice_mask_pipeline
+      - regrid_atm_ice_weighted_pipeline
 
   # Net latent heat flux over sea ice: OpenIFS hfls regridded to FESOM nodes.
   # Note: OpenIFS hfls is total latent heat flux over all surfaces; no
@@ -1603,7 +1716,7 @@ rules:
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     lazy_write: true
     pipelines:
-      - regrid_atm_to_fesom_seaice_mask_negate_pipeline
+      - regrid_atm_ice_weighted_negate_pipeline
 
   # Net sensible heat flux over sea ice: OpenIFS hfss regridded to FESOM nodes.
   # Same pattern as sifllattop above — atmos_1h_sfc_hfss_*.nc is the CMIP7
@@ -1624,7 +1737,7 @@ rules:
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     lazy_write: true
     pipelines:
-      - regrid_atm_to_fesom_seaice_mask_negate_pipeline
+      - regrid_atm_ice_weighted_negate_pipeline
 
   # Sea ice concentration on atmosphere grid: ci [1] → siconca [%]
   - name: siconca

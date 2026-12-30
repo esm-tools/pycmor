@@ -42,6 +42,22 @@ def test_nonlinear_surface_means_start_from_the_hourly_fields(compound):
     assert "grid" not in rule
 
 
-@pytest.mark.parametrize("compound", ["ocean.vsfsit.tavg-u-hxy-sea.mon.glb", "land.cLitterLut.tpt-u-hxy-multi.yr.glb"])
+NOT_DELIVERED = [
+    "ocean.vsfsit.tavg-u-hxy-sea.mon.glb",
+    "land.cLitterLut.tpt-u-hxy-multi.yr.glb",
+    "land.laiLut.tavg-u-hxy-multi.mon.glb",
+    "landIce.tsn.tavg-u-hxy-lnd.day.glb",
+    "land.fNLitterSoil.tavg-u-hxy-lnd.mon.glb",
+    "land.fLitterSoil.tavg-u-hxy-lnd.mon.glb",
+    "land.fLitterFire.tavg-u-hxy-lnd.mon.glb",
+    "land.fVegFire.tavg-u-hxy-lnd.mon.glb",
+    "land.nppLeaf.tavg-u-hxy-lnd.mon.glb",
+    "land.nppRoot.tavg-u-hxy-lnd.mon.glb",
+    "land.nppStem.tavg-u-hxy-lnd.mon.glb",
+    "land.nppOther.tavg-u-hxy-lnd.mon.glb",
+]
+
+
+@pytest.mark.parametrize("compound", NOT_DELIVERED)
 def test_not_delivered(compound):
     assert not [r["name"] for _, _, r in _rules() if r.get("compound_name") == compound]

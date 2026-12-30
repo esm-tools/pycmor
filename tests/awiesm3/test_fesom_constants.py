@@ -32,24 +32,11 @@ def test_constants_match_fesom_2_7():
     assert cs.FESOM_RHOWAT_ICE == 1025.0
 
 
-def test_daily_sisnhc_uses_the_snow_density(monkeypatch):
+def test_sisnhc_is_per_grid_cell_with_the_snow_density():
     # FESOM m_snow is snow height per cell area in m, so rho_snow is needed.
-    a_ice = xr.DataArray(np.array([[0.5, 1.0, 0.0]]), dims=("time", "nod2"))
-    monkeypatch.setattr(cs, "_load_secondary_mf", lambda *a, **k: a_ice)
-    m_snow = xr.DataArray(np.array([[0.29, 0.1, 0.0]]), dims=("time", "nod2"))
-    got = cs.compute_sisnhc_from_msnow(m_snow, Rule()).values[0]
-    assert got[0] == pytest.approx(-290.0 * 334000.0 * 0.58)
-    assert got[1] == pytest.approx(-290.0 * 334000.0 * 0.1)
-    assert got[2] == 0.0
-
-
-def test_daily_and_monthly_sisnhc_agree(monkeypatch):
-    a_ice = xr.DataArray(np.array([[0.25, 0.8]]), dims=("time", "nod2"))
-    monkeypatch.setattr(cs, "_load_secondary_mf", lambda *a, **k: a_ice)
-    m_snow = xr.DataArray(np.array([[0.05, 0.4]]), dims=("time", "nod2"))
-    daily = cs.compute_sisnhc_from_msnow(m_snow, Rule())
-    monthly = cs.compute_sisnhc(m_snow / a_ice, Rule())
-    np.testing.assert_allclose(daily.values, monthly.values)
+    m_snow = xr.DataArray(np.array([[0.29, 0.1, np.nan]]), dims=("time", "nod2"))
+    got = cs.compute_sisnhc(m_snow, Rule()).values[0]
+    np.testing.assert_allclose(got, [-290.0 * 334000.0 * 0.29, -290.0 * 334000.0 * 0.1, np.nan])
 
 
 def test_sltbasin_keeps_tripyview_orientation():
@@ -116,3 +103,15 @@ def test_shard_mode_leaves_out_rules_not_delivered(tmp_path):
     written = sty.shard_mode(str(path), 20, str(tmp_path / "out"))
     names = [r["name"] for w in written for r in yaml.safe_load(Path(w).read_text())["rules"]]
     assert names == ["a"]
+
+
+def test_every_mass_from_m_snow_uses_the_snow_density():
+    """m_snow is a snow height per grid-cell area (io_meandata.F90), not a water equivalent."""
+    root = Path(__file__).resolve().parents[2] / "awi-esm3-veg-hr-variables"
+    found = {}
+    for path in sorted(root.glob("*/cmip7_awiesm3-veg-hr_*.yaml")):
+        for rule in (yaml.safe_load(path.read_text()) or {}).get("rules", []):
+            if rule.get("model_variable") == "m_snow" and "scale_factor" in rule:
+                found[rule["name"]] = float(rule["scale_factor"])
+    assert "snw_seaice" in found
+    assert set(found.values()) == {cs.FESOM_RHOSNO}

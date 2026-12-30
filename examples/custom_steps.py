@@ -39,7 +39,7 @@ Function index (keep this list in sync when adding/removing steps; helps avoid d
 
   Sea ice
     compute_sitimefrac, compute_siflcondtop, compute_sihc,
-    compute_sisnhc, compute_sisnhc_from_msnow, compute_snd_from_msnow,
+    compute_sisnhc, compute_snd_from_msnow,
     compute_sitempbot, compute_sifb, compute_simpeffconc,
     compute_sispeed, compute_ice_mass_transport,
     compute_sistressave, compute_sistressmax, compute_slthick
@@ -835,9 +835,9 @@ def compute_siflcondtop(data, rule):
 
 def compute_sihc(data, rule):
     """
-    Compute sea ice heat content per unit area.
+    Compute sea ice heat content per unit grid-cell area.
 
-    sihc = rho_ice * h_ice * (c_ice * (T_mean - T_melt) - L_f)
+    sihc = rho_ice * h_ice * a_ice * (c_ice * (T_mean - T_melt) - L_f)
 
     where T_mean is approximated as average of surface and basal
     temperature: (ist + T_freeze) / 2.
@@ -850,6 +850,7 @@ def compute_sihc(data, rule):
       - ist_variable: variable name (default: 'ist')
       - sss_file: path to SSS file (for freezing point at base)
       - sss_variable: variable name (default: 'sss')
+      - aice_path, aice_pattern: daily a_ice files
       - rho_ice: ice density (default: 910.0 kg/m3)
       - c_ice: specific heat of ice (default: 2090.0 J/kg/K)
       - L_f: latent heat of fusion (default: 334000.0 J/kg)
@@ -869,7 +870,9 @@ def compute_sihc(data, rule):
     t_melt = 273.15
 
     # Heat content: sensible + latent (latent dominates, result is negative)
-    result = rho_ice * data * (c_ice * (t_mean - t_melt) - L_f)
+    # Per grid-cell area, so the thickness over ice times the ice area fraction.
+    a_ice = _load_secondary_mf(rule, "aice_path", "aice_pattern", "aice_variable")
+    result = rho_ice * data * a_ice * (c_ice * (t_mean - t_melt) - L_f)
     result.attrs = {
         "units": "J m-2",
         "standard_name": "integral_of_sea_ice_temperature_wrt_depth_expressed_as_heat_content",
@@ -882,15 +885,15 @@ def compute_sihc(data, rule):
 
 def compute_sisnhc(data, rule):
     """
-    Compute snow heat content per unit area on sea ice.
+    Compute snow heat content per unit grid-cell area on sea ice.
 
-    sisnhc ≈ rho_snow * h_snow * (c_snow * (T_snow - T_melt) - L_f)
+    sisnhc ≈ rho_snow * m_snow * (c_snow * (T_snow - T_melt) - L_f)
 
     Snow on sea ice is typically near 0°C, so T_snow ≈ T_melt and
     the sensible term vanishes. The dominant term is latent heat:
-    sisnhc ≈ -rho_snow * L_f * h_snow (always negative).
+    sisnhc ≈ -rho_snow * L_f * m_snow (always negative).
 
-    Primary input (data) is h_snow.
+    Primary input (data) is m_snow, the snow height (m) averaged over the grid cell.
     Rule attributes:
       - rho_snow: snow density (default: 290.0 kg/m3, FESOM rhosno)
       - L_f: latent heat of fusion (default: 334000.0 J/kg)
@@ -904,55 +907,7 @@ def compute_sisnhc(data, rule):
         "units": "J m-2",
         "standard_name": "integral_of_snow_temperature_wrt_depth_expressed_as_heat_content",
         "long_name": "Snow Heat Content",
-        "processing_note": f"sisnhc = -rho_snow*L_f*h_snow, rho_snow={rho_snow}, L_f={L_f}",
-    }
-    result.name = rule.model_variable
-    return result
-
-
-def compute_sisnhc_from_msnow(data, rule):
-    """
-    Compute daily snow heat content from m_snow and a_ice.
-
-    FESOM outputs h_snow only at monthly frequency. For daily sisnhc,
-    derive h_snow from daily m_snow and a_ice (ice concentration).
-    FESOM's m_snow is snow height per unit cell area in m (io_meandata.F90
-    writes it with units "m"), not a mass, so the snow density is needed:
-
-        h_snow = m_snow / a_ice
-        sisnhc = -rho_snow * L_f * h_snow = -rho_snow * L_f * m_snow / a_ice
-
-    Primary input (data) is m_snow (m).
-    Secondary input a_ice loaded via rule attributes.
-
-    Rule attributes:
-      - second_input_path: directory containing a_ice files
-      - second_input_pattern: glob pattern for a_ice files
-      - second_variable: variable name (default: auto-detect)
-      - rho_snow: snow density (default: 290.0 kg/m3, FESOM rhosno)
-      - L_f: latent heat of fusion (default: 334000.0 J/kg)
-    """
-    rho_snow = float(rule.get("rho_snow", FESOM_RHOSNO))
-    L_f = float(rule.get("L_f", 334000.0))
-
-    a_ice = _load_secondary_mf(rule, "second_input_path", "second_input_pattern", "second_variable")
-
-    # m_snow is a height (m), so h_snow = m_snow / a_ice and
-    # sisnhc = -rho_snow * L_f * h_snow. Until 2026-11-17 the rho_snow factor
-    # was missing here, which made daily sisnhc about 300x too small.
-    # Protect against division by zero where a_ice == 0
-    a_ice_safe = a_ice.where(a_ice > 0, np.nan)
-    result = -rho_snow * L_f * data / a_ice_safe
-    result = result.fillna(0.0)
-
-    result.attrs = {
-        "units": "J m-2",
-        "standard_name": "integral_of_snow_temperature_wrt_depth_expressed_as_heat_content",
-        "long_name": "Snow Heat Content",
-        "processing_note": (
-            f"sisnhc = -rho_snow*L_f*m_snow/a_ice, rho_snow={rho_snow}, L_f={L_f}, "
-            "derived from daily m_snow and a_ice"
-        ),
+        "processing_note": f"sisnhc = -rho_snow*L_f*m_snow, rho_snow={rho_snow}, L_f={L_f}",
     }
     result.name = rule.model_variable
     return result
@@ -4700,24 +4655,56 @@ def subtract_lpjguess_cwd(data, rule):
     return out
 
 
+def add_lpjguess_tables(data, rule):
+    """Add other LPJ-GUESS monthly tables to the loaded one.
+
+    For totals that CMIPoutput.cpp writes with a term missing or counted twice
+    (nVeg, nLand, fNloss). ``add_files`` lists the other tables, e.g.
+    [nRoot_monthly.out, nStem_monthly.out]; they are read from the same periods
+    and must hold the same cells and months.
+    """
+    filenames = rule.get("add_files")
+    if not filenames or isinstance(filenames, str):
+        raise ValueError("add_lpjguess_tables: the rule needs add_files, a list of .out tables")
+    name = rule.get("model_variable", "Total")
+    first = data[name]
+    total = first
+    for filename in filenames:
+        other = load_lpjguess_monthly(None, _LpjgSibling(rule, filename))[name]
+        if first.shape != other.shape or not all(
+            np.array_equal(first[c].values, other[c].values) for c in ("lon", "lat", "time")
+        ):
+            raise ValueError(f"add_lpjguess_tables: {filename} does not cover the same cells and months")
+        total = total + other.values
+    out = data.copy()
+    out[name] = total
+    out[name].attrs = dict(first.attrs)
+    return out
+
+
+# Land fluxes that can have either sign. Their small negative values are signal.
+_SIGNED_LAND_FLUXES = ("fNnetmin", "fco2antt", "fco2nat", "nbp", "nbpLut", "nep", "npp", "nppLut")
+
+
 def clip_small_negatives(data, rule):
     """
-    Set values in [-threshold, +threshold] to zero.
+    Set tiny negative values in [-threshold, 0) to zero.
 
-    Clears tiny-negative numerical noise (~1e-12 to 1e-10) that the
-    underlying model produces and that propagates through the pipeline
-    untouched. Threshold defaults to 1e-10; override via rule.clip_threshold.
+    They are roundoff of the LPJ-GUESS tables. The threshold defaults to 1e-10;
+    override it with rule.clip_threshold. Positive values and missing values are
+    never touched, and fluxes that can have either sign are returned unchanged.
 
-    Reviewer claim (Laszlo): for fNnetmin / fVegLitterMortality / fNloss /
-    gpp / gppLut / mrtws / wetlandCH4, raw .out files already contain the
-    same tiny-negative band — this is not a pycmor bug to chase upstream
-    but to silence in the rule. LPJ-GUESS land variables have no legit
-    signal below 1e-10, so this is safe to apply broadly.
+    Until 2026-12-30 positive values below the threshold were set to zero as well.
+    That is the normal size of the nitrogen and methane fluxes in kg m-2 s-1: fNdep
+    was zero everywhere, and wetlandCH4cons, fNAnthDisturb and fBNF lost more than
+    90 % of their sum (historical 1900).
     """
+    if str(rule.get("compound_name") or "..").split(".")[1] in _SIGNED_LAND_FLUXES:
+        return data
     threshold = float(rule.get("clip_threshold", 1e-10))
     for var_name in list(data.data_vars):
         da = data[var_name]
-        data[var_name] = da.where((da > threshold) | (da < -threshold), 0.0)
+        data[var_name] = da.where(~((da < 0) & (da >= -threshold)), 0.0)
     return data
 
 
@@ -8122,3 +8109,142 @@ def mask_below_surface(data, rule):
         return data.assign({k: v.where(air) for k, v in data.data_vars.items() if set(air.dims) <= set(v.dims)})
     with xr.set_options(keep_attrs=True):
         return data.where(air)
+
+
+# --- Monthly sea-ice means (Pavan, 2026-12-29) --------------------------------
+# FESOM averages an ice field over all steps of its XIOS freq_op and sends
+# missing where a_ice < 1e-6 at the end of that window (io_meandata.F90):
+# - freq_op 1d (a_ice, h_ice, h_snow, m_snow, uice, ist, ...): missing on the
+#   days that end without ice, so a plain monthly mean covers the ice days only;
+# - freq_op 1mo (m_ice, apnd, thdgrarea, dyngrarea, ...): a whole-month mean,
+#   missing where the ice is gone at the end of the month.
+
+
+def _mean_on_time_axis_of(field, target, time_dim="time"):
+    """Average ``field`` over each record period of ``target`` (daily a_ice onto monthly data).
+
+    Records are matched by calendar month (monthly target) or day (daily
+    target). A target record with no source record raises; nothing is filled.
+    No groupby: flox/numba aborts the process on dask data in this environment.
+    """
+    if field.sizes[time_dim] == target.sizes[time_dim] and np.array_equal(
+        field[time_dim].values, target[time_dim].values
+    ):
+        return field
+    monthly = target.sizes[time_dim] <= 12 * len(set(target[time_dim].dt.year.values.tolist()))
+
+    def key(da):
+        days = 0 if monthly else da[time_dim].dt.day.values
+        return (da[time_dim].dt.year.values * 100 + da[time_dim].dt.month.values) * 100 + days
+
+    have, records = key(field), []
+    for wanted in key(target):
+        idx = np.flatnonzero(have == wanted)
+        if not idx.size:
+            raise ValueError(f"no record of {field.name!r} for {wanted} (year, month, day)")
+        records.append(field.isel({time_dim: idx}).mean(time_dim))
+    out = xr.concat(records, dim=time_dim, coords="minimal", compat="override")
+    return out.assign_coords({time_dim: target[time_dim].values}).transpose(*field.dims)
+
+
+def _ice_record_share(data, rule):
+    """Share of the daily a_ice records of each record period of ``data`` that had ice."""
+    a_ice = _load_secondary_mf(rule, "aice_path", "aice_pattern", "aice_variable").reset_coords(drop=True)
+    share = _mean_on_time_axis_of(a_ice.notnull().astype("float32"), data)
+    return share.reset_coords(drop=True).assign_coords(time=data["time"])
+
+
+def _finish_like(result, data, note=None):
+    result.attrs = data.attrs.copy()
+    if note:
+        result.attrs["processing_note"] = note
+    result.name = data.name
+    return result
+
+
+def reduce_to_ice_concentration_records(data, rule):
+    """Average a sub-daily field onto the (daily) records of the a_ice stream.
+
+    Used before regridding, so the averaging runs on the small source grid. The
+    daily a_ice is one weight for all hours of a day, so the weighted monthly
+    mean stays the same.
+    """
+    a_ice = _load_secondary_mf(rule, "aice_path", "aice_pattern", "aice_variable")
+    return _finish_like(_mean_on_time_axis_of(data, a_ice), data)
+
+
+def ice_area_weighted_time_mean(data, rule):
+    """Time mean weighted by sea-ice concentration: sum(A*x)/sum(A) per period.
+
+    Replaces timeavg for intensive sea-ice quantities (SIMIP, Notz et al. 2016,
+    Appendix C). A is the daily a_ice; days without ice have weight 0. Missing
+    where the period had no ice. Variation within a day is not recoverable.
+    """
+    from pycmor.std_lib.timeaverage import timeavg
+
+    a_ice = _load_secondary_mf(rule, "aice_path", "aice_pattern", "aice_variable")
+    a_ice = a_ice.reset_coords(drop=True).reindex(time=data["time"], method="nearest")
+    if getattr(data, "chunks", None):
+        a_ice = a_ice.chunk({"time": data.chunks[data.dims.index("time")]})
+    # The sums are formed in double precision, as float32 sums drift by 1e-5.
+    weight = a_ice.fillna(0.0).astype("f8").where(data.notnull(), 0.0).assign_coords(time=data["time"])
+    total = data.fillna(0.0).astype("f8") * weight
+    total.attrs, weight.attrs = data.attrs.copy(), {}
+    total.name = weight.name = data.name
+    total, weight = timeavg(total, rule), timeavg(weight, rule)
+    result = (total / weight.where(weight > 0)).astype("float32").assign_coords(time=total["time"])
+    result["time"].encoding = total["time"].encoding
+    return _finish_like(result, data, "time mean weighted by the daily sea-ice area fraction, sum(A*x)/sum(A)")
+
+
+def combine_with_ice_concentration(data, rule):
+    """Multiply or divide a monthly field by the monthly sea-ice concentration.
+
+    ``ice_concentration_operation``:
+      - ``multiply``: grid-cell mean of a flux that acts on the ice-covered part
+        only (snowfall onto ice, ``snow * A``).
+      - ``divide``: fraction of the ice surface from a grid-cell fraction
+        (melt-pond area ``apnd / A``).
+    Days without ice count as 0 in A. Missing where the month had no ice.
+    """
+    op = rule.get("ice_concentration_operation")
+    a_ice = _load_secondary_mf(rule, "aice_path", "aice_pattern", "aice_variable").reset_coords(drop=True)
+    a_ice = _mean_on_time_axis_of(a_ice.fillna(0.0), data)
+    a_ice = a_ice.where(a_ice > 0)
+    if op == "multiply":
+        return _finish_like(data * a_ice, data, "multiplied by the monthly mean sea-ice area fraction")
+    if op == "divide":
+        return _finish_like(data / a_ice, data, "divided by the monthly mean sea-ice area fraction")
+    raise ValueError(f"ice_concentration_operation must be multiply or divide, not {op!r}")
+
+
+def mask_where_no_seaice_in_period(data, rule):
+    """Missing where the record period of ``data`` had no day with ice.
+
+    For monthly data. mask_where_no_seaice takes the a_ice of the one day next
+    to the monthly time stamp and drops cells that had ice on the other days.
+    """
+    return _finish_like(data.where(_ice_record_share(data, rule) > 0), data)
+
+
+def zero_where_no_seaice_in_period(data, rule):
+    """0 where the record period had no ice; missing values in cells that had ice stay missing.
+
+    On the regridded files (``ocean_mask_file`` is set there) land stays missing.
+    """
+    from pycmor.std_lib.files import ocean_mask_file
+
+    filled = nan_to_zero(data, rule) if ocean_mask_file(rule) is None else nan_to_zero_over_ocean(data, rule)
+    no_ice = _ice_record_share(data, rule) == 0
+    return _finish_like(xr.where(no_ice & data.isnull(), filled, data), data)
+
+
+def clip_positive_to_zero(data, rule):
+    """Values above 0 become 0; missing values stay missing (loss terms such as snm on sea ice)."""
+    return _finish_like(data.where(~(data > 0), 0.0), data)
+
+
+def clip_to_maximum(data, rule):
+    """Values above ``clip_maximum`` become ``clip_maximum``; missing values stay missing."""
+    top = float(rule.get("clip_maximum"))
+    return _finish_like(data.where(~(data > top), top), data)
