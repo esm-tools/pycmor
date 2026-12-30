@@ -132,6 +132,26 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # snd is a mean "where snow": days with bare ice do not count
+  - name: snow_depth_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - pycmor.std_lib.add_vertical_bounds
+      - script://$PYCMOR_HOME/examples/custom_steps.py:mask_snow_free
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
 inherit:
   # Tier-wide throttle: same HDF5-write-lock-wedge protection as the
   # other FESOM-ingesting seaice tiers. cli45 core_seaice_1 TIMEOUTed
@@ -226,6 +246,9 @@ rules:
         pattern: h_snow\.fesom\.\d{4}\.nc
     compound_name: seaIce.snd.tavg-u-hxy-sn.mon.glb
     model_variable: h_snow
+    snow_cover_threshold: 0.001  # m, as for sisnconc
+    pipelines:
+      - snow_depth_pipeline
 
   - name: ts
     inputs:

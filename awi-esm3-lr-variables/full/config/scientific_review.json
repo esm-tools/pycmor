@@ -2033,6 +2033,78 @@
           "detail": "published values = -290 * 334000 * h_snow to 3e-6 of the maximum; the sum over all cell-months with ice is 0.856 of it with m_snow"
         }
       ]
+    },
+    {
+      "id": "F83",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Sea floor depth is the midpoint of the deepest layer",
+      "detail": "compute_deptho took the depth of the deepest wet layer from mesh.nc, which holds layer midpoints, so deptho was 83 m too shallow on average. It is now the lower interface of that layer (depth_bnds), which equals zbar_n_bottom of fesom.mesh.diag.nc at all 220509 nodes. Published files were repaired with repair_fx.py.",
+      "products": [
+        "ocean.deptho.ti-u-hxy-sea.fx.glb"
+      ],
+      "action": "layer_interface",
+      "evidence": [
+        {
+          "check": "historical, published file against fesom.mesh.diag.nc (2026-12-30)",
+          "detail": "mean difference 82.6 m, at least 5 m at every node"
+        }
+      ]
+    },
+    {
+      "id": "F84",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Sinking fluxes include the 0 that REcoM writes at the sea floor",
+      "detail": "expC, expCalc, expN and expSi are 0 at the interface of the sea floor, because what arrives there goes to the benthos (bflxC and others). That 0 was published at 100 m where the floor is at 100 m, entered the interpolation to 1000 m where the floor is at 1040 m, and halved the flux in the deepest layer of the 3D products. These cells are now missing. The 0 at a cavity roof is right and stays. Published files were repaired with repair_floor_flux.py.",
+      "products": [
+        "ocnBgchem.expc.tavg-ol-hxy-sea.mon.glb",
+        "ocnBgchem.expc.tavg-d100m-hxy-sea.mon.glb",
+        "ocnBgchem.expc.tavg-d1000m-hxy-sea.mon.glb",
+        "ocnBgchem.expcalc.tavg-ol-hxy-sea.mon.glb",
+        "ocnBgchem.expcalc.tavg-d100m-hxy-sea.mon.glb",
+        "ocnBgchem.expcalc.tavg-d1000m-hxy-sea.mon.glb",
+        "ocnBgchem.epn.tavg-d100m-hxy-sea.mon.glb",
+        "ocnBgchem.epsi.tavg-d100m-hxy-sea.mon.glb"
+      ],
+      "action": "missing_at_sea_floor",
+      "evidence": [
+        {
+          "check": "historical 1990 (2026-12-30)",
+          "detail": "expC is exactly 0 at the floor interface of all 220509 nodes; 1954 nodes at 100 m, 2266 at 1000 m"
+        }
+      ]
+    },
+    {
+      "id": "F85",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Soil layer thickness is for the layers of HTESSEL, not of the soil profiles",
+      "detail": "slthick held the 4 soil layers of OpenIFS, but tsl, mrsol, mrsll and mrsfl on soil layers come from LPJ-GUESS, which has 15 layers of 0.1 m (soil.h: NSOILLAYER, Dz_soil). It now has those 15 layers. Published files were repaired with repair_fx.py.",
+      "products": [
+        "land.slthick.ti-sl-hxy-lnd.fx.glb"
+      ],
+      "action": "lpj_guess_soil_layers",
+      "evidence": [
+        {
+          "check": "historical (2026-12-30)",
+          "detail": "slthick has 4 layers, the eight daily and monthly profiles on soil layers have 15"
+        }
+      ]
+    },
+    {
+      "id": "F86",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Snow depth on sea ice counts bare ice as snow of 0 m",
+      "detail": "The request asks for snd as a mean where snow (for snow on sea ice only). Days with at most 1 mm of snow, the limit of sisnconc and of the FESOM surface albedo, no longer count: they are missing in the daily product and have no weight in the monthly one. Published files were repaired with repair_snd.py.",
+      "products": [
+        "seaIce.snd.tavg-u-hxy-sn.day.glb",
+        "seaIce.snd.tavg-u-hxy-sn.mon.glb"
+      ],
+      "action": "where_snow",
+      "evidence": [
+        {
+          "check": "historical June 1990 (2026-12-30)",
+          "detail": "8 % of the cells with snow change by more than 0.1 m"
+        }
+      ]
     }
   ],
   "compatible_profiles": {

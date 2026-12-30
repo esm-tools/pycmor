@@ -491,29 +491,33 @@ def compute_deptho(data, rule):
     """
     Compute ocean bathymetry (sea floor depth) from FESOM mesh.
 
-    Uses mesh depth levels and the number of active levels per cell
-    to determine the bottom depth at each horizontal location.
+    The sea floor is the lower interface of the deepest wet layer, not its
+    midpoint: ``depth`` in mesh.nc holds the layer midpoints, which put the
+    floor half a layer too high (85 m on average). For both meshes in use the
+    result equals ``zbar_n_bottom`` of fesom.mesh.diag.nc at every node.
 
-    Input: xr.Dataset (mesh file with 'depth' and 'depth_lev')
+    Input: xr.Dataset (mesh file with 'depth_bnds', the N+1 layer interfaces, and 'depth_lev')
     Output: xr.DataArray (2D field of bottom depth)
     """
-    if "depth_lev" in data and "depth" in data:
-        # depth_lev = number of active vertical levels per cell
-        # depth = 1D array of level depths
-        depth = data["depth"].values
-        last_wet = _last_wet_level(data["depth_lev"].values, rule)
-        # Bottom depth = depth at the last active level
-        bottom_depth = np.array([depth[min(int(nl), len(depth) - 1)] for nl in last_wet])
+    if "depth_lev" in data and "depth_bnds" in data:
+        interfaces = np.abs(data["depth_bnds"].values)
+        floor = _last_wet_level(data["depth_lev"].values, rule) + 1
+        if interfaces.ndim != 1 or floor.min() < 1 or floor.max() >= interfaces.size:
+            raise ValueError("depth_lev points outside the layer interfaces")
+        # only as deep as the mesh goes: the last value in the DARS2 mesh.nc is no interface (70 m below 6250 m)
+        if np.any(np.diff(interfaces[: floor.max() + 1]) <= 0):
+            raise ValueError("depth_bnds must hold the N+1 layer interfaces, increasing downward")
         result = xr.DataArray(
-            bottom_depth,
+            interfaces[floor],
             dims=data["depth_lev"].dims,
             attrs={"units": "m", "standard_name": "sea_floor_depth_below_geoid"},
         )
     elif "zbar_n_bottom" in data:
         # Alternative: fesom.mesh.diag.nc provides this directly
-        result = data["zbar_n_bottom"]
+        result = abs(data["zbar_n_bottom"])
+        result.attrs = {"units": "m", "standard_name": "sea_floor_depth_below_geoid"}
     else:
-        raise ValueError("Mesh file must contain 'depth'+'depth_lev' or 'zbar_n_bottom'")
+        raise ValueError("Mesh file must contain 'depth_bnds'+'depth_lev' or 'zbar_n_bottom'")
     result.name = rule.model_variable
     return result
 
@@ -4501,10 +4505,12 @@ def compute_areacella(data, rule):
 
 def compute_slthick(data, rule):
     """
-    Generate HTESSEL soil layer thicknesses on the model grid.
+    Generate the soil layer thicknesses of LPJ-GUESS on the model grid.
 
-    IFS HTESSEL has 4 soil layers with fixed interfaces at 0, 7, 28, 100 and
-    289 cm, so the thicknesses are 0.07, 0.21, 0.72 and 1.89 m.
+    ``slthick`` describes the layers of the soil profiles we deliver (tsl,
+    mrsol, mrsll, mrsfl). Those come from LPJ-GUESS, which has 15 layers of
+    0.1 m. Until 2026-12-30 this held the 4 layers of HTESSEL (interfaces at
+    0, 7, 28, 100 and 289 cm), which no delivered profile is on.
 
     ``slthick`` is branded ``ti-sl-hxy-lnd``: a horizontal field on the land
     grid, not a profile. cli114 shipped ``slthick(sdepth)``, a bare 1-D array
@@ -4515,13 +4521,14 @@ def compute_slthick(data, rule):
     optional: the same is true of ``thkcello`` and the request asks for it
     there too. Broadcast across the input's horizontal dimension and take the
     depth coordinate from the layer midpoints, with the true interfaces as
-    bounds rather than letting them be interpolated from midpoints, which for
-    layers this uneven would be wrong.
+    bounds.
 
     Primary input (data) supplies the grid; its values are not used.
     """
-    interfaces = np.array([0.0, 0.07, 0.28, 1.00, 2.89])
-    thicknesses = np.diff(interfaces)
+    # NSOILLAYER = 15 and Dz_soil = 100 mm in LPJ-GUESS; divided, not summed,
+    # so that the interfaces are the same numbers as in the tsl files.
+    interfaces = np.arange(16) / 10
+    thicknesses = np.full(15, 0.1)
     depth = 0.5 * (interfaces[:-1] + interfaces[1:])
     depth_bnds = np.stack([interfaces[:-1], interfaces[1:]], axis=-1)
 
@@ -9276,8 +9283,25 @@ def ice_area_weighted_time_mean(data, rule):
     result = result.assign_coords(time=total["time"])
     result["time"].encoding = total["time"].encoding
     result.attrs = data.attrs.copy()
-    result.attrs["processing_note"] = "time mean weighted by the daily sea-ice area fraction, sum(A*x)/sum(A)"
+    note = "time mean weighted by the daily sea-ice area fraction, sum(A*x)/sum(A)"
+    if rule.get("snow_cover_threshold") is not None:  # after mask_snow_free
+        note += f", over the days with more than {float(rule.get('snow_cover_threshold'))} m of snow"
+    result.attrs["processing_note"] = note
     result.name = data.name
+    return result
+
+
+def mask_snow_free(data, rule):
+    """Snow thickness only where there is snow on the ice; missing elsewhere.
+
+    CMIP7 asks for snd as a mean "where snow (for snow on sea ice only)", so
+    samples of bare ice do not count. FESOM snow counts from 1 mm, the limit
+    of its surface albedo and of sisnconc (``snow_cover_threshold``, m).
+    """
+    threshold = float(rule.get("snow_cover_threshold", 0.001))
+    result = data.where(data > threshold)
+    note = f"missing where there is at most {threshold} m of snow"
+    result.attrs, result.name = dict(data.attrs, processing_note=note), data.name
     return result
 
 

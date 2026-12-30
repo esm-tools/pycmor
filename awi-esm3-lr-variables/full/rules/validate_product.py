@@ -227,6 +227,11 @@ def sample_nc(rule, year, month, horizontal_indices, level, day=None):
         assert 0<k<len(z), 'Target depth outside source levels'
         w=(target-z[k-1])/(z[k]-z[k-1])
         return [(k-1,1.-w),(k,w)]
+    # Interface levels that do not count: REcoM writes 0 at the sea floor of the node.
+    floor=None
+    if rule.get('lr_missing_at_sea_floor'):
+        with netCDF4.Dataset(rule['grid_file']) as mesh:
+            floor=int(mesh['depth_lev'][horizontal_indices['nod2']])
     terms=rule.get('lr_terms') or [dict(files=paths,variable=rule['model_variable'],coefficient=rule.get('lr_scale',1))]
     if rule.get('vector_partner_pattern'):
         own=one(paths,rule['model_variable'],1.)
@@ -237,9 +242,10 @@ def sample_nc(rule, year, month, horizontal_indices, level, day=None):
         east,north=geographic_vector(u,v,lon,lat,[rule[k] for k in ('alpha_euler','beta_euler','gamma_euler')])
         value=(east if rule['vector_component']=='x' else north)*rule.get('lr_scale',1)+rule.get('lr_offset',0)
     elif rule.get('lr_target_depth') is not None:
-        value=sum(w*one(t['files'],t['variable'],t['coefficient'],k)
-                  for t in terms for k,w in depth_weights(t['files'],t['variable']))
+        weights=[(t,k,w) for t in terms for k,w in depth_weights(t['files'],t['variable'])]
+        value=sum(w*one(t['files'],t['variable'],t['coefficient'],k) for t,k,w in weights)
         value=value+(0 if rule.get('lr_terms') else rule.get('lr_offset',0))
+        if floor in [k for _,k,_ in weights]:value=np.ma.masked
     elif rule.get('lr_weighted_depth') is not None:
         limit = rule['lr_weighted_depth']
         with netCDF4.Dataset(rule['grid_file']) as grid:
@@ -260,6 +266,7 @@ def sample_nc(rule, year, month, horizontal_indices, level, day=None):
     elif rule.get('lr_interface_midpoints'):
         value=(one(paths,rule['model_variable'],1.,level)+one(paths,rule['model_variable'],1.,level+1))*0.5
         value=value*rule.get('lr_scale',1)+rule.get('lr_offset',0)
+        if floor==level+1:value=np.ma.masked
     elif rule.get('lr_terms'):
         value=sum(one(t['files'],t['variable'],t['coefficient']) for t in rule['lr_terms'])
     else:

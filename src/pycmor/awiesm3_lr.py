@@ -124,6 +124,8 @@ def transform(data, rule):
     if expected and data.attrs.get("units") != expected:
         raise ValueError(f'{rule.name}: expected {expected}, got {data.attrs.get("units")}')
     attrs = dict(data.attrs)
+    if rule.get("lr_missing_at_sea_floor", False):
+        data = missing_at_sea_floor(data, rule)
     if rule.get("lr_interface_midpoints", False):
         with xr.open_dataset(rule.grid_file, decode_times=False) as mesh:
             centers = mesh.depth.values
@@ -165,6 +167,27 @@ def transform(data, rule):
     if "pressure_levels" in data.coords:
         data["pressure_levels"].attrs.update(standard_name="air_pressure", positive="down", axis="Z")
     return data
+
+
+def missing_at_sea_floor(data, rule):
+    """Set an interface flux to missing at the sea floor of each node.
+
+    REcoM writes 0 there: what arrives at the floor goes to the benthos and is
+    written to bflxC, bflxN, bflxSi and bflxCalc. That 0 is not a sinking flux
+    and must not enter a layer midpoint or an interpolation to a fixed depth.
+    A cavity roof also has 0, which is right, because nothing sinks out of the ice.
+    """
+    with xr.open_dataset(rule.grid_file, decode_times=False) as mesh:
+        floor = mesh.depth_lev.values.astype(int)  # CORE3: number of wet layers = index of the floor interface
+        edges = mesh.depth_bnds.values
+    dim = next((d for d in data.dims if d in ("nz1", "nz", "lev", "depth")), None)
+    if dim is None or data.sizes[dim] != len(edges) or not np.allclose(data[dim], edges, rtol=0, atol=1e-4):
+        raise ValueError("Sea-floor masking needs a field on all N+1 CORE3 interfaces")
+    horizontal = [d for d in data.dims if d not in ("time", dim)]
+    if len(horizontal) != 1 or data.sizes[horizontal[0]] != floor.size:
+        raise ValueError("Sea-floor masking needs one value per CORE3 node")
+    level = xr.DataArray(np.arange(len(edges)), dims=dim)
+    return data.where(level != xr.DataArray(floor, dims=horizontal[0]))
 
 
 def exact_vertical_bounds(data, rule):

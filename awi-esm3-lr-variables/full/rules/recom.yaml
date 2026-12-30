@@ -933,6 +933,7 @@ rules:
     pattern: expC\.fesom\.\d{4}\.nc$
   lr_interface_midpoints: true
   lr_exact_ocean_depth: true
+  lr_missing_at_sea_floor: true
   comment: REcoM CMIP7 diagnostic (recom_cmip7_diags), downward sinking POC flux written on the 48 layer
     interfaces; the olevel product is the mean of the two interfaces of each layer.
 - name: expc_100m
@@ -946,6 +947,7 @@ rules:
     pattern: expC\.fesom\.\d{4}\.nc$
   pipelines: [lr_target_depth]
   lr_target_depth: 100.0
+  lr_missing_at_sea_floor: true
   comment: REcoM CMIP7 diagnostic (recom_cmip7_diags), downward sinking POC flux at the CORE3 layer interface
     at 100 m.
 - name: expc_1000m
@@ -959,6 +961,7 @@ rules:
     pattern: expC\.fesom\.\d{4}\.nc$
   pipelines: [lr_target_depth]
   lr_target_depth: 1000.0
+  lr_missing_at_sea_floor: true
   comment: REcoM CMIP7 diagnostic (recom_cmip7_diags), downward sinking POC flux. CORE3 has no interface
     at 1000 m; linear in depth between the 910 m and 1040 m interfaces.
 - name: expcalc
@@ -972,6 +975,7 @@ rules:
     pattern: expCalc\.fesom\.\d{4}\.nc$
   lr_interface_midpoints: true
   lr_exact_ocean_depth: true
+  lr_missing_at_sea_floor: true
   comment: REcoM CMIP7 diagnostic (recom_cmip7_diags), downward sinking calcite flux written on the 48 layer
     interfaces; the olevel product is the mean of the two interfaces of each layer.
 - name: expcalc_100m
@@ -985,6 +989,7 @@ rules:
     pattern: expCalc\.fesom\.\d{4}\.nc$
   pipelines: [lr_target_depth]
   lr_target_depth: 100.0
+  lr_missing_at_sea_floor: true
   comment: REcoM CMIP7 diagnostic (recom_cmip7_diags), downward sinking calcite flux at the CORE3 layer
     interface at 100 m.
 - name: expcalc_1000m
@@ -998,6 +1003,7 @@ rules:
     pattern: expCalc\.fesom\.\d{4}\.nc$
   pipelines: [lr_target_depth]
   lr_target_depth: 1000.0
+  lr_missing_at_sea_floor: true
   comment: REcoM CMIP7 diagnostic (recom_cmip7_diags), downward sinking calcite flux. CORE3 has no interface
     at 1000 m; linear in depth between the 910 m and 1040 m interfaces.
 - name: epn_100m
@@ -1011,6 +1017,7 @@ rules:
     pattern: expN\.fesom\.\d{4}\.nc$
   pipelines: [lr_target_depth]
   lr_target_depth: 100.0
+  lr_missing_at_sea_floor: true
   comment: REcoM CMIP7 diagnostic (recom_cmip7_diags), downward sinking PON flux at the CORE3 layer interface
     at 100 m.
 - name: epsi_100m
@@ -1024,6 +1031,7 @@ rules:
     pattern: expSi\.fesom\.\d{4}\.nc$
   pipelines: [lr_target_depth]
   lr_target_depth: 100.0
+  lr_missing_at_sea_floor: true
   comment: REcoM CMIP7 diagnostic (recom_cmip7_diags), downward sinking biogenic silica flux at the CORE3
     layer interface at 100 m.
 - name: expcob_daily
