@@ -52,7 +52,7 @@ class LaneTests(TestCase):
         (self.campaign / 'tasks.json').write_text(json.dumps(TASKS))
         with patch.object(f, 'batch', side_effect=lambda *a, **k: '100'), \
                 patch.object(f, 'queued_elements', return_value=0):
-            f.submit_workers(self.campaign, CONFIG)
+            f.submit_workers(self.campaign, dict(CONFIG, submit_lock=str(self.campaign / 'submit.lock')))
         layout = f.read(self.campaign / 'worker_batches.json')
         self.assertEqual([(a['memory'], a['lanes']) for a in layout['arrays']], [('24G', 1), ('16G', 3)])
 

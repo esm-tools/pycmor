@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
+import time
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -35,7 +37,7 @@ class SubmitRoomTests(TestCase):
                              side_effect=lambda tasks, *a, **k: [([i], 1.0) for i in range(len(tasks))]), \
                 patch.dict('os.environ', {}, clear=False) as env:
             env.pop('ESM_ACCOUNT', None)
-            result = f.submit_workers(campaign, CONFIG, retry=retry)
+            result = f.submit_workers(campaign, dict(CONFIG, submit_lock=str(campaign / 'submit.lock')), retry=retry)
         return calls, campaign, result
 
     def test_all_jobs_go_to_the_launch_account_while_it_has_room(self):
@@ -75,6 +77,46 @@ class SubmitRoomTests(TestCase):
     def test_an_array_above_the_limit_is_an_error(self):
         with patch.dict(CONFIG, submit_limit=15), self.assertRaisesRegex(ValueError, 'batch_products'):
             self.submit(dict(a1=0, a2=0, a3=0))
+
+    def test_spans_that_submit_together_do_not_count_the_same_room(self):
+        """Five 1pctCO2 decades passed their gates in one second (2026-12-30) and all exceeded the limit."""
+        with TemporaryDirectory() as tmp:
+            config = dict(CONFIG, accounts=[], submit_limit=30, submit_lock=str(Path(tmp) / 'submit.lock'))
+            queued, results = [], []
+
+            def count(account):
+                room = len(queued)
+                time.sleep(0.2)  # the other span would count the same room here
+                return room
+
+            def batch(config, command, logfile, name, extra=(), memory=None, cpus=1, account=None):
+                first, last = next((e[8:].split('%')[0].split('-') for e in extra if e.startswith('--array=')), (0, 0))
+                queued.extend([name] * (int(last) - int(first) + 1))
+                return str(100 + len(queued))
+            spans = [Path(tmp) / str(i) for i in range(2)]
+            for span in spans:
+                span.mkdir()
+                (span / 'tasks.json').write_text(json.dumps(TASKS))
+            with patch.object(f, 'batch', side_effect=batch), patch.object(f, 'queued_elements', side_effect=count), \
+                    patch.object(f, 'plan_task_batches',
+                                 side_effect=lambda tasks, *a, **k: [([i], 1.0) for i in range(len(tasks))]), \
+                    patch.dict('os.environ', {}, clear=False) as env:
+                env.pop('ESM_ACCOUNT', None)
+                threads = [Thread(target=lambda s=s: results.append(f.submit_workers(s, config))) for s in spans]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+            # Room for 20: one span takes 13, the other waits instead of adding its own 13.
+            self.assertEqual(results, [0, 0])
+            self.assertEqual(sorted((s / 'submission.json').exists() for s in spans), [False, True])
+            self.assertEqual(sorted((s / 'submission_wait.json').exists() for s in spans), [False, True])
+            self.assertEqual(len(queued), 14)
+
+    def test_the_lock_is_shared_by_all_campaigns_of_the_user(self):
+        with TemporaryDirectory() as home, patch.dict('os.environ', HOME=home):
+            with f.submission_lock({}):
+                self.assertTrue((Path(home) / '.cache/pycmor-submit.lock').exists())
 
     def test_no_room_even_for_a_retry_is_an_error(self):
         with self.assertRaisesRegex(ValueError, 'No account has room'):

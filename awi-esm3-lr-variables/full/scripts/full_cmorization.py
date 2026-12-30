@@ -2586,6 +2586,22 @@ SUBMIT_LIMIT = 1000
 SUBMIT_MARGIN = 10
 
 
+@contextlib.contextmanager
+def submission_lock(config):
+    """Hold the lock that all spans of this user share while they count free job slots and submit.
+
+    Spans that finish their validation together would otherwise count the same
+    free slots and exceed the limit half way through their arrays. The file is
+    ``submit_lock`` of the config, by default one in the home directory: the
+    limit counts per user, not per campaign.
+    """
+    path = Path(config.get('submit_lock') or '~/.cache/pycmor-submit.lock').expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def queued_elements(account):
     """Jobs and array elements this user has queued or running on ``account``."""
     command = ['squeue', '-h', '-r', '-u', os.environ.get('USER', ''), '-A', account, '-o', '%i']
@@ -2627,7 +2643,8 @@ def submit_workers(campaign, config, retry=False):
     Every array and the report job get an account with room before the first
     is submitted: an array rejected after its siblings went in used to leave
     the span half submitted with no marker. Without room on any account a
-    small job tries again ``submit_retry_minutes`` later (default 30).
+    small job tries again ``submit_retry_minutes`` later (default 30). The
+    room is counted and used under ``submission_lock``, one span at a time.
     """
     marker=campaign/'submission.json'
     with (campaign/'.submit.lock').open('a') as lock:
@@ -2656,35 +2673,36 @@ def submit_workers(campaign, config, retry=False):
         driver = (Path(config['repo'])/'awi-esm3-lr-variables/full/scripts/full_cmorization.py'
                   if config.get('use_checkout_code') else campaign/'reproduce/full_cmorization.py')
         sizes=[last-first+1 for _,first,last in arrays]+[1]
-        placement,room=place_jobs(sizes,config)
-        if placement is None:
-            account=next((a for a,n in room.items() if n>=1),None)
-            if account is None:
-                raise ValueError(f'No account has room for {sum(sizes)} jobs or a retry: {room}')
-            minutes=config.get('submit_retry_minutes',30)
-            cmd=shlex.join([config['python'],str(driver),'--submit-workers',str(campaign)])
-            job=batch(config,cmd,campaign/'logs/submit-%j.log','cmor-submit',[f'--begin=now+{minutes}minutes'],
-                      account=account,**light_job(config))
-            write(campaign/'submission_wait.json',dict(retry=job,account=account,arrays=sizes[:-1],
-                                                      room=room,checked=stamp()))
-            print(f'No account has room for arrays of {sizes[:-1]} elements ({room}); retry job {job} in {minutes} min',
-                  flush=True)
-            return 0
-        cmd=shlex.join([config['python'],str(driver),'--worker',str(campaign),'--shards',str(shards),*extra])
-        jobs=[batch(config,cmd,campaign/'logs/worker-%A_%a.log','cmor-full',
-                    [f'--array={first}-{last}%{config["concurrency"]}'],memory=memory,account=account)
-              for (memory,first,last),account in zip(arrays,placement)]
-        job=':'.join(jobs)
-        # Record the worker submission even if report-job submission fails.
-        write(marker,dict(workers=job,report=None,submitted=stamp(),
-                          worker_arrays=[dict(job=j,memory=m,first=a,last=b,account=acc)
-                                         for j,(m,a,b),acc in zip(jobs,arrays,placement)]))
-        cmd=shlex.join([config['python'],str(driver),'--report',str(campaign)])
-        rep=batch(config,cmd,campaign/'logs/report-%j.log','cmor-report',
-                  [f'--dependency=afterany:{job}',
-                   *(['--mail-type=FAIL',f"--mail-user={config['mail']}"] if config.get('mail') else [])],
-                  account=placement[-1],**light_job(config))
-        write(marker,dict(read(marker),report=rep))
+        with submission_lock(config):
+            placement,room=place_jobs(sizes,config)
+            if placement is None:
+                account=next((a for a,n in room.items() if n>=1),None)
+                if account is None:
+                    raise ValueError(f'No account has room for {sum(sizes)} jobs or a retry: {room}')
+                minutes=config.get('submit_retry_minutes',30)
+                cmd=shlex.join([config['python'],str(driver),'--submit-workers',str(campaign)])
+                job=batch(config,cmd,campaign/'logs/submit-%j.log','cmor-submit',[f'--begin=now+{minutes}minutes'],
+                          account=account,**light_job(config))
+                write(campaign/'submission_wait.json',dict(retry=job,account=account,arrays=sizes[:-1],
+                                                          room=room,checked=stamp()))
+                print(f'No account has room for arrays of {sizes[:-1]} elements ({room}); retry job {job} in {minutes} min',
+                      flush=True)
+                return 0
+            cmd=shlex.join([config['python'],str(driver),'--worker',str(campaign),'--shards',str(shards),*extra])
+            jobs=[batch(config,cmd,campaign/'logs/worker-%A_%a.log','cmor-full',
+                        [f'--array={first}-{last}%{config["concurrency"]}'],memory=memory,account=account)
+                  for (memory,first,last),account in zip(arrays,placement)]
+            job=':'.join(jobs)
+            # Record the worker submission even if report-job submission fails.
+            write(marker,dict(workers=job,report=None,submitted=stamp(),
+                              worker_arrays=[dict(job=j,memory=m,first=a,last=b,account=acc)
+                                             for j,(m,a,b),acc in zip(jobs,arrays,placement)]))
+            cmd=shlex.join([config['python'],str(driver),'--report',str(campaign)])
+            rep=batch(config,cmd,campaign/'logs/report-%j.log','cmor-report',
+                      [f'--dependency=afterany:{job}',
+                       *(['--mail-type=FAIL',f"--mail-user={config['mail']}"] if config.get('mail') else [])],
+                      account=placement[-1],**light_job(config))
+            write(marker,dict(read(marker),report=rep))
         print(f'Workers {job}; report {rep}; results {campaign}',flush=True)
         return 0
 

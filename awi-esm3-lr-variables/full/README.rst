@@ -87,7 +87,9 @@ gate submits the conversion it gives every array and the report job an
 account with room, trying the launch account first and then ``accounts`` in
 order, so a span is never half submitted. When none has room, a small
 ``cmor-submit`` job tries again after ``submit_retry_minutes`` (default 30)
-and ``submission_wait.json`` records the room it found. Several decades in
+and ``submission_wait.json`` records the room it found. Spans count the room
+and submit one at a time: they share a lock file, ``submit_lock``, by default
+``~/.cache/pycmor-submit.lock``, because the limit counts per user. Several decades in
 flight at once need either more accounts or fewer, longer array tasks
 (``batch_products``).
 

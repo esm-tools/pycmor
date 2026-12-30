@@ -347,19 +347,21 @@ def submit(campaign, compounds=None, full_after_pass=False):
             command = shlex.join([config['python'], str(driver),
                                   'worker', str(campaign)])
             specs = [(config.get('memory'), ','.join(str(i) for i, _ in selected) + f'%{config["concurrency"]}')]
-        job = ':'.join(f.batch(config, command, dest / 'logs/test-%A_%a.log', 'cmor-validate',
-                               [f'--array={spec}'], memory=memory) for memory, spec in specs)
-        submission = dict(workers=job, gate=None, full_after_pass=full_after_pass,
-                          required=[t['key'] for _, t in selected], submitted=f.stamp())
-        if batches is not None:
-            submission['batches'] = len(batches['groups'])
-        f.write(marker, submission)
-        command = shlex.join([config['python'], str(driver),
-                              'gate', str(campaign)])
-        gate_job = f.batch(config, command, dest / 'logs/gate-%j.log', 'cmor-validation-gate',
-                           [f'--dependency=afterany:{job}'], **f.light_job(config))
-        submission['gate'] = gate_job
-        f.write(marker, submission)
+        # Not between the count and the arrays of a span that is submitting its conversion.
+        with f.submission_lock(config):
+            job = ':'.join(f.batch(config, command, dest / 'logs/test-%A_%a.log', 'cmor-validate',
+                                   [f'--array={spec}'], memory=memory) for memory, spec in specs)
+            submission = dict(workers=job, gate=None, full_after_pass=full_after_pass,
+                              required=[t['key'] for _, t in selected], submitted=f.stamp())
+            if batches is not None:
+                submission['batches'] = len(batches['groups'])
+            f.write(marker, submission)
+            command = shlex.join([config['python'], str(driver),
+                                  'gate', str(campaign)])
+            gate_job = f.batch(config, command, dest / 'logs/gate-%j.log', 'cmor-validation-gate',
+                               [f'--dependency=afterany:{job}'], **f.light_job(config))
+            submission['gate'] = gate_job
+            f.write(marker, submission)
         print(json.dumps(submission, indent=2), flush=True)
 
 

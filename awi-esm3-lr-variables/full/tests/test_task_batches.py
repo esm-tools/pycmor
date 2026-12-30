@@ -185,7 +185,8 @@ class SubmissionTests(unittest.TestCase):
             with self.subTest(size=size):
                 for name in ("submission.json", "batches.json"):
                     (dest / name).unlink(missing_ok=True)
-                f.write(dest / "manifest.json", dict(selected=selected, config=dict(self.config, batch_products=size)))
+                config = dict(self.config, batch_products=size, submit_lock=str(self.campaign / "submit.lock"))
+                f.write(dest / "manifest.json", dict(selected=selected, config=config))
                 with patch.object(r, "verify"), patch.object(f, "batch", side_effect=["201", "202"]) as submit:
                     r.submit(self.campaign, full_after_pass=True)
                 _, command, _, _, extra = submit.call_args_list[0].args

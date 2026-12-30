@@ -72,7 +72,7 @@ class ProductMemoryTests(TestCase):
             with patch.object(f, 'batch', side_effect=batch), patch.object(f, 'plan_task_batches',
                     side_effect=lambda tasks, *a, **k: [([i], 1.0) for i in range(len(tasks))]), \
                     patch.object(f, 'queued_elements', return_value=0), patch.dict('os.environ', ESM_ACCOUNT='a1'):
-                f.submit_workers(campaign, CONFIG)
+                f.submit_workers(campaign, dict(CONFIG, submit_lock=str(campaign / 'submit.lock')))
             workers = [c for c in calls if c[0] == 'cmor-full']
             self.assertEqual([m for _, m, _ in workers], ['48G', '24G', '16G', '8G'])
             self.assertEqual(workers[0][2], ['--array=0-0%24'])
