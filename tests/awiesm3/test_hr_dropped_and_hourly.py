@@ -55,6 +55,7 @@ NOT_DELIVERED = [
     "land.nppRoot.tavg-u-hxy-lnd.mon.glb",
     "land.nppStem.tavg-u-hxy-lnd.mon.glb",
     "land.nppOther.tavg-u-hxy-lnd.mon.glb",
+    "ocean.difmxylo.tavg-ol-hxy-sea.yr.glb",
 ]
 
 

@@ -264,8 +264,8 @@ thkcello, masscello).
   Rule written: direct mapping from Kv.fesom (same Kv for heat and salt in FESOM)
 - [x] **difvso** — Vertical Salt Diffusivity (`m2 s-1`, yr, 3D)
   Rule written: direct mapping from Kv.fesom (same as difvho)
-- [x] **difmxylo** — Momentum XY Laplacian Diffusivity (`m2 s-1`, yr, 3D)
-  Rule written: direct mapping from Av.fesom
+- [ ] **difmxylo** — Momentum XY Laplacian Diffusivity (`m2 s-1`, yr, 3D)
+  Not delivered: Av is the vertical viscosity, FESOM writes no horizontal one
 - [ ] **difmxybo** — Momentum XY Biharmonic Diffusivity (`m4 s-1`, yr, 3D)
   BLOCKED: FESOM doesn't output biharmonic coefficient separately
 - [ ] **diftrelo** — Tracer Epineutral Laplacian Diffusivity (`m2 s-1`, yr, 3D)
@@ -336,7 +336,7 @@ thkcello, masscello).
 | **volcello** (dec) | `ocean.volcello.tavg-ol-hxy-sea.dec.glb` | ✅ | `volcello_time_pipeline` | hnode × cell_area |
 | **difvho** | `ocean.difvho.tavg-ol-hxy-sea.yr.glb` | ✅ | DefaultPipeline | from `Kv.fesom` |
 | **difvso** | `ocean.difvso.tavg-ol-hxy-sea.yr.glb` | ✅ | DefaultPipeline | from `Kv.fesom` |
-| **difmxylo** | `ocean.difmxylo.tavg-ol-hxy-sea.yr.glb` | ✅ | DefaultPipeline | from `Av.fesom` |
+| **difmxylo** | `ocean.difmxylo.tavg-ol-hxy-sea.yr.glb` | ❌ | not delivered | Av is the vertical viscosity |
 | **thetao** (dec) | `ocean.thetao.tavg-ol-hxy-sea.dec.glb` | ✅ | DefaultPipeline | |
 | **so** (dec) | `ocean.so.tavg-ol-hxy-sea.dec.glb` | ✅ | DefaultPipeline | |
 | **tauuo** (dec) | `ocean.tauuo.tavg-u-hxy-sea.dec.glb` | ✅ | DefaultPipeline | |

@@ -675,7 +675,7 @@
 | `ocean.chcint.tavg-op4-hxy-sea.mon.glb` | ❌ | FESOM uses potential temperature, not conservative temperature | lrcs |
 | `ocean.deptho.ti-u-hxy-sea.fx.glb` | ✅ |  | cap7 core |
 | `ocean.difmxybo.tavg-ol-hxy-sea.yr.glb` | ❌ | Biharmonic diffusivity coefficient not output separately in FESOM | lrcs |
-| `ocean.difmxylo.tavg-ol-hxy-sea.yr.glb` | ✅ |  | lrcs |
+| `ocean.difmxylo.tavg-ol-hxy-sea.yr.glb` | ❌ | Av is the vertical viscosity; FESOM writes no horizontal viscosity | lrcs |
 | `ocean.diftrblo.tavg-ol-hxy-sea.yr.glb` | ❌ | Requires fer_gm=.true. (GM diffusivity fer_K not output in current config) | lrcs |
 | `ocean.diftrelo.tavg-ol-hxy-sea.yr.glb` | ❌ | Requires fer_gm=.true. (GM diffusivity fer_K not output in current config) | lrcs |
 | `ocean.difvho.tavg-ol-hxy-sea.yr.glb` | ✅ |  | lrcs |

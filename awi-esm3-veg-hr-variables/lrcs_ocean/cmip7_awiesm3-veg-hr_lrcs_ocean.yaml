@@ -1040,17 +1040,8 @@ rules:
     model_variable: Kv
     lazy_write: true
 
-  # difmxylo — momentum XY Laplacian diffusivity (Av from namelist.io)
-  - name: difmxylo
-    grid_label: g132
-    grid_cell_measures: {area: areacello}  # areacello_elem in core_ocean; no volcello on g132
-    grid: "FESOM 2.7 DARS unstructured mesh, element (triangle) centres (6229020 elements)"
-    inputs:
-      - path: *dp
-        pattern: Av\.fesom\.\d{4}\.nc
-    compound_name: ocean.difmxylo.tavg-ol-hxy-sea.yr.glb
-    model_variable: Av
-    lazy_write: true
+  # difmxylo is not delivered (Jan, 2026-12-30): CMIP7 wants the lateral viscosity of the
+  # momentum equations. Av is the vertical one, and FESOM writes no horizontal viscosity.
 
   # ============================================================
   # DECADAL: 10-year averages of existing variables
