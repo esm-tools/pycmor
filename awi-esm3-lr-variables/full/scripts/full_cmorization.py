@@ -848,7 +848,7 @@ def new_doc(doc, config, year, compound):
     return doc
 
 
-AIR_LEVELS = re.compile(r'^(tavg|tpt)-(p\d+[a-z]*|\d+hPa)-hxy-air$')
+AIR_LEVELS = re.compile(r'^(tavg|tclm|tpt)-(p\d+[a-z]*|\d+hPa)-hxy-air$')
 POINT_SURFACE_PRESSURE = {'1hr': 'atmos_1h_pt_sp', '3hr': 'atmos_3h_pt_sp', '6hr': 'atmos_6h_pt_sp'}
 REGULAR_MEAN_SURFACE_PRESSURE = {'day': 'atm_remapped_1d_sp', 'mon': 'atm_remapped_1m_sp'}
 
@@ -859,7 +859,8 @@ def below_surface_stream(rule, doc):
     Returns ``(stream, point)`` or None for every other product. Snapshots take
     the instantaneous stream of their own frequency; means on the regular grid
     its remapped mean of the same frequency, means on the native grid the
-    hourly mean. Climatologies (tclm) are not masked here.
+    hourly mean. Climatologies (tclm) take the remapped monthly means of every
+    year in their window.
     """
     _, _, branding, frequency, _ = rule['compound_name'].split('.')
     if not AIR_LEVELS.match(branding):
@@ -870,7 +871,10 @@ def below_surface_stream(rule, doc):
         return POINT_SURFACE_PRESSURE[frequency], True
     if frequency not in ('day', 'mon'):
         raise ValueError(f'UNRESOLVED_SURFACE_MASK: no surface mean for {frequency}')
-    if rule.get('grid_label', doc['inherit'].get('grid_label')) == 'g271':
+    grid_label = rule.get('grid_label', doc['inherit'].get('grid_label'))
+    if branding.startswith('tclm') and (frequency, grid_label) != ('mon', 'g271'):
+        raise ValueError(f'UNRESOLVED_SURFACE_MASK: no surface climatology for {frequency} on {grid_label}')
+    if grid_label == 'g271':
         return REGULAR_MEAN_SURFACE_PRESSURE[frequency], False
     return 'atmos_1h_sfc_sp', False
 
@@ -931,9 +935,15 @@ def install_review_steps(doc, year, experiment, period, full_grid, campaign, con
     below = below_surface_stream(rule, doc)
     if below:
         stream, point = below
-        rule['surface_pressure_file'] = land._check_file(source/f'{stream}_{year}-{year}.nc')
-        rule['surface_pressure_point'] = point
-        files.append(rule['surface_pressure_file'])
+        if rule['compound_name'].split('.')[2].startswith('tclm'):
+            first, last = rule['climatology_window']
+            rule['surface_pressure_files'] = [land._check_file(source/f'{stream}_{y}-{y}.nc')
+                                              for y in range(first, last + 1)]
+            files += rule['surface_pressure_files']
+        else:
+            rule['surface_pressure_file'] = land._check_file(source/f'{stream}_{year}-{year}.nc')
+            rule['surface_pressure_point'] = point
+            files.append(rule['surface_pressure_file'])
         steps.append(f'script://{reproduce/"extra_steps.py"}:mask_below_surface')
     if rule.get('lr_remove_global_area_mean'):
         grid_file = rule.get('grid_file', doc['inherit'].get('grid_file'))

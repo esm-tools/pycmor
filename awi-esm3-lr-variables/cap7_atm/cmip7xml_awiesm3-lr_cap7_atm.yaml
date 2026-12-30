@@ -252,6 +252,27 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # phalf of each month: the monthly mean of ps, then a_k + b_k*ps (linear in
+  # ps, so this is the monthly mean of phalf).
+  - name: phalf_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - pycmor.std_lib.generic.get_variable
+      - pycmor.std_lib.timeaverage.timeavg
+      - script://$PYCMOR_HOME/examples/custom_steps.py:oifs_half_level_pressure
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - script://$PYCMOR_HOME/examples/custom_steps.py:add_hybrid_sigma_coordinate
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # Tendencies from the OpenIFS pextra budget fields: sum of the rule's
   # pextra_terms divided by the model step (oifs_pextra_tendency).
   - name: tendency_pipeline
@@ -988,6 +1009,20 @@ rules:
     compound_name: atmos.phalf.tclm-alh-hxy-u.mon.glb
     model_variable: sp
     climatology_point_stream: true
+    lazy_write: true
+
+  # Half-level pressure of each month, from the hourly mean ps.
+  - name: phalf_tavg_mon
+    ps_path: *dp
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
+    ps_variable: sp
+    pipelines:
+      - phalf_pipeline
+    inputs:
+      - path: *dp
+        pattern: atmos_1h_sfc_sp_.*\.nc
+    compound_name: atmos.phalf.tavg-alh-hxy-u.mon.glb
+    model_variable: sp
     lazy_write: true
 
   # ============================================================

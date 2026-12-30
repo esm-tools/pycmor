@@ -85,6 +85,26 @@ class MaskBelowSurfaceTests(unittest.TestCase):
             EXTRA.mask_below_surface(field(times), rule)
 
 
+    def test_climatology_uses_the_mean_over_the_years_of_each_month(self):
+        paths = []
+        for year, low in ((2001, 98000.), (2002, 101000.)):
+            path = str(Path(self.tmp.name) / f'sp_{year}.nc')
+            sp = np.tile([[102000., 60000.]], (12, 1))
+            sp[0, 0] = low       # January of cell 0: 995 hPa in the mean of both years
+            sp[6, 0] = 100500.   # July: above 1000 hPa in both
+            start = (cftime.DatetimeGregorian(year, 1, 1) - cftime.DatetimeGregorian(2001, 1, 1)).days * 24
+            write_sp(path, start + np.arange(12) * 730. + 365., sp)
+            paths.append(path)
+        times = np.array([np.datetime64(f'2001-{m:02d}-01') for m in range(1, 13)], dtype='datetime64[ns]')
+        rule = Rule(surface_pressure_files=paths, compound_name='atmosChem.ch4.tclm-p19-hxy-air.mon.glb')
+        out = EXTRA.mask_below_surface(field(times), rule)
+        self.assertTrue(np.isnan(out.values[0, 0, 0]))
+        self.assertTrue(np.isfinite(out.values[1:, :, 0]).all())
+        self.assertTrue(np.isnan(out.values[:, :2, 1]).all())
+        np.testing.assert_array_equal(out.values[:, 2], field(times).values[:, 2])
+        with self.assertRaisesRegex(ValueError, 'months 1 to 12'):
+            EXTRA.mask_below_surface(field(times[:11]), rule)
+
     def test_pint_unit_names_are_pressure_too(self):
         # the prescribed ch4/n2o p19 levels come out of pint as 'pascal'
         hours = np.arange(0.5, 24., 1.)

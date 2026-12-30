@@ -87,12 +87,14 @@ class ExactLayerBoundsTests(unittest.TestCase):
             exact_vertical_bounds(w, Rule(lr_exact_ocean_depth=True,
                                           ocean_geometry_file=str(self.mesh_dir / 'fesom.mesh.diag.nc')))
 
-    def test_wmo_is_not_averaged_twice(self):
+    def test_wmo_lands_on_the_layers_once(self):
+        area = np.array([4e6, 3e6, 2e6, 1e6, 0.])[:, None] * [1., 1.]
+        diag = self.mesh_dir / 'area.nc'
+        xr.Dataset({'nod_area': (('nz', 'nod2'), area)}).to_netcdf(diag)
         w = xr.DataArray(np.array([[0., 2., 4., 6., 0.]]).T * [1, 1], dims=('nz1', 'nod2'), name='w')
-        rule = Rule(grid_file=str(self.mesh), transport_component='z', reference_density=1000.)
-        layers = CUSTOM.average_w_interfaces_to_midpoints(w, rule)
-        wmo = CUSTOM.compute_mass_transport(layers, rule)
-        np.testing.assert_allclose(wmo.values[:, 0], np.array([1., 3., 5., 3.]) * 1000. * 1e6)
+        rule = Rule(grid_file=str(self.mesh), volume_area_file=str(diag), reference_density=1000.)
+        wmo = CUSTOM.compute_vertical_mass_transport(w, rule)
+        np.testing.assert_allclose(wmo.values[:, 0], np.array([3., 7., 7., 3.]) * 1000. * 1e6)
         np.testing.assert_allclose(wmo.nz1, CENTRES)
 
     def test_catalogue_moves_the_interface_fields_onto_the_layers(self):
@@ -102,8 +104,8 @@ class ExactLayerBoundsTests(unittest.TestCase):
             steps = steps_of(lrcs, compound)
             self.assertTrue(steps[2].endswith(':average_w_interfaces_to_midpoints'), compound)
         steps = steps_of(catalogue('core_ocean/cmip7xml_awiesm3-lr_ocean.yaml'), 'ocean.wmo.tavg-ol-hxy-sea.mon.glb')
-        self.assertLess(next(i for i, s in enumerate(steps) if s.endswith(':average_w_interfaces_to_midpoints')),
-                        next(i for i, s in enumerate(steps) if s.endswith(':compute_mass_transport')))
+        self.assertTrue(any(s.endswith(':compute_vertical_mass_transport') for s in steps))
+        self.assertFalse(any(s.endswith((':average_w_interfaces_to_midpoints', ':compute_mass_transport')) for s in steps))
 
 
 if __name__ == '__main__':

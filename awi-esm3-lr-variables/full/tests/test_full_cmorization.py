@@ -260,7 +260,7 @@ class Tests(unittest.TestCase):
         files=list((REPO/'awi-esm3-lr-variables').glob('*/cmip7xml*.yaml'))
         compounds={r['compound_name'] for p in files for r in yaml.safe_load(p.read_text())['rules']}
         self.assertEqual(len(files),17)
-        self.assertEqual(len(compounds),627)  # Includes 9 new native ocean products and 7 sea-ice budget terms.
+        self.assertEqual(len(compounds),628)  # Includes 9 new native ocean products and 7 sea-ice budget terms.
 
     def test_recom_seven_rules_retained(self):
         raw=f.module(f.RULES/'raw_adapter.py','test_raw_seven')
@@ -674,9 +674,23 @@ class ReviewStepTests(unittest.TestCase):
                 self.assertIs(doc['rules'][0]['surface_pressure_point'], point)
                 self.assertEqual(doc['pipelines'][1]['steps'][1],
                                  'script:///camp/reproduce/extra_steps.py:mask_below_surface')
-        for compound in ('atmos.hus.tavg-p19-hxy-u.mon.glb', 'atmosChem.ch4.tclm-p19-hxy-air.mon.glb',
+        for compound in ('atmos.hus.tavg-p19-hxy-u.mon.glb', 'atmosChem.ch4.tclm-u-hm-air.mon.glb',
                          'atmos.ta.tavg-al-hxy-u.mon.glb'):
             self.assertIsNone(f.below_surface_stream(dict(compound_name=compound), dict(inherit={})))
+
+    def test_where_air_climatology_reads_the_surface_pressure_of_every_year(self):
+        def doc(grid):
+            return dict(inherit=dict(grid_label=grid),
+                        rules=[dict(compound_name='atmosChem.ch4.tclm-p19-hxy-air.mon.glb', climatology_window=[3150, 3152],
+                                    inputs=[dict(path='/out/oifs', pattern='x')], pipelines=['p'])],
+                        pipelines=[dict(name='p', steps=['load', 'pycmor.std_lib.attributes.set_global'])])
+        one = doc('g271')
+        files = f.install_review_steps(one, 3152, '/exp', 'p', '/g', '/camp', {}, self.land())
+        self.assertEqual(files, [f'/out/oifs/atm_remapped_1m_sp_{y}-{y}.nc' for y in (3150, 3151, 3152)])
+        self.assertEqual(one['rules'][0]['surface_pressure_files'], files)
+        self.assertEqual(one['pipelines'][1]['steps'][1], 'script:///camp/reproduce/extra_steps.py:mask_below_surface')
+        with self.assertRaisesRegex(ValueError, 'no surface climatology'):
+            f.install_review_steps(doc('g235'), 3152, '/exp', 'p', '/g', '/camp', {}, self.land())
 
     def test_rules_without_review_steps_are_untouched(self):
         doc = dict(inherit={}, rules=[dict(compound_name='land.gpp.tavg-u-hxy-lnd.mon.glb', pipelines=['p'],

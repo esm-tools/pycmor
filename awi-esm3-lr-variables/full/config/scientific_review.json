@@ -2105,6 +2105,98 @@
           "detail": "8 % of the cells with snow change by more than 0.1 m"
         }
       ]
+    },
+    {
+      "id": "F87",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Overturning in depth space without the parameterized part",
+      "detail": "The request asks for msftm as resolved and parameterized. msftm on depth was computed from w alone; it is now computed from w + bolus_w. msftm on density already held both. Published files were repaired with repair_transport.py.",
+      "products": [
+        "ocean.msftm.tavg-ol-hyb-sea.mon.glb"
+      ],
+      "action": "add_bolus_velocity",
+      "evidence": [
+        {
+          "check": "historical 1990 (2026-12-30)",
+          "detail": "52.5S at 1700 m: 36.4 Sv resolved, 22.2 Sv with the parameterized part"
+        }
+      ]
+    },
+    {
+      "id": "F88",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Mass transports without the parameterized part, and upward transport with the surface area",
+      "detail": "The request asks for umo, vmo and wmo as residual mean, resolved plus parameterized. bolus_u, bolus_v and bolus_w are now added. wmo multiplied w by the surface cell area at every depth; it now uses nod_area of FESOM at each interface, and its global sum vanishes. Published files were repaired with repair_transport.py.",
+      "products": [
+        "ocean.umo.tavg-ol-hxy-sea.mon.glb",
+        "ocean.vmo.tavg-ol-hxy-sea.mon.glb",
+        "ocean.wmo.tavg-ol-hxy-sea.mon.glb"
+      ],
+      "action": "add_bolus_velocity",
+      "evidence": [
+        {
+          "check": "historical 1990 (2026-12-30)",
+          "detail": "the global sum of wmo was up to 8.5 Sv and is now below 0.001 Sv; the eddy part is 1 to 2 % (rms) of umo and vmo"
+        }
+      ]
+    },
+    {
+      "id": "F89",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Half-level pressure of each month was not written",
+      "detail": "atmos.phalf.tavg-alh-hxy-u.mon.glb is requested with high priority for all experiments. It is a_k + b_k * ps with the monthly mean of the hourly ps.",
+      "products": [
+        "atmos.phalf.tavg-alh-hxy-u.mon.glb"
+      ],
+      "action": "phalf_pipeline",
+      "evidence": [
+        {
+          "check": "catalogue (2026-12-30)",
+          "detail": "only the monthly climatology of phalf had a rule"
+        }
+      ]
+    },
+    {
+      "id": "F90",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Basin heat and salt transports mix geographic velocities with rotated edges",
+      "detail": "The transports are sums of velocity times edge_cross_dxdy over the edges a latitude line cuts. LR velocities are geographic and edge_cross_dxdy of fesom.mesh.diag.nc is in FESOM's rotated frame. The edge vectors are now turned with the angle at the centroid of their element, as the model turns the velocities.",
+      "products": [
+        "ocean.hfbasin.tavg-u-hyb-sea.mon.glb",
+        "ocean.sltbasin.tavg-u-hyb-sea.mon.glb",
+        "ocean.htovovrt.tavg-u-hyb-sea.mon.glb",
+        "ocean.htovgyre.tavg-u-hyb-sea.mon.glb",
+        "ocean.sltovovrt.tavg-u-hyb-sea.mon.glb",
+        "ocean.sltovgyre.tavg-u-hyb-sea.mon.glb",
+        "ocean.hfbasinpadv.tavg-u-hyb-sea.mon.glb",
+        "ocean.hfbasinpmadv.tavg-u-hyb-sea.mon.glb"
+      ],
+      "action": "edge_frame: geographic",
+      "evidence": [
+        {
+          "check": "historical 1990 (2026-12-30)",
+          "detail": "the net volume transport across 1 degree latitude lines has an rms of 0.03 Sv with the turned edges; global heat transport 1.91 PW at 23.5N and 0.30 PW at 0.5S"
+        }
+      ]
+    },
+    {
+      "id": "F91",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Salt transports without the parameterized part",
+      "detail": "The request asks for sfx and sfy as residual mean, resolved plus parameterized, like umo and vmo (F88). bolus_u and bolus_v are now added to unod and vnod.",
+      "products": [
+        "ocean.sfx.tavg-ol-hxy-sea.mon.glb",
+        "ocean.sfx.tavg-u-hxy-sea.mon.glb",
+        "ocean.sfy.tavg-ol-hxy-sea.mon.glb",
+        "ocean.sfy.tavg-u-hxy-sea.mon.glb"
+      ],
+      "action": "add_bolus_velocity",
+      "evidence": [
+        {
+          "check": "rules (2026-12-30)",
+          "detail": "the four rules read unod, vnod and salt only"
+        }
+      ]
     }
   ],
   "compatible_profiles": {

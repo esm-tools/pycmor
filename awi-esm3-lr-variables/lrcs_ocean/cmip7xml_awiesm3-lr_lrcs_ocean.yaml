@@ -72,6 +72,7 @@ pipelines:
   - name: msftmz_pipeline
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
+      - script://$PYCMOR_HOME/examples/custom_steps.py:add_bolus_velocity
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_msftmz
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
@@ -454,6 +455,7 @@ pipelines:
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:add_bolus_velocity
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_salt_transport
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
@@ -472,6 +474,7 @@ pipelines:
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:add_bolus_velocity
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_salt_transport_integrated
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
@@ -1566,6 +1569,11 @@ rules:
     reference_density: 1030.0  # FESOM density_0
     transport_component: x
     lazy_write: true
+    # resolved plus parameterized (GM), as the request asks
+    bolus_path: *dp
+    bolus_pattern: bolus_u\.fesom\.\d{4}\.nc
+    bolus_variable: bolus_u
+    bolus_mesh_file: /work/ab0246/a270092/input/fesom2/core3/fesom.mesh.diag.nc
     pipelines:
       - salt_transport_pipeline
 
@@ -1581,6 +1589,11 @@ rules:
     reference_density: 1030.0  # FESOM density_0
     transport_component: x
     lazy_write: true
+    # resolved plus parameterized (GM), as the request asks
+    bolus_path: *dp
+    bolus_pattern: bolus_u\.fesom\.\d{4}\.nc
+    bolus_variable: bolus_u
+    bolus_mesh_file: /work/ab0246/a270092/input/fesom2/core3/fesom.mesh.diag.nc
     pipelines:
       - salt_transport_integrated_pipeline
 
@@ -1596,6 +1609,11 @@ rules:
     reference_density: 1030.0  # FESOM density_0
     transport_component: y
     lazy_write: true
+    # resolved plus parameterized (GM), as the request asks
+    bolus_path: *dp
+    bolus_pattern: bolus_v\.fesom\.\d{4}\.nc
+    bolus_variable: bolus_v
+    bolus_mesh_file: /work/ab0246/a270092/input/fesom2/core3/fesom.mesh.diag.nc
     pipelines:
       - salt_transport_pipeline
 
@@ -1611,6 +1629,11 @@ rules:
     reference_density: 1030.0  # FESOM density_0
     transport_component: y
     lazy_write: true
+    # resolved plus parameterized (GM), as the request asks
+    bolus_path: *dp
+    bolus_pattern: bolus_v\.fesom\.\d{4}\.nc
+    bolus_variable: bolus_v
+    bolus_mesh_file: /work/ab0246/a270092/input/fesom2/core3/fesom.mesh.diag.nc
     pipelines:
       - salt_transport_integrated_pipeline
 
@@ -1632,6 +1655,11 @@ rules:
     # stop inheriting the tier's node grid label, which claims the 220509 nodes.
     grid_label: g239
     model_variable: msftmz
+    # resolved plus parameterized (GM), as the request asks
+    resolved_variable: w
+    bolus_path: *dp
+    bolus_pattern: bolus_w\.fesom\.\d{4}\.nc
+    bolus_variable: bolus_w
     pipelines:
       - msftmz_pipeline
 
@@ -1651,6 +1679,7 @@ rules:
     utemp_path: *dp
     utemp_pattern: utemp\.fesom\.\d{4}\.nc
     utemp_variable: utemp
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - hfbasin_pipeline
 
@@ -1670,6 +1699,7 @@ rules:
     usalt_path: *dp
     usalt_pattern: usalt\.fesom\.\d{4}\.nc
     usalt_variable: usalt
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - sltbasin_pipeline
 
@@ -1757,6 +1787,7 @@ rules:
     bolus_v_path: *dp
     bolus_v_pattern: bolus_v\.fesom\.\d{4}\.nc
     bolus_v_variable: bolus_v
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - basin_transport_component_pipeline
 
@@ -1787,6 +1818,7 @@ rules:
     tracer_v_path: *dp
     tracer_v_pattern: vtemp\.fesom\.\d{4}\.nc
     tracer_v_variable: vtemp
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - basin_transport_component_pipeline
 
@@ -1811,6 +1843,7 @@ rules:
     bolus_v_path: *dp
     bolus_v_pattern: bolus_v\.fesom\.\d{4}\.nc
     bolus_v_variable: bolus_v
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - basin_transport_component_pipeline
 
@@ -1841,6 +1874,7 @@ rules:
     tracer_v_path: *dp
     tracer_v_pattern: vsalt\.fesom\.\d{4}\.nc
     tracer_v_variable: vsalt
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - basin_transport_component_pipeline
 
@@ -1859,6 +1893,7 @@ rules:
     bolus_v_path: *dp
     bolus_v_pattern: bolus_v\.fesom\.\d{4}\.nc
     bolus_v_variable: bolus_v
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - basin_transport_component_pipeline
 
@@ -1879,5 +1914,6 @@ rules:
     bolus_v_path: *dp
     bolus_v_pattern: bolus_v\.fesom\.\d{4}\.nc
     bolus_v_variable: bolus_v
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - basin_transport_component_pipeline

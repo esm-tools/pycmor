@@ -173,6 +173,24 @@ def _date_key(t):
     return (t.year, t.month, t.day, t.hour, t.minute, t.second)
 
 
+def _monthly_surface_climatology(paths, variable):
+    """Mean surface pressure per calendar month over yearly files, every year equal.
+
+    The same average as custom_steps.accumulate_monthly_climatology.
+    """
+    import netCDF4
+    total = 0.0
+    for path in paths:
+        with netCDF4.Dataset(path) as ds:
+            time = ds['time_counter']
+            stamps = netCDF4.num2date(time[:], time.units, getattr(time, 'calendar', 'standard'),
+                                      only_use_cftime_datetimes=True)
+            if [t.month for t in stamps] != list(range(1, 13)) or len({t.year for t in stamps}) != 1:
+                raise ValueError(f'mask_below_surface: {path} does not hold the twelve months of one year')
+            total = total + np.ma.filled(ds[variable][:].astype(float), np.nan)
+    return total / len(paths)
+
+
 def mask_below_surface(data, rule):
     """Set pressure levels below the surface to missing ("where air").
 
@@ -187,7 +205,9 @@ def mask_below_surface(data, rule):
     mean is masked where the level lies below the mean surface pressure of
     that interval, from every sample of the stream in it; the mean over only
     the times with air cannot be recovered from a mean that already includes
-    the extrapolated values. Values above the ground are not changed.
+    the extrapolated values. A monthly climatology (``surface_pressure_files``,
+    one per year of its window) is masked with the mean over the years of the
+    monthly surface pressure. Values above the ground are not changed.
     """
     import netCDF4
     level = [d for d in data.dims if str(d).startswith(('pressure_levels', 'plev'))]
@@ -204,14 +224,22 @@ def mask_below_surface(data, rule):
         if scale is None:
             raise ValueError(f'mask_below_surface: pressure in {units!r}, expected Pa or hPa')
         p = data[level].values.astype(float) * scale
-    with netCDF4.Dataset(rule.get('surface_pressure_file')) as ds:
-        sp = np.ma.filled(ds[rule.get('surface_pressure_variable', 'sp')][:].astype(float), np.nan)
-        time = ds['time_counter']
-        calendar = getattr(time, 'calendar', 'standard')
-        stamps = netCDF4.num2date(time[:], time.units, calendar, only_use_cftime_datetimes=True)
-    keys = [_date_key(t) for t in stamps]
+    variable = rule.get('surface_pressure_variable', 'sp')
+    climatology = rule.get('surface_pressure_files')
     times = data['time'].values
-    if rule.get('surface_pressure_point'):
+    if not climatology:
+        with netCDF4.Dataset(rule.get('surface_pressure_file')) as ds:
+            sp = np.ma.filled(ds[variable][:].astype(float), np.nan)
+            time = ds['time_counter']
+            calendar = getattr(time, 'calendar', 'standard')
+            stamps = netCDF4.num2date(time[:], time.units, calendar, only_use_cftime_datetimes=True)
+        keys = [_date_key(t) for t in stamps]
+    if climatology:
+        months = [_date_key(t)[1] for t in times]
+        if months != list(range(1, 13)):
+            raise ValueError(f'mask_below_surface: a climatology needs the months 1 to 12, got {months}')
+        ps = _monthly_surface_climatology(climatology, variable)
+    elif rule.get('surface_pressure_point'):
         index = {k: i for i, k in enumerate(keys)}
         missing = [t for t in times if _date_key(t) not in index]
         if missing:

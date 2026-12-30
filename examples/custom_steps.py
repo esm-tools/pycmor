@@ -2620,6 +2620,132 @@ def average_w_interfaces_to_midpoints(data, rule):
     return result
 
 
+def add_bolus_velocity(data, rule):
+    """
+    Add the parameterized (Gent-McWilliams) velocity to the resolved one.
+
+    The CMIP7 request asks for the residual mean transport, resolved plus parameterized (umo, vmo, wmo, msftm).
+    FESOM writes the two apart. ``bolus_w`` is on the nodes like ``w``. ``bolus_u`` and ``bolus_v`` are on the
+    elements and go to the nodes as FESOM's compute_vel_nodes (oce_dyn.F90) makes unod from u: the mean over the
+    wet elements around the node, weighted with their area. XIOS turns u, unod and bolus_u to geographic
+    components alike.
+
+    Rule attributes:
+      - bolus_path, bolus_pattern, bolus_variable: the bolus velocity files
+      - bolus_mesh_file: fesom.mesh.diag.nc, needed for a field on elements
+      - model_variable: name of the resolved velocity when ``data`` is a Dataset
+    """
+    is_dataset = isinstance(data, xr.Dataset)
+    name = rule.get("resolved_variable", rule.get("model_variable")) if is_dataset else data.name
+    velocity = data[name] if is_dataset else data
+    bolus = _load_secondary_mf(rule, "bolus_path", "bolus_pattern", "bolus_variable")
+    if "time" in velocity.dims:
+        if bolus.sizes["time"] != velocity.sizes["time"]:
+            raise ValueError(f"bolus velocity has {bolus.sizes['time']} times, {name} has {velocity.sizes['time']}")
+        months = [[(t.year, t.month) for t in x["time"].to_index()] for x in (velocity, bolus)]
+        if months[0] != months[1]:
+            raise ValueError(f"bolus velocity and {name} are not of the same months")
+    vertical = [next(d for d in ("nz", "nz1", "lev") if d in x.dims) for x in (velocity, bolus)]
+    if bolus.sizes[vertical[1]] != velocity.sizes[vertical[0]]:
+        raise ValueError(f"bolus velocity has {bolus.sizes[vertical[1]]} levels, {name} {velocity.sizes[vertical[0]]}")
+    bolus = bolus.drop_vars([c for c in bolus.coords], errors="ignore").fillna(0.0)
+    if "elem" in bolus.dims:
+        bolus = _elements_to_nodes(bolus, vertical[1], rule.get("bolus_mesh_file"))
+    if vertical[0] != vertical[1]:
+        bolus = bolus.rename({vertical[1]: vertical[0]})
+    if bolus.sizes["nod2"] != velocity.sizes["nod2"]:
+        raise ValueError(f"bolus velocity has {bolus.sizes['nod2']} nodes, {name} {velocity.sizes['nod2']}")
+    total = (velocity + bolus).transpose(*velocity.dims)
+    total.name = velocity.name
+    total.attrs = dict(velocity.attrs)
+    return data.assign({name: total}) if is_dataset else total
+
+
+def _elements_to_nodes(field, vertical_dim, mesh_file):
+    """``field(..., elem, vertical)`` as area-weighted mean over the wet elements around each node."""
+    from scipy.sparse import csr_matrix
+
+    if mesh_file is None:
+        raise ValueError("a velocity on elements requires 'bolus_mesh_file' (fesom.mesh.diag.nc)")
+    with xr.open_dataset(mesh_file) as mesh:
+        nodes = np.asarray(mesh["face_nodes"].values).astype("int64")
+        elem_area = np.asarray(mesh["elem_area"].values, dtype="float64")
+        bottom = np.asarray(mesh["nlevels"].values).astype("int64") - 1  # number of layers above the sea floor
+        top = np.asarray(mesh["ulevels"].values).astype("int64") - 1  # layers inside the ice shelf
+        n_nodes = mesh.sizes["nod2"]
+    nodes = nodes - nodes.min()
+    n_elem, n_layers = elem_area.size, field.sizes[vertical_dim]
+    if nodes.shape != (3, n_elem) or field.sizes["elem"] != n_elem:
+        raise ValueError(f"{mesh_file} has {n_elem} elements, the field {field.sizes['elem']}")
+    layer = np.arange(n_layers)
+    weight = elem_area[:, None] * ((layer < bottom[:, None]) & (layer >= top[:, None]))
+    around = csr_matrix((np.ones(3 * n_elem), (nodes.ravel(), np.tile(np.arange(n_elem), 3))), shape=(n_nodes, n_elem))
+    total = around @ weight
+
+    def one(block):
+        out = np.zeros(block.shape[:-2] + (n_nodes, n_layers))
+        for i in np.ndindex(block.shape[:-2]):
+            np.divide(around @ (weight * block[i]), total, out=out[i], where=total > 0)
+        return out
+
+    if field.chunks is not None:
+        field = field.chunk({"elem": -1, vertical_dim: -1})
+    return xr.apply_ufunc(
+        one,
+        field,
+        input_core_dims=[["elem", vertical_dim]],
+        output_core_dims=[["nod2", vertical_dim]],
+        exclude_dims={"elem"},
+        dask="parallelized",
+        output_dtypes=["float64"],
+        dask_gufunc_kwargs={"output_sizes": {"nod2": n_nodes}},
+    )
+
+
+def compute_vertical_mass_transport(data, rule):
+    """
+    Upward ocean mass transport (CMIP ``wmo``) on the layers, kg s-1.
+
+    ``wmo = rho_0 * mean over the two interfaces of the layer of (w * nod_area)``
+
+    FESOM's horizontal area shrinks with depth along the coast and the slopes, and the model computes ``w`` with
+    ``nod_area(nz, nod2)`` of the interface. With the surface ``cell_area`` at every depth the global sum of ``wmo``
+    does not vanish; with ``nod_area`` it does.
+
+    Rule attributes:
+      - volume_area_file: fesom.mesh.diag.nc with ``nod_area`` (row k is the area of interface k and of layer k)
+      - grid_file: FESOM mesh netCDF (midpoint depths, see average_w_interfaces_to_midpoints)
+      - reference_density: Boussinesq rho_0 (default 1030.0 kg/m3, FESOM density_0)
+    """
+    if not isinstance(data, xr.DataArray):
+        raise ValueError("compute_vertical_mass_transport expects velocity as xr.DataArray")
+    vertical_dim = next((d for d in ("nz", "nz1", "lev", "depth", "olevel") if d in data.dims), None)
+    horizontal_dim = next((d for d in ("nod2", "ncells", "ncol") if d in data.dims), None)
+    if vertical_dim is None or horizontal_dim is None:
+        raise ValueError(f"Expected a vertical and a node dimension, got {list(data.dims)}")
+    if not rule.get("volume_area_file"):
+        raise ValueError("compute_vertical_mass_transport requires 'volume_area_file' (fesom.mesh.diag.nc)")
+    rho_0 = float(rule.get("reference_density", FESOM_RHO0))
+    # Read lazily for lazy data: on the HR mesh nod_area is 1.4 GB, too much to carry in the task graph.
+    area = xr.open_dataset(rule.get("volume_area_file"), chunks=None if data.chunks is None else {})["nod_area"]
+    sizes = (data.sizes[vertical_dim], data.sizes[horizontal_dim])
+    if area.shape != sizes:
+        raise ValueError(f"nod_area has shape {area.shape}, the data have (interface, node) {sizes}")
+    area = xr.DataArray(area.data, dims=(vertical_dim, horizontal_dim)).fillna(0.0)
+
+    flux = (data.fillna(0.0) * area).transpose(*data.dims)
+    flux.name = data.name
+    transport = average_w_interfaces_to_midpoints(flux, rule) * rho_0
+    wet = area.isel({vertical_dim: slice(0, transport.sizes["nz1"])}) > 0
+    transport = transport.where(wet if vertical_dim == "nz1" else wet.rename({vertical_dim: "nz1"}))
+    transport.name = data.name
+    transport.attrs = {
+        "units": "kg s-1",
+        "processing_note": f"rho_0({rho_0}) * mean over the layer interfaces of w * nod_area(nz, nod2).",
+    }
+    return transport
+
+
 def compute_mass_transport(data, rule):
     """
     Compute ocean mass transport from velocity.
@@ -2635,7 +2761,8 @@ def compute_mass_transport(data, rule):
       face of the cell. (The horizontal formula's `dz * sqrt(cell_area)`
       term is the wrong area for the vertical face — using it for `w`
       undercounts by ~dz/sqrt(cell_area), which at FESOM HR resolution
-      is ~50 m / 1e4 m = ~200x too small.)
+      is ~50 m / 1e4 m = ~200x too small.) cell_area is the area at the
+      surface; compute_vertical_mass_transport uses the area of every depth.
 
     Rule attributes:
       - reference_density: Boussinesq rho_0 (default 1030.0 kg/m3, FESOM density_0)
@@ -6979,7 +7106,7 @@ def compute_hfbasin(data, rule):
     return out.to_dataset()
 
 
-def _build_tripyview_mdiag(mesh, mesh_diag_path):
+def _build_tripyview_mdiag(mesh, mesh_diag_path, edge_frame="rotated"):
     """Translate native FESOM 2.x ``fesom.mesh.diag.nc`` into the variant
     `tripyview.sub_transp.calc_mhflx_box_fast_lessmem` expects.
 
@@ -6990,12 +7117,33 @@ def _build_tripyview_mdiag(mesh, mesh_diag_path):
     ``edge_nodes`` plus the mesh node coordinates. Boundary edges where the
     second element is NaN get mapped to a -1 sentinel (tripyview masks those
     via ``edge_tri[1,:] < 0``).
+
+    ``edge_cross_dxdy`` is stored in FESOM's rotated frame. Velocities that are
+    in the same frame (XIOS output of HR) can be used with it as it is. LR
+    output is geographic; then ``edge_frame="geographic"`` turns each vector
+    with the angle at the centroid of its element, as FESOM turns the
+    velocities themselves, so that u*dy - v*dx stays what the model computes.
     """
+    if edge_frame not in ("rotated", "geographic"):
+        raise ValueError(f"edge_frame must be rotated or geographic, not {edge_frame!r}")
     raw = xr.open_dataset(mesh_diag_path)
     ecdx = raw["edge_cross_dxdy"].values
     edges_arr = (raw["edge_nodes"].values - 1).astype(np.int64)
     et_f = raw["edge_face_links"].values
     edge_tri = np.where(np.isfinite(et_f), et_f, 0).astype(np.int64) - 1
+    if edge_frame == "geographic":
+        faces = raw["face_nodes"].values.astype(np.int64)
+        coeffs = _fesom_vector_r2g_coeffs(
+            *_spherical_centroids(raw["lon"].values, raw["lat"].values, faces - faces.min())
+        )
+        turned = np.array(ecdx, dtype=np.float64)
+        for side in (0, 1):
+            has = edge_tri[side] >= 0
+            here = [c[edge_tri[side][has]] for c in coeffs]
+            turned[2 * side][has], turned[2 * side + 1][has] = _rotate_pair(
+                ecdx[2 * side][has], ecdx[2 * side + 1][has], here
+            )
+        ecdx = turned
     raw.close()
     return xr.Dataset(
         {
@@ -7047,7 +7195,7 @@ def compute_hfbasin_tripyview(data, rule):
         raise FileNotFoundError(f"compute_hfbasin_tripyview needs fesom.mesh.diag.nc at {mesh_diag_path}")
 
     mesh = _tpv.load_mesh_fesom2(mesh_path, do_pickle=True, do_info=False)
-    mdiag = _build_tripyview_mdiag(mesh, mesh_diag_path)
+    mdiag = _build_tripyview_mdiag(mesh, mesh_diag_path, rule.get("edge_frame", "rotated"))
 
     # Primary input: vtemp (or utemp/vtemp combined)
     if isinstance(data, xr.Dataset) and "vtemp" in data.data_vars:
@@ -7294,7 +7442,9 @@ def compute_basin_transport_component(data, rule):
     factor = -FESOM_VCPW if tracer_name == "temp" else -FESOM_RHO0 * 1e-3
     mesh_path = rule.get("mesh_path")
     mesh = _tpv.load_mesh_fesom2(mesh_path, do_pickle=True, do_info=False)
-    mdiag = _build_tripyview_mdiag(mesh, _os.path.join(mesh_path, "fesom.mesh.diag.nc"))
+    mdiag = _build_tripyview_mdiag(
+        mesh, _os.path.join(mesh_path, "fesom.mesh.diag.nc"), rule.get("edge_frame", "rotated")
+    )
     mdiag["edge_y"] = (("n2", "edg_n"), mesh.n_y[mdiag["edges"].values])
     tri = np.asarray(mesh.e_i, dtype=np.int64)
 
@@ -7442,7 +7592,7 @@ def compute_sltbasin_tripyview(data, rule):
         raise FileNotFoundError(f"compute_sltbasin_tripyview needs fesom.mesh.diag.nc at {mesh_diag_path}")
 
     mesh = _tpv.load_mesh_fesom2(mesh_path, do_pickle=True, do_info=False)
-    mdiag = _build_tripyview_mdiag(mesh, mesh_diag_path)
+    mdiag = _build_tripyview_mdiag(mesh, mesh_diag_path, rule.get("edge_frame", "rotated"))
 
     # Primary input: vsalt
     if isinstance(data, xr.Dataset) and "vsalt" in data.data_vars:

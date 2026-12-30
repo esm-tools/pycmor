@@ -232,11 +232,12 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
-  # Mass transport pipeline: load velocity → extract → multiply by rho_0*dz
+  # Mass transport pipeline: load velocity → extract → add the GM part → multiply by rho_0*dz
   - name: mass_transport_pipeline
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
+      - script://$PYCMOR_HOME/examples/custom_steps.py:add_bolus_velocity
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_mass_transport
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
@@ -251,14 +252,14 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
-  # wmo on the 47 layers like wo (olevel, cell_measures volcello): w averaged
-  # from the layer interfaces before the mass transport.
+  # wmo on the 47 layers like wo (olevel, cell_measures volcello): w + bolus_w
+  # times nod_area at the interfaces, averaged to the layers.
   - name: w_mass_transport_pipeline
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
-      - script://$PYCMOR_HOME/examples/custom_steps.py:average_w_interfaces_to_midpoints
-      - script://$PYCMOR_HOME/examples/custom_steps.py:compute_mass_transport
+      - script://$PYCMOR_HOME/examples/custom_steps.py:add_bolus_velocity
+      - script://$PYCMOR_HOME/examples/custom_steps.py:compute_vertical_mass_transport
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.units.handle_unit_conversion
@@ -788,7 +789,9 @@ rules:
 
   # ============================================================
   # Mass transport — mass_transport_pipeline (Boussinesq: u * rho_0 * dz)
-  # Uses unod/vnod (rotated with vec_autorotate=.true.)
+  # Uses unod/vnod (rotated with vec_autorotate=.true.) plus the GM velocity
+  # (bolus_u/v on elements, bolus_w on nodes): the request asks for the
+  # residual mean, resolved plus parameterized.
   # ============================================================
 
   - name: umo
@@ -800,6 +803,10 @@ rules:
     lazy_write: true
     reference_density: 1030.0  # FESOM density_0
     transport_component: x
+    bolus_path: *dp
+    bolus_pattern: bolus_u\.fesom\.\d{4}\.nc
+    bolus_variable: bolus_u
+    bolus_mesh_file: /work/ab0246/a270092/input/fesom2/core3/fesom.mesh.diag.nc
     pipelines:
       - mass_transport_pipeline
 
@@ -812,6 +819,10 @@ rules:
     lazy_write: true
     reference_density: 1030.0  # FESOM density_0
     transport_component: y
+    bolus_path: *dp
+    bolus_pattern: bolus_v\.fesom\.\d{4}\.nc
+    bolus_variable: bolus_v
+    bolus_mesh_file: /work/ab0246/a270092/input/fesom2/core3/fesom.mesh.diag.nc
     pipelines:
       - mass_transport_pipeline
 
@@ -823,7 +834,10 @@ rules:
     model_variable: w
     lazy_write: true
     reference_density: 1030.0  # FESOM density_0
-    transport_component: z
+    bolus_path: *dp
+    bolus_pattern: bolus_w\.fesom\.\d{4}\.nc
+    bolus_variable: bolus_w
+    volume_area_file: /work/ab0246/a270092/input/fesom2/core3/fesom.mesh.diag.nc
     pipelines:
       - w_mass_transport_pipeline
 
