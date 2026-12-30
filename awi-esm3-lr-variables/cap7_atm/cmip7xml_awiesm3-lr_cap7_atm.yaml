@@ -252,8 +252,9 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
-  # phalf of each month: the monthly mean of ps, then a_k + b_k*ps (linear in
-  # ps, so this is the monthly mean of phalf).
+  # phalf of each month or day: the mean of ps, then a_k + b_k*ps (linear in
+  # ps, so this is the mean of phalf). The 3-hourly product is excluded
+  # (full/config/exclusions.yaml).
   - name: phalf_pipeline
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
@@ -1022,6 +1023,20 @@ rules:
       - path: *dp
         pattern: atmos_1h_sfc_sp_.*\.nc
     compound_name: atmos.phalf.tavg-alh-hxy-u.mon.glb
+    model_variable: sp
+    lazy_write: true
+
+  # Half-level pressure of each day, from the same hourly mean ps (amip).
+  - name: phalf_tavg_day
+    ps_path: *dp
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
+    ps_variable: sp
+    pipelines:
+      - phalf_pipeline
+    inputs:
+      - path: *dp
+        pattern: atmos_1h_sfc_sp_.*\.nc
+    compound_name: atmos.phalf.tavg-alh-hxy-u.day.glb
     model_variable: sp
     lazy_write: true
 

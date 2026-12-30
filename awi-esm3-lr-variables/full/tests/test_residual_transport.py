@@ -161,6 +161,19 @@ class ResidualTransport(unittest.TestCase):
         self.assertLess(names.index('timeavg'), names.index('oifs_half_level_pressure'))
         self.assertLess(names.index('oifs_half_level_pressure'), names.index('add_hybrid_sigma_coordinate'))
 
+    def test_daily_half_level_pressure_reads_the_hourly_mean_ps_and_three_hourly_is_excluded(self):
+        doc = catalogue('cap7_atm/cmip7xml_awiesm3-lr_cap7_atm.yaml')
+        rule, steps = rule_and_steps(doc, 'atmos.phalf.tavg-alh-hxy-u.day.glb')
+        self.assertRegex('atmos_1h_sfc_sp_1990-1990.nc', rule['inputs'][0]['pattern'])
+        # The formula term ps is that of the pressure itself.
+        self.assertEqual(rule['ps_pattern'], rule['inputs'][0]['pattern'])
+        self.assertTrue(any(s.endswith('oifs_half_level_pressure') for s in steps))
+        # The request exempts eta-coordinate models; ap, b and the 3-hourly ps give it.
+        compound = 'atmos.phalf.tpt-alh-hxy-u.3hr.glb'
+        self.assertNotIn(compound, {r['compound_name'] for r in doc['rules']})
+        excluded = yaml.safe_load((FULL / 'config/exclusions.yaml').read_text())['exclusions']
+        self.assertEqual(excluded[compound]['category'], 'not_simulated')
+
 
 if __name__ == '__main__':
     unittest.main()

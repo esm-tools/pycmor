@@ -2197,6 +2197,26 @@
           "detail": "the four rules read unod, vnod and salt only"
         }
       ]
+    },
+    {
+      "id": "F92",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Half-level pressure of each day was not written",
+      "detail": "atmos.phalf.tavg-alh-hxy-u.day.glb is requested with high priority for amip. It is a_k + b_k * ps with the daily mean of the hourly ps. The request notes that sigma- and eta-coordinate models can leave the field out, because it follows from ap, b and ps of each model-level file.",
+      "products": [
+        "atmos.phalf.tavg-alh-hxy-u.day.glb"
+      ],
+      "action": "phalf_pipeline",
+      "evidence": [
+        {
+          "check": "catalogue (2026-12-30)",
+          "detail": "no rule for the product"
+        },
+        {
+          "check": "amip 1990 (2026-12-30)",
+          "detail": "equal to ap + b * ps of the hourly means within the five digits kept"
+        }
+      ]
     }
   ],
   "compatible_profiles": {
