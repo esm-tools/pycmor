@@ -52,7 +52,7 @@ from pathlib import Path
 # land cells, and cli127 shipped tos, sos, zos and siconc that way. The fx
 # twins are already defined on land (areacello everywhere, sftof 0) and
 # leave it off.
-GR_FX_FILE = "/work/ab0246/a270092/input/fesom2/dars2/gr_fx_dars2_r720x360.nc"
+GR_FX_FILE = "/work/ab0246/a270092/input/fesom2/dars2/gr_fx_dars2_r720x360_20261230.nc"
 GR_FX_PIPELINE = {
     "name": "gr_fx_pipeline",
     "steps": [
