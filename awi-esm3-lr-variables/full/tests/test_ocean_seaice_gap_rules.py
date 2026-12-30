@@ -150,6 +150,15 @@ class SeaIceConcentrationTests(unittest.TestCase):
         m_snow = xr.DataArray([[0.1, 0.0]], dims=('time', 'nod2'), name='m_snow')
         out = CUSTOM.compute_sisnhc(m_snow, Rule(rho_snow=290., L_f=334000., model_variable='sisnhc'))
         np.testing.assert_allclose(out.values, [[-0.1 * 290 * 334000., 0.]])
+        self.assertIn('*m_snow,', out.attrs['processing_note'])
+
+    def test_snow_heat_content_is_per_grid_cell_in_both_frequencies(self):
+        # CMIP7: "divided by grid-cell area" (F82); h_snow is per ice-covered area.
+        for frequency in ('mon', 'day'):
+            with self.subTest(frequency=frequency):
+                rule = reviewed(f'seaIce.sisnhc.tavg-u-hxy-si.{frequency}.glb')
+                self.assertEqual(rule['model_variable'], 'm_snow')
+                self.assertRegex(rule['inputs'][0]['pattern'], '^m_snow')
 
     def test_ice_heat_content_scales_with_grid_cell_ice_volume(self):
         m_ice = xr.DataArray([[1.0, 0.0]], dims=('time', 'nod2'))

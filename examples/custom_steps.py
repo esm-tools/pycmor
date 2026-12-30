@@ -893,7 +893,9 @@ def compute_sisnhc(data, rule):
     the sensible term vanishes. The dominant term is latent heat:
     sisnhc ≈ -rho_snow * L_f * h_snow (always negative).
 
-    Primary input (data) is h_snow.
+    CMIP7 asks for it per grid-cell area, so the primary input (data) is
+    m_snow, the snow height per grid-cell area. h_snow is the snow thickness
+    over the ice-covered part and gives values per ice area.
     Rule attributes:
       - rho_snow: snow density (default: 290.0 kg/m3, FESOM rhosno)
       - L_f: latent heat of fusion (default: 334000.0 J/kg)
@@ -907,7 +909,7 @@ def compute_sisnhc(data, rule):
         "units": "J m-2",
         "standard_name": "integral_of_snow_temperature_wrt_depth_expressed_as_heat_content",
         "long_name": "Snow Heat Content",
-        "processing_note": f"sisnhc = -rho_snow*L_f*h_snow, rho_snow={rho_snow}, L_f={L_f}",
+        "processing_note": f"sisnhc = -rho_snow*L_f*{data.name or 'm_snow'}, rho_snow={rho_snow}, L_f={L_f}",
     }
     result.name = rule.model_variable
     return result

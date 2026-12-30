@@ -490,7 +490,8 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
-  # Snow heat content: -rho_snow * L_f * h_snow. hxy-si ⇒ mask.
+  # Snow heat content: -rho_snow * L_f * m_snow. m_snow is missing on days without
+  # ice, so the monthly mean is over the days with ice (where sea_ice).
   - name: sisnhc_pipeline
     throttle_group: lrcs_seaice_serial
     steps:
@@ -1375,13 +1376,14 @@ rules:
     pipelines:
       - sihc_pipeline
 
-  # Snow heat content: -rho_snow * L_f * h_snow (latent heat dominates)
+  # Snow heat content per grid-cell area: -rho_snow * L_f * m_snow (latent heat
+  # dominates), as for the daily variable (F82). h_snow is per ice-covered area.
   - name: sisnhc
     inputs:
       - path: *dp
-        pattern: h_snow\.fesom\.\d{4}\.nc
+        pattern: m_snow\.fesom\.\d{4}\.nc
     compound_name: seaIce.sisnhc.tavg-u-hxy-si.mon.glb
-    model_variable: h_snow
+    model_variable: m_snow
     rho_snow: 290.0  # FESOM rhosno (MOD_ICE.F90)
     L_f: 334000.0
     aice_path: *dp

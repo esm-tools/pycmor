@@ -2012,6 +2012,27 @@
           "detail": "published snm = -sisn_mlt to 3e-6 of the maximum in every published cell; 789385 of 868654 cell-months with ice were published"
         }
       ]
+    },
+    {
+      "id": "F82",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Monthly snow heat content is per ice area, not per grid-cell area",
+      "detail": "The CMIP7 comment of sisnhc is \"Heat content of all snow in grid cell divided by grid-cell area\", for the monthly and the daily variable. The monthly recipe used h_snow, the snow thickness over the ice-covered part. It now uses the daily m_snow like the daily recipe (F10), so the monthly value is the mean of the daily ones over the days with ice. Published files were repaired with repair_sisnhc.py from the daily files (Jan, 2026-12-30).",
+      "products": [
+        "seaIce.sisnhc.tavg-u-hxy-si.mon.glb"
+      ],
+      "action": "per_grid_cell_area",
+      "evidence": [
+        {
+          "path": "fesom-2.8/src/io_meandata.F90",
+          "line": 925,
+          "excerpt": "call def_stream(mesh%nod2D, partit%myDim_nod2D, 'm_snow',   'snow height per unit area',      'm',      ice%data(3)%values(1:partit%myDim_nod2D),     io_list(i)%freq, io_list(i)%unit, io_list(i)%precision, partit, mesh)"
+        },
+        {
+          "check": "historical 1990 (2026-12-30)",
+          "detail": "published values = -290 * 334000 * h_snow to 3e-6 of the maximum; the sum over all cell-months with ice is 0.856 of it with m_snow"
+        }
+      ]
     }
   ],
   "compatible_profiles": {
