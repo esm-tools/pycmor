@@ -1298,6 +1298,16 @@ rules:
     # stop inheriting the tier's g130, which claimed the 3146761 nodes.
     grid_label: g239
     model_variable: msftm
+    # flow through the Bering Strait, the only opening between the two basins (compute_*: _strait_flow)
+    u_path: *dp
+    u_pattern: u\.fesom\.\d{4}\.nc
+    u_variable: u
+    v_path: *dp
+    v_pattern: v\.fesom\.\d{4}\.nc
+    v_variable: v
+    dens_h_path: *dp
+    dens_h_pattern: std_dens_H\.fesom\.\d{4}\.nc
+    dens_h_variable: std_dens_H
     pipelines:
       - msftm_density_pipeline
 
@@ -1438,6 +1448,13 @@ rules:
     # stop inheriting the tier's g130, which claimed the 3146761 nodes.
     grid_label: g239
     model_variable: msftmz
+    # flow through the Bering Strait, the only opening between the two basins (compute_*: _strait_flow)
+    u_path: *dp
+    u_pattern: u\.fesom\.\d{4}\.nc
+    u_variable: u
+    v_path: *dp
+    v_pattern: v\.fesom\.\d{4}\.nc
+    v_variable: v
     pipelines:
       - msftmz_pipeline
 

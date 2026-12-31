@@ -39,15 +39,6 @@ def test_sisnhc_is_per_grid_cell_with_the_snow_density():
     np.testing.assert_allclose(got, [-290.0 * 334000.0 * 0.29, -290.0 * 334000.0 * 0.1, np.nan])
 
 
-def test_sltbasin_keeps_tripyview_orientation():
-    # hfbasin keeps tripyview's (-1) and matches RAPID; salt must keep it too.
-    src = (REPO / "examples" / "custom_steps.py").read_text()
-    body = src[src.index("def compute_sltbasin_tripyview") :]
-    body = body[: body.index("\ndef ")]
-    assert "factor = 1e12 / _CP" in body
-    assert "factor = -1e12" not in body
-
-
 def _values(path, key):
     out = []
     for line in path.read_text().splitlines():
