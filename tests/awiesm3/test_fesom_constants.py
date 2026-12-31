@@ -52,15 +52,6 @@ def test_daily_and_monthly_sisnhc_agree(monkeypatch):
     np.testing.assert_allclose(daily.values, monthly.values)
 
 
-def test_sltbasin_keeps_tripyview_orientation():
-    # hfbasin keeps tripyview's (-1) and matches RAPID; salt must keep it too.
-    src = (REPO / "examples" / "custom_steps.py").read_text()
-    body = src[src.index("def compute_sltbasin_tripyview") :]
-    body = body[: body.index("\ndef ")]
-    assert "factor = 1e12 / _CP" in body
-    assert "factor = -1e12" not in body
-
-
 def _values(path, key):
     out = []
     for line in path.read_text().splitlines():

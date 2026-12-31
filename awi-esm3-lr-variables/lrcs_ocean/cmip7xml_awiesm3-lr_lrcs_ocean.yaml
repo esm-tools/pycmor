@@ -1514,6 +1514,23 @@ rules:
     # stop inheriting the tier's node grid label, which claims the 220509 nodes.
     grid_label: g239
     model_variable: msftm
+    # flow through the Bering Strait, the only opening between the two basins (compute_*: _strait_flow)
+    u_path: *dp
+    u_pattern: u\.fesom\.\d{4}\.nc
+    u_variable: u
+    v_path: *dp
+    v_pattern: v\.fesom\.\d{4}\.nc
+    v_variable: v
+    bolus_u_path: *dp
+    bolus_u_pattern: bolus_u\.fesom\.\d{4}\.nc
+    bolus_u_variable: bolus_u
+    bolus_v_path: *dp
+    bolus_v_pattern: bolus_v\.fesom\.\d{4}\.nc
+    bolus_v_variable: bolus_v
+    dens_h_path: *dp
+    dens_h_pattern: std_dens_H\.fesom\.\d{4}\.nc
+    dens_h_variable: std_dens_H
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - msftm_density_pipeline
 
@@ -1532,6 +1549,14 @@ rules:
     compound_name: ocean.msftmmpa.tavg-ol-hyb-sea.mon.glb
     grid_label: g239
     model_variable: msftmmpa
+    # flow through the Bering Strait, the only opening between the two basins (compute_*: _strait_flow)
+    bolus_u_path: *dp
+    bolus_u_pattern: bolus_u\.fesom\.\d{4}\.nc
+    bolus_u_variable: bolus_u
+    bolus_v_path: *dp
+    bolus_v_pattern: bolus_v\.fesom\.\d{4}\.nc
+    bolus_v_variable: bolus_v
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - msftmmpa_depth_pipeline
 
@@ -1545,6 +1570,17 @@ rules:
     compound_name: ocean.msftmmpa.tavg-rho-hyb-sea.mon.glb
     grid_label: g239
     model_variable: msftmmpa
+    # flow through the Bering Strait, the only opening between the two basins (compute_*: _strait_flow)
+    bolus_u_path: *dp
+    bolus_u_pattern: bolus_u\.fesom\.\d{4}\.nc
+    bolus_u_variable: bolus_u
+    bolus_v_path: *dp
+    bolus_v_pattern: bolus_v\.fesom\.\d{4}\.nc
+    bolus_v_variable: bolus_v
+    dens_h_path: *dp
+    dens_h_pattern: std_dens_H\.fesom\.\d{4}\.nc
+    dens_h_variable: std_dens_H
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - msftmmpa_density_pipeline
 
@@ -1660,6 +1696,20 @@ rules:
     bolus_path: *dp
     bolus_pattern: bolus_w\.fesom\.\d{4}\.nc
     bolus_variable: bolus_w
+    # flow through the Bering Strait, the only opening between the two basins (compute_*: _strait_flow)
+    u_path: *dp
+    u_pattern: u\.fesom\.\d{4}\.nc
+    u_variable: u
+    v_path: *dp
+    v_pattern: v\.fesom\.\d{4}\.nc
+    v_variable: v
+    bolus_u_path: *dp
+    bolus_u_pattern: bolus_u\.fesom\.\d{4}\.nc
+    bolus_u_variable: bolus_u
+    bolus_v_path: *dp
+    bolus_v_pattern: bolus_v\.fesom\.\d{4}\.nc
+    bolus_v_variable: bolus_v
+    edge_frame: geographic  # LR velocities are geographic, edge_cross_dxdy is not
     pipelines:
       - msftmz_pipeline
 

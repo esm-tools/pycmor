@@ -123,6 +123,19 @@ class ResidualTransport(unittest.TestCase):
             rule, _ = rule_and_steps(lrcs, f'ocean.{name}.tavg-u-hyb-sea.mon.glb')
             self.assertEqual(rule['edge_frame'], 'geographic', name)
 
+    def test_overturning_has_the_velocity_at_the_bering_strait(self):
+        lrcs = catalogue('lrcs_ocean/cmip7xml_awiesm3-lr_lrcs_ocean.yaml')
+        for compound, names in (('msftm.tavg-ol', 'u v bolus_u bolus_v'), ('msftmmpa.tavg-ol', 'bolus_u bolus_v'),
+                                ('msftm.tavg-rho', 'u v bolus_u bolus_v dens_h'),
+                                ('msftmmpa.tavg-rho', 'bolus_u bolus_v dens_h')):
+            rule, _ = rule_and_steps(lrcs, f'ocean.{compound}-hyb-sea.mon.glb')
+            self.assertEqual(rule['edge_frame'], 'geographic')
+            for name in names.split():
+                stream = {'dens_h': 'std_dens_H'}.get(name, name)
+                self.assertRegex(f'{stream}.fesom.1990.nc', f"^{rule[f'{name}_pattern']}$")
+                self.assertEqual(rule[f'{name}_variable'], stream)
+                self.assertTrue(rule[f'{name}_path'])
+
     def test_edge_vectors_in_the_geographic_frame(self):
         lon, lat = np.array([10., 12., 11., 13.]), np.array([40., 40., 42., 42.])
         rng = np.random.default_rng(1)

@@ -186,13 +186,15 @@ class BasinTests(unittest.TestCase):
             ds.to_netcdf(mask)
             before = hashlib.sha256(mask.read_bytes()).hexdigest()
             rule = Rule(basin_mask_file=str(mask), mesh_path=str(mesh), data_path=directory,
-                        model_variable='msftm', std_dens=[30.])
+                        model_variable='msftm', std_dens=[30.],
+                        **{f'{name}_pattern': name for name in ('u', 'v', 'bolus_u', 'bolus_v')})
             np.testing.assert_array_equal(custom._load_basin_nodes(rule), [1, 2, 3, 11, 10])
             data = xr.DataArray([[[1., 2., 3., 100., 7.]]], dims=('time','ndens','nod2'),
                                coords={'time': [cftime.DatetimeGregorian(2605,1,15)], 'ndens': [30.]})
             for function, variable in ((custom.compute_msftm_density, 'std_dens_DIV'),
                                        (custom.compute_msftmmpa_density, 'std_dens_DIVbolus')):
-                with patch.object(custom, '_open_fesom_year_files', return_value=None):
+                with patch.object(custom, '_open_fesom_year_files', return_value=None), \
+                        patch.object(custom, '_add_strait_to_density_overturning', side_effect=lambda psi, *a: psi):
                     result = function(data.to_dataset(name=variable), rule)
                 # North of 60N, Atlantic-Arctic includes the Arctic node's 7,
                 # not the Southern node's 100. The old numeric assumption
@@ -221,10 +223,16 @@ class BasinTests(unittest.TestCase):
             bolus = xr.ones_like(data).to_dataset(name='std_dens_DIVbolus')
             bolus.to_netcdf(bolus_path)
             rule = Rule(basin_mask_file=str(mask), mesh_path=str(mesh), data_path=directory,
-                model_variable='msftm', std_dens=[30.], msftm_bolus_file=str(bolus_path))
-            with patch.object(custom, '_open_fesom_year_files') as discover:
+                model_variable='msftm', std_dens=[30.], msftm_bolus_file=str(bolus_path),
+                **{f'{name}_pattern': name for name in ('u', 'v', 'bolus_u', 'bolus_v')})
+            with patch.object(custom, '_open_fesom_year_files') as discover, \
+                    patch.object(custom, '_add_strait_to_density_overturning',
+                                 side_effect=lambda psi, *a: psi) as strait:
                 result = custom.compute_msftm_density(data.to_dataset(name='std_dens_DIV'), rule)
                 discover.assert_not_called()
+            # with the bolus divergence the flow through the Bering Strait is the total one too
+            self.assertEqual(strait.call_args.args[3], [('u', 'v'), ('bolus_u', 'bolus_v')])
+            self.assertEqual(result.rho.values.tolist(), [1030.])
             actual = result.msftm.isel(time=0, rho=0, basin=0).sel(lat=60.5).item()
             self.assertEqual(actual, -8 * custom._RHO0)
             bolus.assign_coords(time=[cftime.DatetimeGregorian(2605, 1, 16)]).to_netcdf(bolus_path)

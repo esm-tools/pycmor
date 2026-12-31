@@ -2217,6 +2217,86 @@
           "detail": "equal to ap + b * ps of the hourly means within the five digits kept"
         }
       ]
+    },
+    {
+      "id": "F93",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Overturning written half a degree north of its latitude",
+      "detail": "The nodes were summed by 1 degree band, so a value was the flow across the southern edge of the band while lat names its middle. Nodes now count from the middle of the band.",
+      "products": [
+        "ocean.msftm.tavg-ol-hyb-sea.mon.glb",
+        "ocean.msftm.tavg-rho-hyb-sea.mon.glb",
+        "ocean.msftmmpa.tavg-ol-hyb-sea.mon.glb",
+        "ocean.msftmmpa.tavg-rho-hyb-sea.mon.glb"
+      ],
+      "action": "compute_msftmz",
+      "evidence": [
+        {
+          "check": "historical 1990 (2026-12-31)",
+          "detail": "against the flow through the edges of each line the new depth values differ by at most 0.004 Sv, the published ones by up to 36 Sv in single months near the equator"
+        }
+      ]
+    },
+    {
+      "id": "F94",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Flow through the Bering Strait inside the basin overturning",
+      "detail": "A sum of the divergence over a basin north of a latitude also holds what enters through the strait. The strait flow (u, v, bolus_u, bolus_v, and std_dens_H on density) is taken out of the Atlantic-Arctic and the Indian-Pacific.",
+      "products": [
+        "ocean.msftm.tavg-ol-hyb-sea.mon.glb",
+        "ocean.msftm.tavg-rho-hyb-sea.mon.glb",
+        "ocean.msftmmpa.tavg-ol-hyb-sea.mon.glb",
+        "ocean.msftmmpa.tavg-rho-hyb-sea.mon.glb"
+      ],
+      "action": "compute_msftm_density",
+      "evidence": [
+        {
+          "check": "historical 1990 (2026-12-31)",
+          "detail": "1.3 to 1.5 Sv in the mean, up to 2.7 Sv in single months"
+        }
+      ]
+    },
+    {
+      "id": "F95",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Basin outlines without the Arctic and marginal seas",
+      "detail": "The basins came from tripyview shapefiles: the Atlantic of the heat and salt transports has no Arctic, the Indo-Pacific lacks marginal seas. All basin products now use basin_mask.nc.",
+      "products": [
+        "ocean.msftm.tavg-ol-hyb-sea.mon.glb",
+        "ocean.msftmmpa.tavg-ol-hyb-sea.mon.glb",
+        "ocean.hfbasin.tavg-u-hyb-sea.mon.glb",
+        "ocean.sltbasin.tavg-u-hyb-sea.mon.glb",
+        "ocean.htovovrt.tavg-u-hyb-sea.mon.glb",
+        "ocean.htovgyre.tavg-u-hyb-sea.mon.glb",
+        "ocean.sltovovrt.tavg-u-hyb-sea.mon.glb",
+        "ocean.sltovgyre.tavg-u-hyb-sea.mon.glb",
+        "ocean.hfbasinpadv.tavg-u-hyb-sea.mon.glb",
+        "ocean.hfbasinpmadv.tavg-u-hyb-sea.mon.glb"
+      ],
+      "action": "compute_hfbasin_tripyview",
+      "evidence": [
+        {
+          "check": "historical 1990 (2026-12-31)",
+          "detail": "Atlantic-Arctic heat and salt were wrong north of 66.5N and 0 north of 82N; the overturning of the Indo-Pacific was off by up to 6 Sv; the two basins now add up to the global transport"
+        }
+      ]
+    },
+    {
+      "id": "F96",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Density axis was sigma-2",
+      "detail": "The rho axis is sea_water_potential_density. FESOM std_dens is sigma-2, so 1000 kg m-3 is added to rho and its bounds.",
+      "products": [
+        "ocean.msftm.tavg-rho-hyb-sea.mon.glb",
+        "ocean.msftmmpa.tavg-rho-hyb-sea.mon.glb"
+      ],
+      "action": "compute_msftm_density",
+      "evidence": [
+        {
+          "check": "fesom.mesh and std_dens (2026-12-31)",
+          "detail": "std_dens runs from 0 to 40, sea water has 1020 to 1050 kg m-3"
+        }
+      ]
     }
   ],
   "compatible_profiles": {

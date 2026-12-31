@@ -2702,6 +2702,11 @@ def _elements_to_nodes(field, vertical_dim, mesh_file):
     )
 
 
+def _velocity_parts(rule):
+    """Says in a processing note that add_bolus_velocity put the parameterized velocity in."""
+    return " (resolved plus parameterized)" if rule.get("bolus_pattern") else ""
+
+
 def compute_vertical_mass_transport(data, rule):
     """
     Upward ocean mass transport (CMIP ``wmo``) on the layers, kg s-1.
@@ -2741,7 +2746,9 @@ def compute_vertical_mass_transport(data, rule):
     transport.name = data.name
     transport.attrs = {
         "units": "kg s-1",
-        "processing_note": f"rho_0({rho_0}) * mean over the layer interfaces of w * nod_area(nz, nod2).",
+        "processing_note": (
+            f"rho_0({rho_0}) * mean over the layer interfaces of w{_velocity_parts(rule)} * nod_area(nz, nod2)."
+        ),
     }
     return transport
 
@@ -2849,7 +2856,7 @@ def compute_mass_transport(data, rule):
     transport.attrs = {
         "units": "kg s-1",
         "processing_note": (
-            f"Computed as velocity * rho_0({rho_0}) * {area_note}. "
+            f"Computed as velocity{_velocity_parts(rule)} * rho_0({rho_0}) * {area_note}. "
             f"Integrated mass transport across grid-cell {component}-face."
         ),
     }
@@ -2932,7 +2939,7 @@ def compute_salt_transport(data, rule):
     transport.attrs = {
         "units": "kg s-1",
         "processing_note": (
-            f"Computed as velocity * (salt*1e-3) * rho_0({rho_0}) * dz "
+            f"Computed as velocity{_velocity_parts(rule)} * (salt*1e-3) * rho_0({rho_0}) * dz "
             f"* sqrt(cell_area). Integrated salt transport across "
             f"grid-cell {component}-face."
         ),
@@ -6907,139 +6914,68 @@ def _basin_lat_sum(values, loc_lat, loc_basin, lat_edges, basin_ids=_BASIN_IDS):
     return out.reshape(lead + (nb, nlat))
 
 
-def compute_msftmz(data, rule):
+def _depth_overturning(w, rule, velocities):
+    """Volume streamfunction (time, lev, basin, lat) in m3 s-1 from a vertical velocity on nodes and interfaces.
+
+    At depth z and latitude y it is minus the upward volume flow through z north of y, which is the northward flow
+    above z. Within a basin the flow through the Bering Strait below z is taken out (see _strait_flow). A band
+    without water of the basin is missing.
     """
-    Ocean meridional overturning mass streamfunction (CMIP msftmz), kg s-1.
-
-    Wraps tripyview's calc_zmoc for the three CMIP basin options:
-      atlantic_arctic_ocean → 'aamoc'
-      indian_pacific_ocean  → 'ipmoc'
-      global_ocean          → 'gmoc'
-
-    Each basin call returns ψ on its own basin-specific lat grid (shapefile-based);
-    here we align them onto a single 1°-dlat global latitude axis and fill missing
-    lat bands with NaN (already CMIP-compliant: subdivided basins NaN south of ~34°S).
-
-    Inputs:
-      data: xr.Dataset with 'w' (time, nz, nod2) — 3D vertical velocity on nodes.
-      rule.mesh_path: FESOM mesh directory (for tpv.load_mesh_fesom2).
-      Optional rule.diag_file: path to fesom.mesh.diag.nc; else inferred from mesh_path.
-    Output: DataArray (time, lev, basin, lat) in kg s-1 (tripyview returns Sv;
-    we scale by ρ₀·10⁹ to get kg s-1).
-    """
-    import tripyview as tpv
-
-    mesh_path = rule.get("mesh_path")
-    if mesh_path is None:
-        raise ValueError("compute_msftmz requires 'mesh_path' (FESOM mesh directory)")
-    diagpath = rule.get("diag_file", f"{mesh_path}/fesom.mesh.diag.nc")
-
-    mesh = tpv.load_mesh_fesom2(mesh_path, do_info=False)
-    w = data[["w"]] if isinstance(data, xr.Dataset) else data.to_dataset()
+    geo = _basin_geometry(rule)
     if "time" not in w.dims:
         w = w.expand_dims("time")
-    # tripyview propagates data.chunksizes onto mesh-area arrays (dims 'nz','nod2'),
-    # which fails if w has a 'time' chunk. Drop chunks by loading into memory.
-    w = w.load()
-    w = w.assign_coords(lat=("nod2", mesh.n_y), lon=("nod2", mesh.n_x))
-
-    # Align w's vertical dim to whatever tripyview's nod_area uses. tripyview
-    # renames nl->nz and nl1->nz1 in the diag file's 'nod_area'; if the diag
-    # file stores nod_area on half-levels (nl1), the product w*nod_area ends
-    # up with both 'nz' (from w) and 'nz1' (from nod_area), which breaks the
-    # final transpose to ('time','nz1','lat'). Detect the diag vertical dim
-    # and rename w's vertical dim to match so only one vertical dim survives.
-    try:
-        import os as _os
-
-        if _os.path.isfile(diagpath):
-            with xr.open_dataset(diagpath) as _diag:
-                _na_dims = set(_diag["nod_area"].dims)
-            _diag_vdim = None
-            for _src, _dst in (("nl", "nz"), ("nl1", "nz1"), ("nz", "nz"), ("nz1", "nz1")):
-                if _src in _na_dims:
-                    _diag_vdim = _dst
-                    break
-            if _diag_vdim is not None:
-                # w typically has 'nz'; rename to the diag file's vertical dim
-                for _wv in ("nz", "nz1"):
-                    if _wv in w.dims and _wv != _diag_vdim:
-                        w = w.rename({_wv: _diag_vdim})
-                        break
-    except Exception:
-        # Best-effort alignment; fall through and let tripyview raise if needed.
-        pass
-
-    basin_to_key = {
-        "atlantic_arctic_ocean": "aamoc",
-        "indian_pacific_ocean": "ipmoc",
-        "global_ocean": "gmoc",
-    }
-
-    # Global 1° lat grid. Cell centres on half degrees so the 180 bands tile
-    # -90..90 exactly; the old np.arange(-90, 91, 1) gave 181 whole-degree
-    # points, which is a degree more latitude than the sphere has and left the
-    # polar bands half width. Registered in EMD as the zonal mean grid cell.
-    dlat = 1.0
-    lat_centers = _global_lat_centers(dlat)  # -89.5, -88.5, ..., 89.5
-
-    per_basin = {}
-    for name, key in basin_to_key.items():
-        moc = tpv.calc_zmoc(mesh, w, dlat=dlat, which_moc=key, diagpath=diagpath, do_info=False, do_compute=True)
-        # moc['zmoc']: dims (nz, lat) or (time, nz, lat) if time dim was kept
-        per_basin[name] = moc["zmoc"]
-
-    # Figure out time + nz from the first basin result
-    first = next(iter(per_basin.values()))
-    has_time = "time" in first.dims
-    # tripyview may emit either 'nz' or 'nz1' as the vertical dim depending on
-    # the diag file's nod_area level convention.
-    _zdim = "nz" if "nz" in first.dims else ("nz1" if "nz1" in first.dims else None)
-    if _zdim is None:
-        raise ValueError(f"compute_msftmz: zmoc result has no vertical dim (dims={first.dims})")
-    nz = first.sizes[_zdim]
-    ntime = first.sizes["time"] if has_time else 1
-
-    # Match target nz=nz from tripyview; use interface depths from mesh.
-    # FESOM mesh ships zlev as negative-down. CMIP convention with
-    # ``positive=down`` requires positive depth values, increasing with
-    # depth (wcrp VAR005 monotonicity + VAR012 bounds-value consistency
-    # both trip otherwise). Flip the sign here so the on-disk coord is
-    # 0, 5, 10, ..., 6250 instead of 0, -5, -10, ..., -6250.
-    lev = -np.asarray(mesh.zlev[:nz])  # positive-down (CMIP convention), in metres
-
-    out = np.full((ntime, nz, 3, lat_centers.size), np.nan, dtype=np.float64)
-    for j, name in enumerate(_CMIP_BASIN_NAMES):
-        da = per_basin[name]
-        # Align to target lat grid via reindex (NaN outside basin extent)
-        da = da.reindex(lat=lat_centers)
-        vals = da.values  # (nz,nlat) or (time,nz,nlat)
-        if vals.ndim == 2:
-            out[0, :, j, :] = vals
-        else:
-            out[:, :, j, :] = vals
-
-    # 1 Sv is 1e6 m3 s-1; use the explicitly reviewed model reference density.
-    out_kg = out * (1.0e6 * float(rule.get("overturning_reference_density", 1000.0)))
-
-    time_coord = data["time"].values if isinstance(data, xr.Dataset) and "time" in data.coords else np.arange(ntime)
-    # If tripyview collapsed the time dim (because input had none), use 1-element
-    if not has_time and ntime == 1 and isinstance(time_coord, np.ndarray) and time_coord.size != 1:
-        time_coord = time_coord[:1]
-
-    da_out = xr.DataArray(
-        out_kg,
+    level = next(d for d in ("nz", "nz1") if d in w.dims)
+    w = w.transpose("time", level, "nod2")
+    with xr.open_dataset(geo.diag) as raw:
+        area = np.nan_to_num(raw["nod_area"].values)
+    if area.shape != (w.sizes[level], w.sizes["nod2"]):
+        raise ValueError(f"nod_area has shape {area.shape}, w has {(w.sizes[level], w.sizes['nod2'])}")
+    strait = _strait_flow(geo, rule, velocities, w["time"].to_index())
+    below = np.concatenate([strait[:, ::-1].cumsum(axis=1)[:, ::-1], np.zeros_like(strait[:, :1])], axis=1)
+    nlines = geo.lines.size
+    psi = np.empty((w.sizes["time"], w.sizes[level], len(_CMIP_BASIN_NAMES), nlines))
+    for t in range(w.sizes["time"]):
+        flux = np.nan_to_num(w.isel(time=t).values) * area
+        for b, name in enumerate(_CMIP_BASIN_NAMES):
+            inside = geo.regions[name]
+            psi[t, :, b] = -_sum_north(flux[:, inside], geo.last[inside], nlines)
+    psi[:, :, 0] += below
+    psi[:, :, 1] -= below
+    band = np.clip(np.floor(geo.lat + 90.0).astype(np.int64), 0, nlines - 1)
+    for b, name in enumerate(_CMIP_BASIN_NAMES):
+        mine = band[geo.regions[name]]
+        given = (np.arange(nlines) >= mine.min()) & (np.arange(nlines) <= mine.max())
+        psi[:, :, b, ~given | (geo.lines < _BASIN_FIRST_LINE[name])] = np.nan
+    out = xr.DataArray(
+        psi,
         dims=("time", "lev", "basin", "lat"),
         coords={
-            "time": time_coord,
-            "lev": lev,
+            "time": w["time"].values,
+            # positive downward, increasing with depth, as CMIP asks
+            "lev": geo.interfaces[: w.sizes[level]],
             "sector": ("basin", _label_values(_CMIP_BASIN_NAMES)),
-            "lat": lat_centers,
+            "lat": geo.lines,
         },
-        name=rule.model_variable,
-        attrs={"units": "kg s-1", "long_name": "Ocean Meridional Overturning Mass Streamfunction"},
     )
-    return da_out.to_dataset()
+    return out
+
+
+def compute_msftmz(data, rule):
+    """
+    Ocean meridional overturning mass streamfunction on depth (CMIP7 msftm, tavg-ol-hyb-sea), kg s-1.
+
+    Input: Dataset with ``w`` (time, nz, nod2). When the parameterized velocity was added to it
+    (add_bolus_velocity, ``bolus_pattern``), the flow through the Bering Strait takes bolus_u and bolus_v too.
+
+    Rule attributes: mesh_path or diag_file, basin_mask_file, u_* and v_* (velocity on elements, for the Bering
+    Strait), optional edge_frame and overturning_reference_density (FESOM's density_0 by default).
+    """
+    w = data["w"] if isinstance(data, xr.Dataset) else data
+    psi = _depth_overturning(w, rule, _strait_velocities(rule, True, rule.get("bolus_pattern") is not None))
+    out = psi * float(rule.get("overturning_reference_density", FESOM_RHO0))
+    out.name = rule.model_variable
+    out.attrs = {"units": "kg s-1", "long_name": "Ocean Meridional Overturning Mass Streamfunction"}
+    return out.to_dataset()
 
 
 def compute_hfbasin(data, rule):
@@ -7157,251 +7093,253 @@ def _build_tripyview_mdiag(mesh, mesh_diag_path, edge_frame="rotated"):
     )
 
 
-def compute_hfbasin_tripyview(data, rule):
-    """Northward Ocean Heat Transport per basin via tripyview's edge-crossing
-    integration. Replaces the per-element-area approximation in
-    ``compute_hfbasin`` which violates discrete mass conservation (giving
-    ±60 PW on HR FESOM vs Trenberth's ±2 PW).
+def _tracer_flux(data, rule, primary, secondary):
+    """The v component from the primary input and the u component from the secondary one."""
+    fy = data[primary] if isinstance(data, xr.Dataset) and primary in data.data_vars else data
+    if isinstance(fy, xr.Dataset):
+        fy = fy[list(fy.data_vars)[0]]
+    return _load_secondary_mf(rule, f"{secondary}_path", f"{secondary}_pattern", f"{secondary}_variable"), fy
 
-    Uses tripyview's ``calc_mhflx_box_fast_lessmem`` (Scholz, FESOM/tripyview)
-    which integrates the heat flux along the edges actually intersected by
-    each latitude line — the path-integral discretisation Griffies / CMIP6
-    require. Validation on Test_06_cli_y1587_v7 January 1587 gives Atlantic
-    24.5°N = +1.26 PW, exactly matching RAPID (1.20 ± 0.12 PW).
 
-    Rule attributes:
-      - mesh_path: dir containing FESOM mesh files + ``fesom.mesh.diag.nc``
-      - grid_file: path to mesh.nc (for depth_bnds → dz)
-      - utemp_path / utemp_pattern / utemp_variable: secondary input for
-        ``utemp.fesom.*.nc`` (needed in addition to ``vtemp``).
+def _basin_transport_dataset(values, fy, rule, attrs):
+    dims = ("time", "basin", "lat")[3 - values.ndim :]
+    coords = {"sector": ("basin", _label_values(_CMIP_BASIN_NAMES)), "lat": _global_lat_centers(1.0)}
+    if values.ndim == 3:
+        coords["time"] = fy["time"].values
+    out = xr.DataArray(values, dims=dims, coords=coords, name=rule.model_variable, attrs=attrs)
+    return _sector_and_lat_attributes(out).to_dataset()
 
-    Input ``data`` must be the Dataset loaded from the primary input pattern
-    (``vtemp.fesom.*.nc``).
 
-    Output: Dataset with ``hfbasin(time, basin, lat)`` in W, basin coord
-    ``['atlantic_arctic_ocean', 'indian_pacific_ocean', 'global_ocean']``.
+# First latitude line (band middle) on which a basin is closed: between Africa and South America, and for the
+# Indian and Pacific Ocean between South America, Australia and Africa. South of it only the global ocean is given.
+_BASIN_FIRST_LINE = {"atlantic_arctic_ocean": -34.5, "indian_pacific_ocean": -33.5, "global_ocean": -89.5}
+
+
+def _basin_geometry(rule):
+    """Edges, nodes and basins for transports across latitude lines.
+
+    The lines are the middles of the 1 degree bands (-89.5 ... 89.5), so a value belongs to the latitude it is
+    written with. The basins are those of ``basin_mask_file``: Atlantic plus Arctic and Indian plus Pacific, whose
+    only common border north of 34S is the Bering Strait. ``last`` is the last line at or south of each node (-1:
+    none). The edge vectors are in the frame of the velocities (``edge_frame``, see _build_tripyview_mdiag).
+
+    Rule attributes: mesh_path (directory with fesom.mesh.diag.nc, or a file in it) or diag_file, basin_mask_file.
     """
-    import os as _os
-
-    import shapefile as _shp
-    import tripyview as _tpv
+    from types import SimpleNamespace
 
     mesh_path = rule.get("mesh_path")
-    if mesh_path is None:
-        raise ValueError("compute_hfbasin_tripyview requires 'mesh_path' (FESOM mesh directory)")
-    grid_file = rule.get("grid_file") or _os.path.join(mesh_path, "mesh.nc")
-    mesh_diag_path = _os.path.join(mesh_path, "fesom.mesh.diag.nc")
-    if not _os.path.exists(mesh_diag_path):
-        raise FileNotFoundError(f"compute_hfbasin_tripyview needs fesom.mesh.diag.nc at {mesh_diag_path}")
-
-    mesh = _tpv.load_mesh_fesom2(mesh_path, do_pickle=True, do_info=False)
-    mdiag = _build_tripyview_mdiag(mesh, mesh_diag_path, rule.get("edge_frame", "rotated"))
-
-    # Primary input: vtemp (or utemp/vtemp combined)
-    if isinstance(data, xr.Dataset) and "vtemp" in data.data_vars:
-        v_da = data["vtemp"]
-    else:
-        v_da = data if not isinstance(data, xr.Dataset) else data[list(data.data_vars)[0]]
-
-    # Secondary input: utemp
-    ut_da = _load_secondary_mf(rule, "utemp_path", "utemp_pattern", "utemp_variable")
-
-    # Layer thickness from mesh.nc
-    m = xr.open_dataset(grid_file)
-    nz1 = v_da.sizes.get("nz") or v_da.sizes.get("nz1")
-    if nz1 is None:
-        raise ValueError(f"vtemp has no nz/nz1 dimension; dims={v_da.dims}")
-    dz = np.diff(m["depth_bnds"].values)[:nz1].astype(np.float64)
-    m.close()
-
-    # Rename nz->nz1 to match tripyview convention. Tripyview's
-    # sub_transp.py:526 does ``data_latbin[vnameu][1, mask, :] = 0`` —
-    # in-place numpy assignment which breaks on lazy dask arrays. So
-    # the data passed to ``calc_mhflx_box_fast_lessmem`` must be eager.
-    # We used to ``.load()`` the full vtemp+utemp here (24 GB for HR
-    # monthly), which left the worker oscillating at the 75% pause
-    # threshold for the whole loop. Per-timestep ``.load()`` inside
-    # the loop caps peak input memory at ~2 GB instead.
-    if "nz" in v_da.dims:
-        v_da = v_da.rename({"nz": "nz1"})
-    if "nz" in ut_da.dims:
-        ut_da = ut_da.rename({"nz": "nz1"})
-
-    # CMIP basin definitions: atlantic_arctic, indo-pacific, global.
-    # tripyview ships Atlantic_MOC and IndoPacific_MOC shapefiles whose
-    # boundaries follow the CMIP6 AWI-CM publication.
-    shp_dir = rule.get("basin_shapefile_dir") or _os.path.join(
-        _os.path.dirname(_tpv.__file__), "shapefiles", "moc_basins"
-    )
-    basins = [
-        ("atlantic_arctic_ocean", _shp.Reader(_os.path.join(shp_dir, "Atlantic_MOC.shp"))),
-        ("indian_pacific_ocean", _shp.Reader(_os.path.join(shp_dir, "IndoPacific_MOC.shp"))),
-        ("global_ocean", "global"),
-    ]
-
-    # Loop over time explicitly: tripyview's sum_over_latbin indexes data via
-    # ``data_latbin[vnameu][1, mask, :] = 0`` (sub_transp.py:526) which
-    # only works when no time dim is present in `data` (or time>1 and the
-    # caller handles it). Looping per-timestep is cleanest and matches the
-    # validated POC.
-    has_time = "time" in v_da.dims
-    if has_time:
-        time_vals = v_da["time"].values
-        ntime = v_da.sizes["time"]
-    else:
-        time_vals = None
-        ntime = 1
-
-    # Pre-build per-basin output arrays
-    per_basin_results = {n: [] for n, _ in basins}
-    for t in range(ntime):
-        # Eager-load only the current timestep — 2 GB peak instead of 24 GB.
-        if has_time:
-            v_t = v_da.isel(time=t).load()
-            ut_t = ut_da.isel(time=t).load()
-        else:
-            v_t = v_da.load()
-            ut_t = ut_da.load()
-        packed = xr.Dataset({"u": ut_t, "v": v_t})
-        packed["dz"] = (("nz1",), dz)
-        packed.attrs["proj"] = "index+xy"
-        if "nz1" in packed.coords:
-            packed = packed.drop_vars("nz1")
-        for name, box in basins:
-            out_list = _tpv.sub_transp.calc_mhflx_box_fast_lessmem(
-                mesh,
-                packed,
-                None,
-                mdiag,
-                [box],
-                dlat=1.0,
-                do_info=False,
-                do_load=True,
-            )
-            out = out_list[0]
-            per_basin_results[name].append(out)
-        # Release this iteration's loaded data before the next loop.
-        del v_t, ut_t, packed
-
-    # Pad onto the full global axis rather than shipping tripyview's data-driven
-    # range. tripyview trims to where the mesh has ocean (166 bands, -77.5..87.5
-    # on DARS2), which is a different grid from the one msftmz writes and would
-    # need its own EMD registration. Same lattice, so the reindex below aligns.
-    glob_lat = _global_lat_centers(1.0)
-
-    # Two kinds of gap, and they do not mean the same thing:
-    #   * inside the model's ocean but outside a basin -> transport really is
-    #     zero there (the Atlantic does not reach 70S), so fill 0.0 as before;
-    #   * outside the model's ocean altogether -> nothing was computed, so fill
-    #     missing. Writing 0.0 there would claim a transport the model never
-    #     produced, and a reader could not tell it from a real zero.
-    # The global basin's own axis is exactly where this mesh has ocean.
-    _ocean_lat = per_basin_results["global_ocean"][0]["lat"].values
-    _outside_ocean = ~np.isin(glob_lat, _ocean_lat)
-
-    # Stack: (time, basin, lat) in W
-    if has_time:
-        stacked = np.full((ntime, 3, glob_lat.size), np.nan, dtype=np.float64)
-    else:
-        stacked = np.full((3, glob_lat.size), np.nan, dtype=np.float64)
-
-    # tripyview scales by its own rho0*cp = 1030*3850 and returns PW; rescale
-    # to the rho*cp FESOM converts heat with (vcpw = 4.2e6), so the transport
-    # is consistent with the model's surface heat fluxes.
-    to_watts = 1.0e15 * FESOM_VCPW / (1030.0 * 3850.0)
-    basin_names = [n for n, _ in basins]
-    for bi, name in enumerate(basin_names):
-        for t, out in enumerate(per_basin_results[name]):
-            mh = out["mhflx"].reindex(lat=glob_lat, fill_value=0.0) * to_watts
-            mh = mh.where(~_outside_ocean)
-            if has_time:
-                stacked[t, bi, :] = mh.values
-            else:
-                stacked[bi, :] = mh.values
-
-    if has_time:
-        coords = {"time": time_vals, "sector": ("basin", _label_values(basin_names)), "lat": glob_lat}
-        dims = ("time", "basin", "lat")
-    else:
-        coords = {"sector": ("basin", _label_values(basin_names)), "lat": glob_lat}
-        dims = ("basin", "lat")
-
-    hfbasin = xr.DataArray(
-        stacked,
-        dims=dims,
-        coords=coords,
-        name=rule.model_variable,
-        attrs={
-            "units": "W",
-            "standard_name": "northward_ocean_heat_transport",
-            "long_name": "Northward Ocean Heat Transport",
-            "cell_methods": "longitude: sum (comment: basin sum [along zig-zag grid path]) depth: sum time: mean",
-            "comment": "Edge-crossing integration via tripyview "
-            "(calc_mhflx_box_fast_lessmem). Replaces the broken "
-            "per-element-area approximation; see "
-            "tools/sanity_check/reports/hfbasin_research_plan.md.",
+    diag = rule.get("diag_file")
+    if diag is None:
+        if mesh_path is None:
+            raise ValueError("basin transports require 'mesh_path' (FESOM mesh directory)")
+        folder = _os.path.dirname(mesh_path) if _os.path.isfile(mesh_path) else mesh_path
+        diag = _os.path.join(folder, "fesom.mesh.diag.nc")
+    if not _os.path.isfile(diag):
+        raise FileNotFoundError(f"basin transports need fesom.mesh.diag.nc at {diag}")
+    with xr.open_dataset(diag) as raw:
+        lon, lat = raw["lon"].values, raw["lat"].values
+        faces = raw["face_nodes"].values.astype(np.int64)
+        levels = raw["nlevels"].values.astype(np.int64)
+        interfaces = np.abs(raw["nz"].values.astype(np.float64))
+    mdiag = _build_tripyview_mdiag(SimpleNamespace(n_x=lon, n_y=lat), diag, rule.get("edge_frame", "rotated"))
+    ids = _load_basin_nodes(rule)
+    if ids.size != lat.size:
+        raise ValueError(f"basin mask has {ids.size} nodes, the mesh has {lat.size}")
+    lines = _global_lat_centers(1.0)
+    return SimpleNamespace(
+        diag=diag,
+        lines=lines,
+        last=np.clip(np.floor(lat - lines[0]).astype(np.int64), -1, lines.size - 1),
+        lat=lat,
+        tri=faces - faces.min(),
+        interfaces=interfaces,
+        bottom=interfaces[levels - 1],
+        regions={
+            name: np.isin(ids, [_BASIN_IDS[i] for i in _CMIP_BASIN_AGG[name]]) for name in _CMIP_BASIN_NAMES
         },
+        edges=mdiag["edges"].values,
+        edge_tri=mdiag["edge_tri"].values,
+        edge_dx=mdiag["edge_dx_lr"].values,
+        edge_dy=mdiag["edge_dy_lr"].values,
     )
-    # Attach CF attrs to the lat coord so the written file has a usable
-    # coordinate variable (was previously a bare numeric coord — cli37
-    # review: "flawed coordinate variable").
-    hfbasin["lat"].attrs.update(
-        {
-            "standard_name": "latitude",
-            "long_name": "Latitude",
-            "units": "degrees_north",
-            "axis": "Y",
-        }
-    )
-    # wcrp ATTR001 requires the basin sector axis to declare
-    # standard_name=region. Pycmor's set_coordinates step doesn't know
-    # about the basin coord since it's not a spatiotemporal axis; attach
-    # the CMIP/CF attrs here at construction.
-    hfbasin["sector"].attrs.update(
-        {
-            "standard_name": "region",
-            "long_name": "Ocean Basin",
-        }
-    )
-    return hfbasin.to_dataset()
 
 
-def _basin_edges_and_nodes(mesh, mdiag, box):
-    """Edge mask and node latitudes of a basin, as tripyview selects them (with a buffer layer)."""
-    import tripyview as _tpv
+def _edge_halves(geo, edge, into_first):
+    """The element halves of ``edge`` with vectors such that v*dx - u*dy is the flow into one of its two nodes.
 
-    edges = mdiag["edges"].values
-    if isinstance(box, str):
-        return np.ones(edges.shape[1], dtype=bool), mesh.n_y
-    e_in = _tpv.sub_utility.do_boxmask(mesh, box, do_elem=True)
-    nodes = np.zeros(mesh.n2dn, dtype=bool)
-    nodes[np.unique(mesh.e_i[e_in, :])] = True
-    buffered = nodes.copy()
-    buffered[np.unique(mesh.e_i[nodes[mesh.e_i].max(axis=1), :])] = True
-    return buffered[edges].any(axis=0), mesh.n_y[nodes]
-
-
-def _basin_section_edges(mdiag, inside, lat):
-    """Edges cut by the latitude line ``lat`` inside a basin, with tripyview's signs.
-
-    Same selection and orientation as tripyview calc_mhflx_box_fast_lessmem
-    (edge direction flipped where the first node lies south of the line;
-    cross-edge vectors turned into normals), so a transport summed here
-    equals the one hfbasin integrates.
-    Returns (edge_tri (2, ne), dx (2, ne), dy (2, ne)) or None.
+    ``into_first``: True for the flow into the first node of the edge. Returns (position in ``edge``, element, dx, dy).
     """
-    y = mdiag["edge_y"].values
-    cut = inside & ((y[0] - lat) * (y[1] - lat) <= 0.0)
-    if not cut.any():
-        return None
-    dx = mdiag["edge_dx_lr"].values[:, cut].copy()
-    dy = mdiag["edge_dy_lr"].values[:, cut].copy()
-    south = y[0, cut] <= lat
-    dx[:, south] *= -1.0
-    dy[:, south] *= -1.0
-    dx[0] *= -1.0
-    dy[1] *= -1.0
-    return mdiag["edge_tri"].values[:, cut], dx, dy
+    parts = []
+    for side in (0, 1):
+        elem = geo.edge_tri[side, edge]
+        has = np.flatnonzero(elem >= 0)
+        sign = (1.0 if side == 0 else -1.0) * np.where(into_first[has], 1.0, -1.0)
+        parts.append((has, elem[has], sign * geo.edge_dx[side, edge[has]], sign * geo.edge_dy[side, edge[has]]))
+    return tuple(np.concatenate(x) for x in zip(*parts))
+
+
+def _sum_north(values, last, nlines):
+    """Sum of values(..., item) over the items at or north of each latitude line."""
+    values = np.asarray(values, dtype=np.float64)
+    keep = last >= 0
+    rows = values.reshape(-1, values.shape[-1])[:, keep]
+    binned = np.stack([np.bincount(last[keep], weights=row, minlength=nlines) for row in rows])
+    return binned[:, ::-1].cumsum(axis=1)[:, ::-1].reshape(values.shape[:-1] + (nlines,))
+
+
+def _basin_line_matrices(geo):
+    """Sparse (basin * line, element) matrices for the northward transport across every latitude line.
+
+    A line inside a basin consists of the edges whose northern node is in the basin, so the two basins add up to the
+    global ocean. With fields on elements, ``dx @ v - dy @ u`` is the northward flow per metre of depth; ``width``
+    holds the zonal extent |dx| for means along the line.
+    """
+    from scipy.sparse import csr_matrix
+
+    nlines = geo.lines.size
+    first_is_north = geo.last[geo.edges[0]] > geo.last[geo.edges[1]]
+    north = np.where(first_is_north, geo.edges[0], geo.edges[1])
+    south = np.where(first_is_north, geo.edges[1], geo.edges[0])
+    crossed = geo.last[north] - geo.last[south]
+    edge = np.flatnonzero(crossed > 0)
+    where, elem, dx, dy = _edge_halves(geo, edge, first_is_north[edge])
+    edge = edge[where]
+    times = crossed[edge]
+    start = np.repeat(np.cumsum(times) - times, times)
+    line = np.repeat(geo.last[south[edge]] + 1, times) + np.arange(times.sum()) - start
+    elem, dx, dy, node = (np.repeat(x, times) for x in (elem, dx, dy, north[edge]))
+    rows, pick = [], []
+    for b, name in enumerate(_CMIP_BASIN_NAMES):
+        k = np.flatnonzero(geo.regions[name][node] & (geo.lines[line] >= _BASIN_FIRST_LINE[name]))
+        rows.append(b * nlines + line[k])
+        pick.append(k)
+    rows, pick = np.concatenate(rows), np.concatenate(pick)
+    shape = (len(_CMIP_BASIN_NAMES) * nlines, geo.tri.shape[1])
+    return tuple(csr_matrix((x[pick], (rows, elem[pick])), shape=shape) for x in (dx, dy, np.abs(dx)))
+
+
+def _ocean_lines(geo):
+    """Lines on which the global transport is given (the range tripyview used)."""
+    return (geo.lines >= np.ceil(geo.lat.min()) + 0.5) & (geo.lines < np.floor(geo.lat.max()) - 0.5)
+
+
+def _strait_flow(geo, rule, velocities, times, thickness=None):
+    """Flow from the Pacific into the Arctic (Bering Strait), summed over the crossing north of each latitude line.
+
+    A sum of the divergence over the nodes of a basin north of a line gives the flow across the line plus the flow
+    through every other opening, so the strait has to be taken out of it. ``velocities`` names the velocity pairs on
+    elements to add up, e.g. [("u", "v"), ("bolus_u", "bolus_v")]; each needs <name>_path, _pattern and _variable.
+
+    Returns m3 s-1 per layer (time, layer, line), or with ``thickness`` (std_dens_H, time x element x class) per
+    density class. FESOM does not write the transport per class on edges; the monthly velocity of each layer is
+    given to the classes that lie at its depth, the classes being stacked from light to dense.
+    """
+    a, p = (geo.regions[n] for n in _CMIP_BASIN_NAMES[:2])
+    n0, n1 = geo.edges
+    line = np.minimum(geo.last[n0], geo.last[n1])
+    open_edge = (a[n0] & p[n1]) | (p[n0] & a[n1])
+    edge = np.flatnonzero(open_edge & (line >= np.flatnonzero(geo.lines >= min(
+        _BASIN_FIRST_LINE[n] for n in _CMIP_BASIN_NAMES[:2]))[0]))
+    if not edge.size:
+        raise ValueError("the basin mask has no edge between the Arctic and the Pacific (Bering Strait)")
+    where, elem, dx, dy = _edge_halves(geo, edge, a[n0[edge]])
+    line = line[edge][where]
+
+    def at_strait(da, extra):
+        da = da.transpose("time", "elem", extra)
+        if [(t.year, t.month) for t in da["time"].to_index()] != [(t.year, t.month) for t in times]:
+            raise ValueError("velocity at the Bering Strait is not of the same months")
+        unique, back = np.unique(elem, return_inverse=True)
+        return np.nan_to_num(np.asarray(da.isel(elem=unique).values, dtype=np.float64))[:, back]
+
+    flow = 0.0
+    for pair in velocities:
+        u, v = (_load_secondary_mf(rule, f"{n}_path", f"{n}_pattern", f"{n}_variable") for n in pair)
+        level = next(d for d in ("nz", "nz1") if d in u.dims)
+        flow = flow + at_strait(v, level) * dx[:, None] - at_strait(u, level) * dy[:, None]  # m2 s-1
+    dz = np.diff(geo.interfaces)
+    if not dz.size <= flow.shape[2] <= dz.size + 1:
+        raise ValueError(f"velocity has {flow.shape[2]} levels, the mesh has {dz.size} layers")
+    flow = flow[:, :, : dz.size]
+    if thickness is None:
+        flow = flow * dz
+    else:
+        h = at_strait(_normalize_dmoc_dim(thickness), "ndens")
+        column = h.sum(axis=2)
+        if (column <= 0).any():
+            raise ValueError("std_dens_H is empty at the Bering Strait")
+        # the stack is scaled to the resting depth of the element, which the layers dz add up to
+        low = h.cumsum(axis=2) * (geo.bottom[elem] / column)[:, :, None]
+        top = low - h * (geo.bottom[elem] / column)[:, :, None]
+        shared = np.minimum(low[..., None], geo.interfaces[1:]) - np.maximum(top[..., None], geo.interfaces[:-1])
+        flow = np.einsum("thcz,thz->thc", np.clip(shared, 0.0, None), flow)
+    logger.info(f"Bering Strait: {flow.sum(axis=(1, 2)).mean() / 1e6:.2f} Sv into the Arctic, {edge.size} edges")
+    return _sum_north(flow.transpose(0, 2, 1), line, geo.lines.size)
+
+
+def _strait_velocities(rule, resolved, parameterized):
+    """Velocity pairs for _strait_flow; every pair the overturning contains has to be configured."""
+    pairs = [("u", "v")] * resolved + [("bolus_u", "bolus_v")] * parameterized
+    missing = [n for pair in pairs for n in pair if rule.get(f"{n}_pattern") is None]
+    if missing:
+        raise ValueError(f"overturning per basin needs the velocity at the Bering Strait: configure {missing}")
+    return pairs
+
+
+def _sector_and_lat_attributes(da):
+    da["lat"].attrs.update(standard_name="latitude", long_name="Latitude", units="degrees_north", axis="Y")
+    # wcrp ATTR001 requires the basin sector axis to declare standard_name=region
+    da["sector"].attrs.update(standard_name="region", long_name="Ocean Basin")
+    return da
+
+
+def _northward_basin_transport(fx, fy, rule):
+    """Northward transport (time, basin, line) of a flux with components fx, fy on elements, m3 s-1 times its unit.
+
+    The flux is summed along the edges each latitude line cuts, so it is the transport the model itself computes.
+    Two kinds of gap: on a line of the model's ocean where a basin has no water, or south of 34S, the value is 0;
+    where the model has no ocean it is missing.
+    """
+    geo = _basin_geometry(rule)
+    dx, dy, _ = _basin_line_matrices(geo)
+    level = next((d for d in ("nz", "nz1") if d in fy.dims), None)
+    if level is None:
+        raise ValueError(f"flux has no nz/nz1 dimension; dims={fy.dims}")
+    other = next(d for d in ("nz", "nz1") if d in fx.dims)
+    dz = np.diff(geo.interfaces)
+    fx, fy = fx.transpose(..., "elem", other), fy.transpose(..., "elem", level)
+    ntime = fy.sizes.get("time", 1)
+    if fx.sizes.get("time", 1) != ntime:
+        raise ValueError(f"the flux components have {fx.sizes.get('time', 1)} and {ntime} times")
+    out = np.empty((ntime, len(_CMIP_BASIN_NAMES), geo.lines.size))
+    for t in range(ntime):
+        # one time step in memory at a time
+        x, y = (np.nan_to_num((da.isel(time=t) if "time" in da.dims else da).values)[:, : dz.size] for da in (fx, fy))
+        out[t] = ((dx @ y - dy @ x) @ dz[: y.shape[1]]).reshape(out.shape[1:])
+    out[:, :, ~_ocean_lines(geo)] = np.nan
+    return out if "time" in fy.dims else out[0]
+
+
+def compute_hfbasin_tripyview(data, rule):
+    """Northward ocean heat transport per basin (CMIP hfbasin), W.
+
+    The online heat flux ``utemp``, ``vtemp`` is summed along the edges each latitude line cuts, as tripyview's
+    calc_mhflx_box_fast_lessmem does. Before, the basins were tripyview's MOC shapefiles; its Atlantic has no Arctic,
+    so the transport was wrong north of 66.5N and 0 north of 82N, and its Indo-Pacific lacks marginal seas. Heat
+    uses the rho*cp FESOM converts heat fluxes with (vcpw), so it is consistent with the surface heat fluxes.
+
+    Rule attributes: mesh_path or diag_file, basin_mask_file, utemp_path/_pattern/_variable, optional edge_frame.
+    Primary input: ``vtemp``. Output: hfbasin(time, basin, lat).
+    """
+    fx, fy = _tracer_flux(data, rule, "vtemp", "utemp")
+    values = FESOM_VCPW * _northward_basin_transport(fx, fy, rule)
+    return _basin_transport_dataset(values, fy, rule, {
+        "units": "W",
+        "standard_name": "northward_ocean_heat_transport",
+        "long_name": "Northward Ocean Heat Transport",
+        "cell_methods": "longitude: sum (comment: basin sum [along zig-zag grid path]) depth: sum time: mean",
+        "comment": "Sum of the online heat flux along the edges each latitude line cuts.",
+    })
 
 
 def compute_basin_transport_component(data, rule):
@@ -7423,36 +7361,26 @@ def compute_basin_transport_component(data, rule):
     Monthly means are used for v and T, so the overturning and bolus parts
     miss their sub-monthly covariance (it ends up in the gyre part). Element
     tracer = mean of its three nodes, as FESOM forms u*T. Heat uses FESOM's
-    rho0*cp (vcpw = 4.2e6, as hfbasin does) with tripyview's sign (northward
-    positive), salt rho0*1e-3 with rho0 = 1030.
+    rho0*cp (vcpw = 4.2e6, as hfbasin does) northward
+    positive, salt rho0*1e-3 with rho0 = 1030.
 
     Rule attributes: transport_component (overturning|gyre|bolus),
-    transport_tracer (temp|salt), mesh_path, grid_file, and *_path/*_pattern/
+    transport_tracer (temp|salt), mesh_path, basin_mask_file, and *_path/*_pattern/
     *_variable for u, v, bolus_u, bolus_v and (gyre) tracer_u, tracer_v.
     The primary input is the tracer on nodes (temp or salt).
     """
-    import os as _os
-    import shapefile as _shp
-    import tripyview as _tpv
-
     component = rule.get("transport_component")
     tracer_name = rule.get("transport_tracer", "temp")
     if component not in ("overturning", "gyre", "bolus"):
         raise ValueError(f"transport_component must be overturning, gyre or bolus, not {component!r}")
-    factor = -FESOM_VCPW if tracer_name == "temp" else -FESOM_RHO0 * 1e-3
-    mesh_path = rule.get("mesh_path")
-    mesh = _tpv.load_mesh_fesom2(mesh_path, do_pickle=True, do_info=False)
-    mdiag = _build_tripyview_mdiag(
-        mesh, _os.path.join(mesh_path, "fesom.mesh.diag.nc"), rule.get("edge_frame", "rotated")
-    )
-    mdiag["edge_y"] = (("n2", "edg_n"), mesh.n_y[mdiag["edges"].values])
-    tri = np.asarray(mesh.e_i, dtype=np.int64)
+    factor = FESOM_VCPW if tracer_name == "temp" else FESOM_RHO0 * 1e-3
+    geo = _basin_geometry(rule)
+    dx, dy, width = _basin_line_matrices(geo)
 
     tracer = data if isinstance(data, xr.DataArray) else data[rule.model_variable]
     level = next(d for d in ("nz", "nz1") if d in tracer.dims)
     tracer = tracer.transpose("time", next(d for d in tracer.dims if d not in ("time", level)), level)
-    with xr.open_dataset(rule.get("grid_file") or _os.path.join(mesh_path, "mesh.nc")) as m:
-        dz = np.diff(np.asarray(m["depth_bnds"].values, dtype=float))[: tracer.sizes[level]]
+    dz = np.diff(geo.interfaces)[: tracer.sizes[level]]
 
     def element_field(key):
         da = _load_secondary_mf(rule, f"{key}_path", f"{key}_pattern", f"{key}_variable")
@@ -7465,282 +7393,53 @@ def compute_basin_transport_component(data, rule):
     if component == "gyre":
         fields.update(tu=element_field("tracer_u"), tv=element_field("tracer_v"))
 
-    shp_dir = rule.get("basin_shapefile_dir") or _os.path.join(
-        _os.path.dirname(_tpv.__file__), "shapefiles", "moc_basins"
-    )
-    basins = [
-        ("atlantic_arctic_ocean", _shp.Reader(_os.path.join(shp_dir, "Atlantic_MOC.shp"))),
-        ("indian_pacific_ocean", _shp.Reader(_os.path.join(shp_dir, "IndoPacific_MOC.shp"))),
-        ("global_ocean", "global"),
-    ]
-    glob_lat = _global_lat_centers(1.0)
-    sections = {}
-    ocean_lat = None
-    for name, box in basins:
-        inside, lat_nodes = _basin_edges_and_nodes(mesh, mdiag, box)
-        lats = np.arange(np.ceil(lat_nodes.min()) + 0.5, np.floor(lat_nodes.max()) - 0.5, 1.0)
-        sections[name] = {j: _basin_section_edges(mdiag, inside, lat) for j, lat in
-                          ((int(np.argmin(np.abs(glob_lat - lat))), lat) for lat in lats)}
-        if isinstance(box, str):
-            ocean_lat = np.zeros(glob_lat.size, dtype=bool)
-            ocean_lat[list(sections[name])] = True
-
-    out = np.full((tracer.sizes["time"], len(basins), glob_lat.size), np.nan)
+    names = _CMIP_BASIN_NAMES
+    out = np.full((tracer.sizes["time"], len(names), geo.lines.size), np.nan)
+    ocean = _ocean_lines(geo)
     for t in range(tracer.sizes["time"]):
-        node_tracer = np.asarray(tracer.isel(time=t).values, dtype=float)
-        elem_tracer = node_tracer[tri].mean(axis=1)  # (elem, nz), NaN below the bottom
-        f = {k: np.asarray(v.isel(time=t).values, dtype=float) for k, v in fields.items()}
-        for bi, (name, _) in enumerate(basins):
-            out[t, bi, ocean_lat] = 0.0
-            for j, section in sections[name].items():
-                if section is None:
-                    continue
-                etri, dx, dy = section
-                right = etri[1] >= 0
-                idx = np.where(right, etri, 0)
-                idx[0] = etri[0]
-
-                def halves(field):
-                    values = np.nan_to_num(field[idx])  # (2, ne, nz)
-                    values[1, ~right] = 0.0
-                    return values
-
-                def transport(fx, fy):
-                    return (halves(fx) * dy[..., None] + halves(fy) * dx[..., None]) * dz[None, None, :]
-
-                trc = elem_tracer[idx]
-                if component == "bolus":
-                    value = np.nansum(transport(f["bu"], f["bv"]) * np.nan_to_num(trc))
-                else:
-                    flux = transport(f["u"] + f["bu"], f["v"] + f["bv"])
-                    weight = np.abs(dx)[..., None] * np.isfinite(trc)
-                    weight[1, ~right] = 0.0
-                    wsum = weight.sum(axis=(0, 1))
-                    mean_tracer = np.where(wsum > 0, np.nansum(weight * np.nan_to_num(trc), axis=(0, 1))
-                                           / np.where(wsum > 0, wsum, 1.0), 0.0)
-                    value = np.sum(flux.sum(axis=(0, 1)) * mean_tracer)
-                    if component == "gyre":
-                        value = np.sum(transport(f["tu"], f["tv"])) - value
-                out[t, bi, j] = factor * value
+        trc = np.asarray(tracer.isel(time=t).values, dtype=float)[geo.tri].mean(axis=0)  # (elem, nz), NaN below ground
+        wet, trc = np.isfinite(trc), np.nan_to_num(trc)
+        f = {k: np.nan_to_num(np.asarray(v.isel(time=t).values, dtype=float)) for k, v in fields.items()}
+        if component == "bolus":
+            value = (dx @ (f["bv"] * trc) - dy @ (f["bu"] * trc)) @ dz
+        else:
+            flux = (dx @ (f["v"] + f["bv"]) - dy @ (f["u"] + f["bu"])) * dz
+            weight = width @ wet.astype(float)
+            mean_tracer = np.divide(width @ trc, weight, out=np.zeros_like(weight), where=weight > 0)
+            value = (flux * mean_tracer).sum(axis=1)
+            if component == "gyre":
+                value = (dx @ f["tv"] - dy @ f["tu"]) @ dz - value
+        value = factor * value.reshape(out.shape[1:])
+        out[t][:, ocean] = value[:, ocean]
         logger.info(f"{rule.model_variable}: {component} {tracer_name} transport for record {t + 1}")
 
     result = xr.DataArray(
         out,
         dims=("time", "basin", "lat"),
-        coords={"time": tracer["time"].values, "sector": ("basin", _label_values([n for n, _ in basins])),
-                "lat": glob_lat},
+        coords={"time": tracer["time"].values, "sector": ("basin", _label_values(names)), "lat": geo.lines},
         name=rule.model_variable,
         attrs={"units": "W" if tracer_name == "temp" else "kg s-1",
                "processing_note": f"{component} part of the basin {tracer_name} transport from monthly means "
                                   "along the hfbasin edge path"},
     )
-    result["lat"].attrs.update(standard_name="latitude", long_name="Latitude", units="degrees_north", axis="Y")
-    result["sector"].attrs.update(standard_name="region", long_name="Ocean Basin")
-    return result.to_dataset()
+    return _sector_and_lat_attributes(result).to_dataset()
+
 
 def compute_sltbasin_tripyview(data, rule):
-    """Northward Ocean Salt Transport per basin via tripyview's edge-crossing
-    integration. Sibling of ``compute_hfbasin_tripyview``; replaces
-    ``compute_sltbasin`` which used the same per-element-area approximation
-    that gave ±60 PW on hfbasin (here it gave ±45 GgN/s on sltbasin).
+    """Northward ocean salt transport per basin (CMIP sltbasin), kg s-1, from ``usalt`` and ``vsalt`` (m s-1 psu).
 
-    FESOM emits ``usalt``/``vsalt`` = v·S (m/s × psu), analogous to
-    ``utemp``/``vtemp`` = v·T (m/s × degC) — same edge-crossing physics,
-    different scalar field. We reuse tripyview's
-    ``calc_mhflx_box_fast_lessmem`` with usalt/vsalt as the u/v inputs,
-    then post-process to land in CMIP ``kg s-1``:
-
-      tripyview output (using salt as if it were heat):
-        Q_PW = rho0 * cp * 1e-15 * (-1) * ∫∫ vsalt·dz·dx
-
-      we want CMIP sltbasin:
-        Q_kg_s = rho0 * 1e-3 * (-1) * ∫∫ vsalt·dz·dx  (psu → mass fraction)
-
-      The (-1) is tripyview's edge orientation, the same one that makes
-      hfbasin northward-positive (Atlantic 26.5N matches RAPID), so it has
-      to stay. Until 2026-11-17 it was dropped here, which flipped the sign
-      of sltbasin against hfbasin.
-
-      ratio: Q_kg_s / Q_PW = 1e-3 / (cp * 1e-15) = +1e+12 / 3850
-                            ≈ +2.5974e+8 kg/s per PW
-
-    Rule attributes:
-      - mesh_path: dir containing FESOM mesh + ``fesom.mesh.diag.nc``
-      - grid_file: path to mesh.nc (for depth_bnds)
-      - usalt_path / usalt_pattern / usalt_variable: secondary input
-
-    Primary input ``data`` is the Dataset from the ``vsalt.fesom.*.nc``
-    pattern.
-
-    Output: Dataset with ``sltbasin(time, basin, lat)`` in kg s-1, basin
-    coord ``['atlantic_arctic_ocean', 'indian_pacific_ocean', 'global_ocean']``.
-
-    See PLAN/research at tools/sanity_check/reports/hfbasin_research_plan.md
-    for the underlying tripyview/Griffies path-integral discretisation.
+    Same edge path, basins and sign as :func:`compute_hfbasin_tripyview`; psu to mass fraction is 1e-3.
+    Rule attributes: mesh_path or diag_file, basin_mask_file, usalt_path/_pattern/_variable, optional edge_frame.
     """
-    import os as _os
-
-    import shapefile as _shp
-    import tripyview as _tpv
-
-    mesh_path = rule.get("mesh_path")
-    if mesh_path is None:
-        raise ValueError("compute_sltbasin_tripyview requires 'mesh_path'")
-    grid_file = rule.get("grid_file") or _os.path.join(mesh_path, "mesh.nc")
-    mesh_diag_path = _os.path.join(mesh_path, "fesom.mesh.diag.nc")
-    if not _os.path.exists(mesh_diag_path):
-        raise FileNotFoundError(f"compute_sltbasin_tripyview needs fesom.mesh.diag.nc at {mesh_diag_path}")
-
-    mesh = _tpv.load_mesh_fesom2(mesh_path, do_pickle=True, do_info=False)
-    mdiag = _build_tripyview_mdiag(mesh, mesh_diag_path, rule.get("edge_frame", "rotated"))
-
-    # Primary input: vsalt
-    if isinstance(data, xr.Dataset) and "vsalt" in data.data_vars:
-        v_da = data["vsalt"]
-    else:
-        v_da = data if not isinstance(data, xr.Dataset) else data[list(data.data_vars)[0]]
-
-    # Secondary input: usalt
-    ut_da = _load_secondary_mf(rule, "usalt_path", "usalt_pattern", "usalt_variable")
-
-    m = xr.open_dataset(grid_file)
-    nz1 = v_da.sizes.get("nz") or v_da.sizes.get("nz1")
-    if nz1 is None:
-        raise ValueError(f"vsalt has no nz/nz1 dimension; dims={v_da.dims}")
-    dz = np.diff(m["depth_bnds"].values)[:nz1].astype(np.float64)
-    m.close()
-
-    # Per-timestep eager load (mirror of compute_hfbasin_tripyview fix):
-    # full vsalt+usalt is 24 GB for HR monthly; loading all at once made
-    # the worker oscillate at the 75% pause threshold. Per-iteration
-    # ``.load()`` caps peak input memory at ~2 GB.
-    if "nz" in v_da.dims:
-        v_da = v_da.rename({"nz": "nz1"})
-    if "nz" in ut_da.dims:
-        ut_da = ut_da.rename({"nz": "nz1"})
-
-    shp_dir = rule.get("basin_shapefile_dir") or _os.path.join(
-        _os.path.dirname(_tpv.__file__), "shapefiles", "moc_basins"
-    )
-    basins = [
-        ("atlantic_arctic_ocean", _shp.Reader(_os.path.join(shp_dir, "Atlantic_MOC.shp"))),
-        ("indian_pacific_ocean", _shp.Reader(_os.path.join(shp_dir, "IndoPacific_MOC.shp"))),
-        ("global_ocean", "global"),
-    ]
-
-    has_time = "time" in v_da.dims
-    if has_time:
-        time_vals = v_da["time"].values
-        ntime = v_da.sizes["time"]
-    else:
-        time_vals = None
-        ntime = 1
-
-    per_basin_results = {n: [] for n, _ in basins}
-    for t in range(ntime):
-        if has_time:
-            v_t = v_da.isel(time=t).load()
-            ut_t = ut_da.isel(time=t).load()
-        else:
-            v_t = v_da.load()
-            ut_t = ut_da.load()
-        packed = xr.Dataset({"u": ut_t, "v": v_t})
-        packed["dz"] = (("nz1",), dz)
-        packed.attrs["proj"] = "index+xy"
-        if "nz1" in packed.coords:
-            packed = packed.drop_vars("nz1")
-        for name, box in basins:
-            out_list = _tpv.sub_transp.calc_mhflx_box_fast_lessmem(
-                mesh,
-                packed,
-                None,
-                mdiag,
-                [box],
-                dlat=1.0,
-                do_info=False,
-                do_load=True,
-            )
-            out = out_list[0]
-            per_basin_results[name].append(out)
-        del v_t, ut_t, packed
-
-    # Pad onto the full global axis rather than shipping tripyview's data-driven
-    # range. tripyview trims to where the mesh has ocean (166 bands, -77.5..87.5
-    # on DARS2), which is a different grid from the one msftmz writes and would
-    # need its own EMD registration. Same lattice, so the reindex below aligns.
-    glob_lat = _global_lat_centers(1.0)
-
-    # Two kinds of gap, and they do not mean the same thing:
-    #   * inside the model's ocean but outside a basin -> transport really is
-    #     zero there (the Atlantic does not reach 70S), so fill 0.0 as before;
-    #   * outside the model's ocean altogether -> nothing was computed, so fill
-    #     missing. Writing 0.0 there would claim a transport the model never
-    #     produced, and a reader could not tell it from a real zero.
-    # The global basin's own axis is exactly where this mesh has ocean.
-    _ocean_lat = per_basin_results["global_ocean"][0]["lat"].values
-    _outside_ocean = ~np.isin(glob_lat, _ocean_lat)
-
-    # Post-process: tripyview returned PW-as-if-heat. Convert to kg/s salt.
-    # See docstring for the derivation: factor = +1e+12 / cp = +2.5974e+8,
-    # with tripyview's own cp (3850); its rho0 (1030) is already FESOM's.
-    _CP = 3850.0
-    factor = 1e12 / _CP
-
-    if has_time:
-        stacked = np.full((ntime, 3, glob_lat.size), np.nan, dtype=np.float64)
-    else:
-        stacked = np.full((3, glob_lat.size), np.nan, dtype=np.float64)
-
-    basin_names = [n for n, _ in basins]
-    for bi, name in enumerate(basin_names):
-        for t, out in enumerate(per_basin_results[name]):
-            mh = out["mhflx"].reindex(lat=glob_lat, fill_value=0.0) * factor
-            mh = mh.where(~_outside_ocean)
-            if has_time:
-                stacked[t, bi, :] = mh.values
-            else:
-                stacked[bi, :] = mh.values
-
-    if has_time:
-        coords = {"time": time_vals, "sector": ("basin", _label_values(basin_names)), "lat": glob_lat}
-        dims = ("time", "basin", "lat")
-    else:
-        coords = {"sector": ("basin", _label_values(basin_names)), "lat": glob_lat}
-        dims = ("basin", "lat")
-
-    sltbasin = xr.DataArray(
-        stacked,
-        dims=dims,
-        coords=coords,
-        name=rule.model_variable,
-        attrs={
-            "units": "kg s-1",
-            "standard_name": "northward_ocean_salt_transport",
-            "long_name": "Northward Ocean Salt Transport",
-            "cell_methods": "longitude: sum (comment: basin sum [along zig-zag grid path]) depth: sum time: mean",
-            "comment": "Edge-crossing integration via tripyview "
-            "(calc_mhflx_box_fast_lessmem with vsalt/usalt). "
-            "Replaces the broken per-element-area approximation; "
-            "see tools/sanity_check/reports/hfbasin_research_plan.md.",
-        },
-    )
-    sltbasin["lat"].attrs.update(
-        {
-            "standard_name": "latitude",
-            "long_name": "Latitude",
-            "units": "degrees_north",
-            "axis": "Y",
-        }
-    )
-    # wcrp ATTR001 requires the basin sector axis to declare
-    # standard_name=region (see compute_hfbasin_tripyview for context).
-    sltbasin["sector"].attrs.update(
-        {
-            "standard_name": "region",
-            "long_name": "Ocean Basin",
-        }
-    )
-    return sltbasin.to_dataset()
+    fx, fy = _tracer_flux(data, rule, "vsalt", "usalt")
+    values = FESOM_RHO0 * 1e-3 * _northward_basin_transport(fx, fy, rule)
+    return _basin_transport_dataset(values, fy, rule, {
+        "units": "kg s-1",
+        "standard_name": "northward_ocean_salt_transport",
+        "long_name": "Northward Ocean Salt Transport",
+        "cell_methods": "longitude: sum (comment: basin sum [along zig-zag grid path]) depth: sum time: mean",
+        "comment": "Sum of the online salt flux along the edges each latitude line cuts.",
+    })
 
 
 def compute_sltbasin(data, rule):
@@ -7895,154 +7594,27 @@ _FESOM2_STD_DENS = np.array(
 )
 
 
-def _zmoc_basin_loop(mesh, w, diagpath):
-    """Run tpv.calc_zmoc for the three CMIP basins; return dict basin → ψ DataArray (Sv)."""
-    import tripyview as tpv
-
-    basin_to_key = {
-        "atlantic_arctic_ocean": "aamoc",
-        "indian_pacific_ocean": "ipmoc",
-        "global_ocean": "gmoc",
-    }
-    out = {}
-    for name, key in basin_to_key.items():
-        moc = tpv.calc_zmoc(
-            mesh,
-            w,
-            dlat=1.0,
-            which_moc=key,
-            diagpath=diagpath,
-            do_info=False,
-            do_compute=True,
-        )
-        out[name] = moc["zmoc"]
-    return out
-
-
-def _align_zmoc_to_cmip(per_basin, mesh, time_coord_source):
-    """Pack per-basin ψ(time, nz, lat) onto a CMIP (time, lev, basin, lat) grid.
-
-    Returns DataArray (in Sv — caller multiplies by 1e9 for kg/s).
-    """
-    first = next(iter(per_basin.values()))
-    has_time = "time" in first.dims
-    zdim = "nz" if "nz" in first.dims else ("nz1" if "nz1" in first.dims else None)
-    if zdim is None:
-        raise ValueError(f"zmoc has no vertical dim (dims={first.dims})")
-    nz = first.sizes[zdim]
-    ntime = first.sizes["time"] if has_time else 1
-    # Flip sign to positive-down (CMIP convention). See compute_msftmz for
-    # the rationale (wcrp VAR005 + VAR012 trip on negative depths under
-    # ``positive=down``).
-    lev = -np.asarray(mesh.zlev[:nz])
-
-    # Same half-degree axis as compute_msftmz. The whole-degree
-    # np.arange(-90, 91, 1) used here before matched none of tripyview's
-    # floor(lat/dlat)*dlat + dlat/2 labels, so the reindex below returned
-    # all NaN (LR msftmmpa_depth, January 1850 test, every value missing).
-    dlat = 1.0
-    lat_centers = _global_lat_centers(dlat)
-    out = np.full((ntime, nz, 3, lat_centers.size), np.nan, dtype=np.float64)
-    for j, name in enumerate(_CMIP_BASIN_NAMES):
-        da = per_basin[name].reindex(lat=lat_centers)
-        vals = np.asarray(da.values)
-        if vals.ndim == 2:
-            out[0, :, j, :] = vals
-        else:
-            out[:, :, j, :] = vals
-
-    if has_time and "time" in first.coords:
-        time_coord = first["time"].values
-    elif isinstance(time_coord_source, xr.Dataset) and "time" in time_coord_source.coords:
-        time_coord = time_coord_source["time"].values
-    else:
-        time_coord = np.arange(ntime)
-    if not has_time and ntime == 1 and isinstance(time_coord, np.ndarray) and time_coord.size != 1:
-        time_coord = time_coord[:1]
-
-    return xr.DataArray(
-        out,
-        dims=("time", "lev", "basin", "lat"),
-        coords={
-            "time": time_coord,
-            "lev": lev,
-            "sector": ("basin", _label_values(_CMIP_BASIN_NAMES)),
-            "lat": lat_centers,
-        },
-    )
-
-
-def _align_v_w_for_zmoc(w, mesh, diagpath):
-    """Apply the same lat/lon-coord and vertical-dim alignment that compute_msftmz uses."""
-    if "time" not in w.dims:
-        w = w.expand_dims("time")
-    w = w.load()
-    w = w.assign_coords(lat=("nod2", mesh.n_y), lon=("nod2", mesh.n_x))
-    try:
-        if _os.path.isfile(diagpath):
-            with xr.open_dataset(diagpath) as _diag:
-                _na_dims = set(_diag["nod_area"].dims)
-            _diag_vdim = None
-            for _src, _dst in (("nl", "nz"), ("nl1", "nz1"), ("nz", "nz"), ("nz1", "nz1")):
-                if _src in _na_dims:
-                    _diag_vdim = _dst
-                    break
-            if _diag_vdim is not None:
-                for _wv in ("nz", "nz1"):
-                    if _wv in w.dims and _wv != _diag_vdim:
-                        w = w.rename({_wv: _diag_vdim})
-                        break
-    except Exception:
-        pass
-    return w
-
-
 def compute_msftmmpa_depth(data, rule):
     """
     Ocean meridional overturning mass streamfunction due to parameterized
     mesoscale advection, depth-space (CMIP msftmmpa with branding
     tavg-ol-hyb-sea, a.k.a. msftmzmpa), kg s-1.
 
-    Mirrors :func:`compute_msftmz` but feeds FESOM's vertical *bolus*
-    velocity (``bolus_w``, GM scheme) into tripyview's calc_zmoc. The bolus
-    streamfunction is exactly the contribution of parameterized mesoscale
-    advection to the depth-space MOC.
-
-    Inputs:
-      data: xr.Dataset with 'bolus_w' (time, nz, nod2). Loaded by
-            ``pycmor.core.gather_inputs.load_mfdataset`` from
-            ``bolus_w.fesom.*.nc``.
-      rule.mesh_path: FESOM mesh directory.
-      rule.diag_file (optional): path to fesom.mesh.diag.nc.
-    Output: DataArray (time, lev, basin, lat) in kg s-1.
+    As :func:`compute_msftmz` with FESOM's vertical bolus velocity ``bolus_w`` (GM) in place of ``w``. The rule
+    names bolus_u and bolus_v for the flow through the Bering Strait.
     """
-    import tripyview as tpv
-
-    mesh_path = rule.get("mesh_path")
-    if mesh_path is None:
-        raise ValueError("compute_msftmmpa_depth requires 'mesh_path'")
-    diagpath = rule.get("diag_file", f"{mesh_path}/fesom.mesh.diag.nc")
-
-    mesh = tpv.load_mesh_fesom2(mesh_path, do_info=False)
     if isinstance(data, xr.Dataset):
         if "bolus_w" not in data.data_vars:
             raise ValueError(f"compute_msftmmpa_depth expects 'bolus_w' in data; got {list(data.data_vars)}")
-        w = data[["bolus_w"]].rename({"bolus_w": "w"})
-    else:
-        w = data.to_dataset().rename({data.name: "w"})
-
-    w = _align_v_w_for_zmoc(w, mesh, diagpath)
-    per_basin = _zmoc_basin_loop(mesh, w, diagpath)
-    da_sv = _align_zmoc_to_cmip(per_basin, mesh, time_coord_source=data)
-    da_out = (
-        (da_sv * (1.0e6 * float(rule.get("overturning_reference_density", 1000.0))))
-        .rename(rule.model_variable)
-        .assign_attrs(
-            units="kg s-1",
-            long_name="Ocean Meridional Overturning Mass Streamfunction Due to Parameterized Mesoscale Advection",
-        )
-    )
-    return da_out.to_dataset()
+        data = data["bolus_w"]
+    psi = _depth_overturning(data, rule, _strait_velocities(rule, False, True))
+    out = psi * float(rule.get("overturning_reference_density", FESOM_RHO0))
+    out.name = rule.model_variable
+    out.attrs = {
+        "units": "kg s-1",
+        "long_name": "Ocean Meridional Overturning Mass Streamfunction Due to Parameterized Mesoscale Advection",
+    }
+    return out.to_dataset()
 
 
 def _open_fesom_year_files(data_path, vname, years=None):
@@ -8073,8 +7645,10 @@ def _msftm_density_streamfunction(div_da, lat_nodes, basin_nodes):
     """Bin density-class divergence → ψ(time, dens, basin, lat).
 
     Accepts ``div_da`` with dims that include ``time`` (optional), ``ndens``,
-    and ``nod2`` in any order. Cumulative sum is taken N→S over lat. Returns
-    volume streamfunction (m³/s) on (ntime, ndens, 3, nlat). Caller scales to mass.
+    and ``nod2`` in any order. The value of a band is the sum over the nodes at
+    or north of its middle, the latitude it is written with. Returns the volume
+    streamfunction (m³/s) on (ntime, ndens, 3, nlat). Caller adds the flow through
+    the Bering Strait (_add_strait_to_density_overturning) and scales to mass.
 
     Implementation: per time step, scatter (ndens × nod2) values into
     (ndens × nbasin × nlat) bins via a single ``np.bincount`` — orders of
@@ -8093,15 +7667,16 @@ def _msftm_density_streamfunction(div_da, lat_nodes, basin_nodes):
     nb = len(basin_ids)
 
     # Precompute per-node bin index in a flat (basin × lat) space; -1 for nodes
-    # outside any tracked basin.
-    lat_idx_all = np.clip(np.searchsorted(lat_edges, lat_nodes, side="right") - 1, 0, nlat - 1)
+    # outside any tracked basin. A node counts for the last band middle at or
+    # south of it: summed by band, the flow would be the one across the southern
+    # edge of the band, half a degree off its latitude.
+    lat_idx_all = np.clip(np.floor(np.asarray(lat_nodes) - lat_centers[0]).astype(np.int64), -1, nlat - 1)
     bin_idx = np.full(lat_nodes.size, -1, dtype=np.int64)
     for bi, bid in enumerate(basin_ids):
-        sel = basin_nodes == bid
+        sel = (basin_nodes == bid) & (lat_idx_all >= 0)
         bin_idx[sel] = bi * nlat + lat_idx_all[sel]
     valid = bin_idx >= 0
     bin_idx_v = bin_idx[valid]
-    nvalid = bin_idx_v.size
     nbins5 = nb * nlat
 
     # Full (ndens, nvalid) flat-bin index: dens-stride is nbins5.
@@ -8130,6 +7705,22 @@ def _msftm_density_streamfunction(div_da, lat_nodes, basin_nodes):
     return psi, lat_centers
 
 
+def _add_strait_to_density_overturning(psi, div, rule, velocities):
+    """Take the flow through the Bering Strait out of the two basins of a streamfunction on density classes.
+
+    The sum of the divergence over a basin north of a latitude also holds the flow through the strait. psi is
+    summed from the densest class, so the strait flow is too.
+    """
+    thickness = _load_secondary_mf(rule, "dens_h_path", "dens_h_pattern", "dens_h_variable")
+    flow = _strait_flow(_basin_geometry(rule), rule, velocities, div["time"].to_index(), thickness)
+    if flow.shape != (psi.shape[0], psi.shape[1], psi.shape[3]):
+        raise ValueError(f"strait flow has shape {flow.shape}, the streamfunction {psi.shape}")
+    flow = flow[:, ::-1].cumsum(axis=1)[:, ::-1]
+    psi[:, :, 0] += flow
+    psi[:, :, 1] -= flow
+    return psi
+
+
 def _normalize_dmoc_dim(da):
     """Rename schema-variant dimension names to a canonical ('time', 'ndens', 'nod2')."""
     rename = {}
@@ -8141,7 +7732,15 @@ def _normalize_dmoc_dim(da):
 
 
 def _resolve_rho_axis(div_da, rule_std_dens):
-    """Pick the rho coordinate values from rule.std_dens, then file coord, then default."""
+    """The rho coordinate in kg m-3 from rule.std_dens, then the file coord, then the default.
+
+    FESOM's std_dens is sigma-2, the potential density minus 1000 kg m-3. CMIP7 names the axis
+    sea_water_potential_density, which is the full density.
+    """
+    return 1000.0 + _sigma2_classes(div_da, rule_std_dens)
+
+
+def _sigma2_classes(div_da, rule_std_dens):
     if rule_std_dens is not None:
         return np.asarray(rule_std_dens, dtype=np.float64)
     for coord_name in ("std_dens", "ndens"):
@@ -8174,8 +7773,11 @@ def compute_msftm_density(data, rule):
       data_path: FESOM output directory
       mesh_path: directory holding mesh.nc (or full mesh.nc path)
       basin_mask_file: path to basin_mask.nc with ``basin`` (per-node id)
+      u_*, v_*, dens_h_* (and bolus_u_*, bolus_v_* with GM): velocity on
+        elements and std_dens_H, for the flow through the Bering Strait
 
-    Output: DataArray (time, rho, basin, lat) in kg s-1.
+    Output: DataArray (time, rho, basin, lat) in kg s-1; rho is the potential
+    density (1000 + sigma-2).
     """
     if not isinstance(data, xr.Dataset) or "std_dens_DIV" not in data.data_vars:
         raise ValueError(
@@ -8221,6 +7823,8 @@ def compute_msftm_density(data, rule):
             div, bolus = xr.align(div, bolus, join="exact", copy=False)
             div = div + bolus
         psi, lat_centers = _msftm_density_streamfunction(div, lat_nodes, basin_nodes)
+        velocities = _strait_velocities(rule, True, bolus_ds is not None)
+        psi = _add_strait_to_density_overturning(psi, div, rule, velocities)
     finally:
         if bolus_ds is not None:
             bolus_ds.close()
@@ -8279,6 +7883,7 @@ def compute_msftmmpa_density(data, rule):
     basin_nodes = _load_basin_nodes(rule)
 
     psi, lat_centers = _msftm_density_streamfunction(div, lat_nodes, basin_nodes)
+    psi = _add_strait_to_density_overturning(psi, div, rule, _strait_velocities(rule, False, True))
     psi_kg = psi * _RHO0
 
     rho_coord = _resolve_rho_axis(div, rule.get("std_dens"))
