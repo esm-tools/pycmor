@@ -47,7 +47,7 @@ Sources: cmip7_LRCSextra_variables_seaIce.csv, cmip7_LRCSextra_variables_ocean_s
 - [ ] **sidmassmelttop** — Mass Change Through Surface Melting (`kg m-2 s-1`, high) — NOT AVAILABLE
 
 ### Freshwater and salt fluxes
-- [x] **sbl** — Snow Sublimation Rate (`kg m-2 s-1`, high) — OpenIFS total sbl (atmos_mon_land_sbl) regridded to FESOM nodes then masked by a_ice (regrid_atm_to_fesom_seaice_mask_pipeline); note: total sublimation from all surfaces, not ice-tile-specific
+- [ ] **sbl** — Snow Sublimation Rate (`kg m-2 s-1`, high) — not delivered: OpenIFS es is zero over sea ice, FESOM did not write sisn_sbl
 - [x] **snm** — Snow Melt Rate (`kg m-2 s-1`, high) — thdgrsn × rho_snow=330 (scale_pipeline)
 - [x] **sfdsi** — Salt Flux from Sea Ice (`kg m-2 s-1`, medium) — realsalt (sfdsi_seaice rule, scale_pipeline; same data as ocean.sfdsi, no masking needed as realsalt is zero where no sea ice)
 - [x] **siflfwbot** — Freshwater Flux from Sea Ice (`kg m-2 s-1`, medium) — fw_ice × rho_water=1000 (scale_pipeline)

@@ -1586,21 +1586,8 @@ rules:
   # SImon — atmosphere-grid variables (from OpenIFS output)
   # ============================================================
 
-  # Snow sublimation over sea ice: OpenIFS total sbl (es) regridded to FESOM nodes.
-  # Note: OpenIFS 'sbl' is total snow sublimation from all surfaces (land + sea ice);
-  # no ice-tile-specific sublimation diagnostic is available.
-  - name: sbl_seaice
-    inputs:
-      - path: *odp
-        pattern: atmos_mon_land_sbl_.*\.nc
-    compound_name: seaIce.sbl.tavg-u-hxy-si.mon.glb
-    model_variable: sbl
-    time_dimname: time_counter
-    aice_path: /work/bb1469/a270092/runtime/awiesm3-develop/Final_CMIP7_IO_Test_01/outdata/fesom
-    aice_pattern: a_ice\.fesom\.\d{4}\.nc
-    lazy_write: true
-    pipelines:
-      - regrid_atm_to_fesom_seaice_mask_pipeline
+  # sbl over sea ice is not delivered (Jan, 2026-12-31): CMIP7 wants the change of the snow mass on the ice. The
+  # OpenIFS snow evaporation (es) is zero over sea ice, and FESOM did not write its own term (sisn_sbl).
 
   # Downwelling shortwave flux over sea ice: OpenIFS rsds regridded to FESOM nodes.
   # Note: total downwelling SW over all surfaces; no ice-tile-specific diagnostic available.

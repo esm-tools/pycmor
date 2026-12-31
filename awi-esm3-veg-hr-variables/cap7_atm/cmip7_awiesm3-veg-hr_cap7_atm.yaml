@@ -458,6 +458,10 @@ rules:
         pattern: atmos_day_clivi_.*\.nc
     compound_name: atmos.clivi.tavg-u-hxy-u.day.glb
     model_variable: clivi
+    # ecRad gets cloud ice plus snow (radiation_scheme.F90:566), but the runs did not write the snow (cswc, tcsw).
+    # The comment replaces the request text, so it repeats it.
+    variable_attributes:
+      comment: "calculate mass of ice water in the column divided by the area of the column (not just the area of the cloudy portion of the column). This includes precipitating frozen hydrometeors ONLY if the precipitating hydrometeors affect the calculation of radiative transfer in model. Falling snow is not included, because the model did not write it out. It does affect the radiation in this model (cloud ice plus snow is used there), so the values are too low by this definition."
 
   - name: snw_day
     pipelines:
@@ -483,6 +487,10 @@ rules:
     second_variable: clivi
     pipelines:
       - clwvi_pipeline
+    # ecRad gets cloud ice plus snow (radiation_scheme.F90:566), but the runs did not write the snow (cswc, tcsw).
+    # The comment replaces the request text, so it repeats it.
+    variable_attributes:
+      comment: "calculate mass of condensed (liquid + ice) water in the column divided by the area of the column (not just the area of the cloudy portion of the column). This includes precipitating hydrometeors ONLY if the precipitating hydrometeors affect the calculation of radiative transfer in model. Falling snow is not included, because the model did not write it out. It does affect the radiation in this model (cloud ice plus snow is used there), so the values are too low by this definition."
 
   - name: snc_day
     inputs:

@@ -496,6 +496,10 @@ rules:
         pattern: atm_remapped_1m_tciw_.*\.nc
     compound_name: atmos.clivi.tavg-u-hxy-u.mon.glb
     model_variable: tciw
+    # ecRad gets cloud ice plus snow (radiation_scheme.F90:566), but the runs did not write the snow (cswc, tcsw).
+    # The comment replaces the request text, so it repeats it.
+    variable_attributes:
+      comment: "mass of ice water in the column divided by the area of the column (not just the area of the cloudy portion of the column). Includes precipitating frozen hydrometeors ONLY if the precipitating hydrometeor affects the calculation of radiative transfer in model. Falling snow is not included, because the model did not write it out. It does affect the radiation in this model (cloud ice plus snow is used there), so the values are too low by this definition."
 
   - name: uas
     grid_label: g129
@@ -572,6 +576,10 @@ rules:
     second_variable: tciw
     pipelines:
       - clwvi_pipeline
+    # ecRad gets cloud ice plus snow (radiation_scheme.F90:566), but the runs did not write the snow (cswc, tcsw).
+    # The comment replaces the request text, so it repeats it.
+    variable_attributes:
+      comment: "mass of condensed (liquid + ice) water in the column divided by the area of the column (not just the area of the cloudy portion of the column). Includes precipitating hydrometeors ONLY if the precipitating hydrometeor affects the calculation of radiative transfer in model. Falling snow is not included, because the model did not write it out. It does affect the radiation in this model (cloud ice plus snow is used there), so the values are too low by this definition."
 
   # --- Fixed (fx) variables ---
 
@@ -962,6 +970,10 @@ rules:
     compound_name: atmos.cli.tavg-al-hxy-u.mon.glb
     model_variable: cli
     lazy_write: true
+    # ecRad gets cloud ice plus snow (radiation_scheme.F90:566), but the runs did not write the snow (cswc, tcsw).
+    # The comment replaces the request text, so it repeats it.
+    variable_attributes:
+      comment: "Includes both large-scale and convective cloud.  This is calculated as the mass of cloud ice in the grid cell divided by the mass of air (including the water in all phases) in the grid cell. It includes precipitating hydrometeors ONLY if the precipitating hydrometeors affect the calculation of radiative transfer in model. Falling snow is not included, because the model did not write it out. It does affect the radiation in this model (cloud ice plus snow is used there), so the values are too low by this definition."
 
   - name: clw
     ps_path: *dp

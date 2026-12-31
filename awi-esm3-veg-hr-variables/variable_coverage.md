@@ -862,7 +862,7 @@
 | `seaIce.rsds.tavg-u-hxy-si.mon.glb` | ✅ |  | lrcs |
 | `seaIce.rsus.tavg-u-hxy-si.day.glb` | ✅ |  | lrcs |
 | `seaIce.rsus.tavg-u-hxy-si.mon.glb` | ✅ |  | lrcs |
-| `seaIce.sbl.tavg-u-hxy-si.mon.glb` | ✅ |  | lrcs |
+| `seaIce.sbl.tavg-u-hxy-si.mon.glb` | ❌ | OpenIFS es is zero over sea ice; FESOM did not write sisn_sbl | lrcs |
 | `seaIce.sfdsi.tavg-u-hxy-si.mon.glb` | ✅ |  | lrcs |
 | `seaIce.siage.tavg-u-hxy-si.day.glb` | ❌ | tr_iage=.false., not enabled | lrcs |
 | `seaIce.siage.tavg-u-hxy-si.mon.glb` | ❌ | tr_iage=.false., not enabled | lrcs |

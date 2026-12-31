@@ -1,5 +1,6 @@
 """HR: products reduced from hourly fields, and products that are not delivered."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -56,9 +57,31 @@ NOT_DELIVERED = [
     "land.nppStem.tavg-u-hxy-lnd.mon.glb",
     "land.nppOther.tavg-u-hxy-lnd.mon.glb",
     "ocean.difmxylo.tavg-ol-hxy-sea.yr.glb",
+    "seaIce.sbl.tavg-u-hxy-si.mon.glb",
+    "atmos.cls.tavg-al-hxy-u.mon.glb",
+    "atmos.clis.tavg-al-hxy-u.mon.glb",
+    "atmos.clws.tavg-al-hxy-u.mon.glb",
 ]
 
 
 @pytest.mark.parametrize("compound", NOT_DELIVERED)
 def test_not_delivered(compound):
     assert not [r["name"] for _, _, r in _rules() if r.get("compound_name") == compound]
+
+
+@pytest.mark.parametrize(
+    "compound",
+    [
+        "atmos.cli.tavg-al-hxy-u.mon.glb",
+        "atmos.clivi.tavg-u-hxy-u.mon.glb",
+        "atmos.clwvi.tavg-u-hxy-u.mon.glb",
+        "atmos.clivi.tavg-u-hxy-u.day.glb",
+        "atmos.clwvi.tavg-u-hxy-u.day.glb",
+    ],
+)
+def test_the_comment_says_that_the_snow_is_missing(compound):
+    request = json.loads((REPO / "src/pycmor/data/cmip7/all_var_info.json").read_text())["Compound Name"]
+    (rule,) = [r for _, _, r in _rules() if r.get("compound_name") == compound]
+    # a rule comment replaces the request comment, so it has to repeat it
+    start = request[compound]["comment"].strip() + " Falling snow is not included,"
+    assert rule["variable_attributes"]["comment"].startswith(start)
