@@ -54,6 +54,24 @@ pipelines:
       - pycmor.std_lib.generic.show_data
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
+  - name: alevel_snow_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - script://$PYCMOR_HOME/examples/custom_steps.py:sum_variables
+      - pycmor.std_lib.add_vertical_bounds
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - script://$PYCMOR_HOME/examples/custom_steps.py:add_hybrid_sigma_coordinate
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
   - name: sfcwind_pipeline
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
@@ -134,6 +152,24 @@ pipelines:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
       - script://$PYCMOR_HOME/examples/custom_steps.py:compute_clwvi
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
+  # Sum of the summed_variables, one input per term: a missing term blocks the rule.
+  - name: cloud_snow_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - script://$PYCMOR_HOME/examples/custom_steps.py:sum_variables
       - pycmor.std_lib.timeaverage.timeavg
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.units.handle_unit_conversion
@@ -467,6 +503,25 @@ rules:
     compound_name: atmos.prw.tavg-u-hxy-u.mon.glb
     model_variable: tcwv
 
+  # Falling snow belongs in cli, clivi and clwvi, because ecRad gets cloud ice plus snow (radiation_scheme.F90:566);
+  # rain is not part of the radiation mass (F98). The rule with the snow comes first and needs the snow output
+  # (tcsw, cswc); runs without it use the next rule, whose comment says what is missing.
+  - name: clivi_snow
+    grid_label: __LR_GRID_ATM_REGULAR__
+    grid: "OpenIFS TCo95 regridded to a regular 0.9 x 0.9375 degree latitude-longitude grid (192 x 400)"
+    inputs:
+      - path: *dp
+        pattern: atm_remapped_1m_tciw_.*\.nc
+      - path: *dp
+        pattern: atm_remapped_1m_tcsw_.*\.nc
+    compound_name: atmos.clivi.tavg-u-hxy-u.mon.glb
+    model_variable: tciw
+    summed_variables: [tciw, tcsw]
+    variable_attributes:
+      comment: "mass of ice water in the column divided by the area of the column (not just the area of the cloudy portion of the column). Includes precipitating frozen hydrometeors ONLY if the precipitating hydrometeor affects the calculation of radiative transfer in model. Falling snow is included, because the radiation in this model uses cloud ice plus snow. Rain is not included, because its mass does not affect the radiation."
+    pipelines:
+      - cloud_snow_pipeline
+
   - name: clivi
     grid_label: __LR_GRID_ATM_REGULAR__
     grid: "OpenIFS TCo95 regridded to a regular 0.9 x 0.9375 degree latitude-longitude grid (192 x 400)"
@@ -475,6 +530,8 @@ rules:
         pattern: atm_remapped_1m_tciw_.*\.nc
     compound_name: atmos.clivi.tavg-u-hxy-u.mon.glb
     model_variable: tciw
+    variable_attributes:
+      comment: "mass of ice water in the column divided by the area of the column (not just the area of the cloudy portion of the column). Includes precipitating frozen hydrometeors ONLY if the precipitating hydrometeor affects the calculation of radiative transfer in model. Falling snow is not included, because the model did not write it out. It does affect the radiation in this model (cloud ice plus snow is used there), so the values are too low by this definition."
 
   - name: uas
     grid_label: __LR_GRID_ATM_REGULAR__
@@ -538,6 +595,24 @@ rules:
     pipelines:
       - huss_pipeline
 
+  - name: clwvi_snow
+    grid_label: __LR_GRID_ATM_REGULAR__
+    grid: "OpenIFS TCo95 regridded to a regular 0.9 x 0.9375 degree latitude-longitude grid (192 x 400)"
+    inputs:
+      - path: *dp
+        pattern: atm_remapped_1m_tclw_.*\.nc
+      - path: *dp
+        pattern: atm_remapped_1m_tciw_.*\.nc
+      - path: *dp
+        pattern: atm_remapped_1m_tcsw_.*\.nc
+    compound_name: atmos.clwvi.tavg-u-hxy-u.mon.glb
+    model_variable: tclw
+    summed_variables: [tclw, tciw, tcsw]
+    variable_attributes:
+      comment: "mass of condensed (liquid + ice) water in the column divided by the area of the column (not just the area of the cloudy portion of the column). Includes precipitating hydrometeors ONLY if the precipitating hydrometeor affects the calculation of radiative transfer in model. Falling snow is included, because the radiation in this model uses cloud ice plus snow. Rain is not included, because its mass does not affect the radiation."
+    pipelines:
+      - cloud_snow_pipeline
+
   - name: clwvi
     grid_label: __LR_GRID_ATM_REGULAR__
     grid: "OpenIFS TCo95 regridded to a regular 0.9 x 0.9375 degree latitude-longitude grid (192 x 400)"
@@ -551,6 +626,8 @@ rules:
     second_variable: tciw
     pipelines:
       - clwvi_pipeline
+    variable_attributes:
+      comment: "mass of condensed (liquid + ice) water in the column divided by the area of the column (not just the area of the cloudy portion of the column). Includes precipitating hydrometeors ONLY if the precipitating hydrometeor affects the calculation of radiative transfer in model. Falling snow is not included, because the model did not write it out. It does affect the radiation in this model (cloud ice plus snow is used there), so the values are too low by this definition."
 
   # --- Fixed (fx) variables ---
 
@@ -880,6 +957,24 @@ rules:
     model_variable: cl
     lazy_write: true
 
+  - name: cli_snow
+    ps_path: *dp
+    ps_pattern: atmos_1h_sfc_sp_.*\.nc
+    ps_variable: sp
+    inputs:
+      - path: *dp
+        pattern: atmos_mon_ml_cli_.*\.nc
+      - path: *dp
+        pattern: atmos_mon_ml_cswc_.*\.nc
+    compound_name: atmos.cli.tavg-al-hxy-u.mon.glb
+    model_variable: cli
+    summed_variables: [cli, cswc]
+    variable_attributes:
+      comment: "Includes both large-scale and convective cloud.  This is calculated as the mass of cloud ice in the grid cell divided by the mass of air (including the water in all phases) in the grid cell. It includes precipitating hydrometeors ONLY if the precipitating hydrometeors affect the calculation of radiative transfer in model. Falling snow is included, because the radiation in this model uses cloud ice plus snow. Rain is not included, because its mass does not affect the radiation."
+    pipelines:
+      - alevel_snow_pipeline
+    lazy_write: true
+
   - name: cli
     ps_path: *dp
     ps_pattern: atmos_1h_sfc_sp_.*\.nc
@@ -892,6 +987,8 @@ rules:
     compound_name: atmos.cli.tavg-al-hxy-u.mon.glb
     model_variable: cli
     lazy_write: true
+    variable_attributes:
+      comment: "Includes both large-scale and convective cloud.  This is calculated as the mass of cloud ice in the grid cell divided by the mass of air (including the water in all phases) in the grid cell. It includes precipitating hydrometeors ONLY if the precipitating hydrometeors affect the calculation of radiative transfer in model. Falling snow is not included, because the model did not write it out. It does affect the radiation in this model (cloud ice plus snow is used there), so the values are too low by this definition."
 
   - name: clw
     ps_path: *dp
@@ -906,55 +1003,9 @@ rules:
     model_variable: clw
     lazy_write: true
 
-  # Stratiform cloud (cls, clis, clws). IFS has one prognostic cloud scheme;
-  # convection feeds it by detrainment and has no cloud fraction of its own
-  # (cldpp.F90:71, convective cloud cover "0. at the moment"). Stratiform
-  # cloud is therefore the total cloud of cl, cli and clw, from the same
-  # sources. The same statement belongs in the EMD cloud description.
-  - name: cls
-    ps_path: *dp
-    ps_pattern: atmos_1h_sfc_sp_.*\.nc
-    ps_variable: sp
-    pipelines:
-      - alevel_pipeline
-    inputs:
-      - path: *dp
-        pattern: atmos_day_ml_cl_.*\.nc
-    compound_name: atmos.cls.tavg-al-hxy-u.mon.glb
-    model_variable: cl
-    lazy_write: true
-    variable_attributes:
-      comment: "Identical to cl: OpenIFS has a single prognostic cloud scheme that convection feeds by detrainment, and no separate convective cloud fraction (cldpp.F90, convective cloud cover is zero)."
-
-  - name: clis
-    ps_path: *dp
-    ps_pattern: atmos_1h_sfc_sp_.*\.nc
-    ps_variable: sp
-    pipelines:
-      - alevel_pipeline
-    inputs:
-      - path: *dp
-        pattern: atmos_mon_ml_cli_.*\.nc
-    compound_name: atmos.clis.tavg-al-hxy-u.mon.glb
-    model_variable: cli
-    lazy_write: true
-    variable_attributes:
-      comment: "Identical to cli: OpenIFS has a single prognostic cloud scheme that convection feeds by detrainment, and no separate convective cloud condensate (cldpp.F90, convective cloud cover is zero)."
-
-  - name: clws
-    ps_path: *dp
-    ps_pattern: atmos_1h_sfc_sp_.*\.nc
-    ps_variable: sp
-    pipelines:
-      - alevel_pipeline
-    inputs:
-      - path: *dp
-        pattern: atmos_mon_ml_clw_.*\.nc
-    compound_name: atmos.clws.tavg-al-hxy-u.mon.glb
-    model_variable: clw
-    lazy_write: true
-    variable_attributes:
-      comment: "Identical to clw: OpenIFS has a single prognostic cloud scheme that convection feeds by detrainment, and no separate convective cloud condensate (cldpp.F90, convective cloud cover is zero)."
+  # No cls, clis, clws (F99): OpenIFS has one prognostic cloud scheme, and convection detrains into it
+  # (cloudsc.F90, section 3.2). cl, cli and clw hold stratiform and convective cloud together, so the
+  # stratiform part cannot be separated. Copies of cl, cli and clw were withdrawn (Jan, 2026-12-31).
 
   # ============================================================
   # 3-hourly instantaneous surface (3hrPt)

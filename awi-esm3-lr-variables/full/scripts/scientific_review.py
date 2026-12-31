@@ -22,9 +22,9 @@ def finding_action(finding, compound, rule=None):
 
 
 def seaice_means(rule, name, ids):
-    """F74-F77, F81: monthly sea-ice means. The steps are installed by
+    """F74-F77, F81, F97: monthly sea-ice means. The steps are installed by
     full_cmorization.install_seaice_steps; here only inputs and flags."""
-    if not ids&{'F74','F75','F76','F77','F81'}:
+    if not ids&{'F74','F75','F76','F77','F81','F97'}:
         return
     path=(rule.get('inputs') or [{}])[0].get('path')
     if 'aice_path' not in rule and path:
@@ -38,7 +38,7 @@ def seaice_means(rule, name, ids):
         # without those streams fall back to the masked growth rates.
         if rule.get('model_variable')=='sidm_dyn':rule['lr_seaice_mask_period']=True
         if rule.get('model_variable') in ('thdgrarea','dyngrarea'):rule['lr_seaice_mean']='zero_without_ice'
-    if 'F81' in ids and rule.get('model_variable')=='sisn_mlt':rule['lr_seaice_mask_period']=True
+    if ids&{'F81','F97'} and rule.get('model_variable') in ('sisn_mlt','sisn_sbl'):rule['lr_seaice_mask_period']=True
     if 'F77' in ids and name=='simpconc':rule['clip_maximum']=100.
 
 

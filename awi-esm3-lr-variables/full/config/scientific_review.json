@@ -665,7 +665,6 @@
         "seaIce.rsds.tavg-u-hxy-si.mon.glb",
         "seaIce.rsus.tavg-u-hxy-si.day.glb",
         "seaIce.rsus.tavg-u-hxy-si.mon.glb",
-        "seaIce.sbl.tavg-u-hxy-si.mon.glb",
         "seaIce.sifllattop.tavg-u-hxy-si.mon.glb",
         "seaIce.siflsenstop.tavg-u-hxy-si.mon.glb"
       ],
@@ -1462,13 +1461,13 @@
     },
     {
       "id": "F58",
-      "verdict": "REVIEW_REQUIRED",
+      "verdict": "CONFIRMED_MISMATCH",
       "title": "Snow sublimation is not partitioned from bare-ice sublimation",
-      "detail": "The requested seaIce.sbl describes loss of snow mass and says to assign combined sublimation there only while ice is snow covered. The producer ice_sublimation is subli, the potential ice-tile flux, before a separate snow-versus-ice budget partition is written. The current map has no snow-presence conditioning. A source/header match alone therefore does not establish the requested snow-only quantity.",
+      "detail": "The requested seaIce.sbl describes loss of snow mass and says to assign combined sublimation there only while ice is snow covered. The producer ice_sublimation is subli, the potential ice-tile flux, before a separate snow-versus-ice budget partition is written. The current map has no snow-presence conditioning. A source/header match alone therefore does not establish the requested snow-only quantity. Resolved by F97: sisn_sbl is the snow part of the sublimation.",
       "products": [
         "seaIce.sbl.tavg-u-hxy-si.mon.glb"
       ],
-      "action": "review_required",
+      "action": "use_fesom_snow_budget",
       "evidence": [
         {
           "path": "fesom-2.8/src/ice_thermo_cpl.F90",
@@ -2295,6 +2294,71 @@
         {
           "check": "fesom.mesh and std_dens (2026-12-31)",
           "detail": "std_dens runs from 0 to 40, sea water has 1020 to 1050 kg m-3"
+        }
+      ]
+    },
+    {
+      "id": "F97",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Snow sublimation over sea ice was the snow evaporation over land",
+      "detail": "The CMIP7 comment of seaIce.sbl is \"Rate of change of snow mass through sublimation divided by grid-cell area\". The recipe used the OpenIFS snow evaporation (es), which is zero over sea ice. It is now the FESOM snow budget term sisn_sbl, negative for a loss of snow like snm (F81). Runs without sisn_sbl cannot deliver it. Published files were repaired with repair_sbl_ice.py or withdrawn (Jan, 2026-12-31).",
+      "products": [
+        "seaIce.sbl.tavg-u-hxy-si.mon.glb"
+      ],
+      "action": "use_fesom_snow_budget",
+      "evidence": [
+        {
+          "path": "fesom-2.8/src/ice_thermo_cpl.F90",
+          "line": 446,
+          "excerpt": "d_snsbl = (hsnold-hsn_in)*rhosno/dt - d_snf"
+        },
+        {
+          "check": "historical 1990 (2026-12-31)",
+          "detail": "published +38 Gt/yr with 90 % zeros, sisn_sbl -982 Gt/yr; sisn_snf + sisn_sbl + sisn_mlt + sisn_si = sisn_th to 6e-8 of the maximum"
+        }
+      ]
+    },
+    {
+      "id": "F98",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Falling snow is missing in cli, clivi and clwvi",
+      "detail": "CMIP7 wants precipitating hydrometeors included if they affect the radiation. ecRad gets cloud ice plus snow; the rain mass is not used. The recipes had only the cloud ice. Rules with the snow (cswc, tcsw) come first; runs that did not write it say so in the comment. Published files got the comment with repair_snow_note.py (Jan, 2026-12-31).",
+      "products": [
+        "atmos.cli.tavg-al-hxy-u.mon.glb",
+        "atmos.clivi.tavg-u-hxy-u.mon.glb",
+        "atmos.clwvi.tavg-u-hxy-u.mon.glb",
+        "atmos.clivi.tavg-u-hxy-u.day.glb",
+        "atmos.clwvi.tavg-u-hxy-u.day.glb"
+      ],
+      "action": "add_snow_where_written",
+      "evidence": [
+        {
+          "path": "oifs-48r1/ifs-source/arpifs/phys_radi/radiation_scheme.F90",
+          "line": 566,
+          "excerpt": "YLCLOUD%Q_ICE(KIDIA:KFDIA,:)    = PQ_ICE(KIDIA:KFDIA,:) + PQ_SNOW(KIDIA:KFDIA,:)"
+        },
+        {
+          "check": "historical 1990 (2026-12-31)",
+          "detail": "global mean cloud ice 0.021 kg m-2, rain plus snow (tcw - tcwv - tclw - tciw) 0.062 kg m-2"
+        }
+      ]
+    },
+    {
+      "id": "F99",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Stratiform cloud was a copy of the total cloud",
+      "detail": "OpenIFS has one prognostic cloud scheme and convection detrains into it, so cl, cli and clw hold stratiform and convective cloud together. cls, clis and clws were copies of them. The stratiform part cannot be separated. Withdrawn (Jan, 2026-12-31).",
+      "products": [
+        "atmos.cls.tavg-al-hxy-u.mon.glb",
+        "atmos.clis.tavg-al-hxy-u.mon.glb",
+        "atmos.clws.tavg-al-hxy-u.mon.glb"
+      ],
+      "action": "blocked_invalid_mapping",
+      "evidence": [
+        {
+          "path": "oifs-48r1/ifs-source/arpifs/phys_ec/cloudsc.F90",
+          "line": 1448,
+          "excerpt": "ZCONVSRCE(JL,NCLDQI) = PLUDELI(JL,JK,2)*ZDTGDP(JL)"
         }
       ]
     }

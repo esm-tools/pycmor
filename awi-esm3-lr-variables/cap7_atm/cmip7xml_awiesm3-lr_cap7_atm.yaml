@@ -154,6 +154,24 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
+  # Sum of the summed_variables, one input per term: a missing term blocks the rule.
+  - name: cloud_snow_pipeline
+    steps:
+      - pycmor.core.gather_inputs.load_mfdataset
+      - script://$PYCMOR_HOME/examples/custom_steps.py:sum_variables
+      - pycmor.std_lib.timeaverage.timeavg
+      - pycmor.std_lib.set_time_bounds
+      - pycmor.std_lib.units.handle_unit_conversion
+      - pycmor.std_lib.attributes.set_global
+      - pycmor.std_lib.attributes.set_variable
+      - pycmor.std_lib.attributes.set_coordinates
+      - pycmor.std_lib.dimensions.map_dimensions
+      - pycmor.core.caching.manual_checkpoint
+      - pycmor.std_lib.generic.trigger_compute
+      - pycmor.std_lib.generic.show_data
+      - pycmor.std_lib.files.save_dataset
+      - pycmor.std_lib.qc.run_compliance_checker
+
   # snc: snow cover from snow depth (sd)
   - name: snc_pipeline
     steps:
@@ -466,12 +484,31 @@ rules:
     compound_name: atmos.prw.tavg-u-hxy-u.day.glb
     model_variable: prw
 
+  # Falling snow belongs in cli, clivi and clwvi, because ecRad gets cloud ice plus snow (radiation_scheme.F90:566);
+  # rain is not part of the radiation mass (F98). The rule with the snow comes first and needs the snow output
+  # (tcsw); runs without it use the next rule, whose comment says what is missing.
+  - name: clivi_snow_day
+    inputs:
+      - path: *dp
+        pattern: atmos_day_clivi_.*\.nc
+      - path: *dp
+        pattern: atmos_day_tcsw_.*\.nc
+    compound_name: atmos.clivi.tavg-u-hxy-u.day.glb
+    model_variable: clivi
+    summed_variables: [clivi, tcsw]
+    variable_attributes:
+      comment: "calculate mass of ice water in the column divided by the area of the column (not just the area of the cloudy portion of the column). This includes precipitating frozen hydrometeors ONLY if the precipitating hydrometeors affect the calculation of radiative transfer in model. Falling snow is included, because the radiation in this model uses cloud ice plus snow. Rain is not included, because its mass does not affect the radiation."
+    pipelines:
+      - cloud_snow_pipeline
+
   - name: clivi_day
     inputs:
       - path: *dp
         pattern: atmos_day_clivi_.*\.nc
     compound_name: atmos.clivi.tavg-u-hxy-u.day.glb
     model_variable: clivi
+    variable_attributes:
+      comment: "calculate mass of ice water in the column divided by the area of the column (not just the area of the cloudy portion of the column). This includes precipitating frozen hydrometeors ONLY if the precipitating hydrometeors affect the calculation of radiative transfer in model. Falling snow is not included, because the model did not write it out. It does affect the radiation in this model (cloud ice plus snow is used there), so the values are too low by this definition."
 
   - name: snw_day
     inputs:
@@ -484,6 +521,22 @@ rules:
   # Part 2: Daily pipeline-computed surface fields
   # ============================================================
 
+  - name: clwvi_snow_day
+    inputs:
+      - path: *dp
+        pattern: atmos_day_tclw_.*\.nc
+      - path: *dp
+        pattern: atmos_day_clivi_.*\.nc
+      - path: *dp
+        pattern: atmos_day_tcsw_.*\.nc
+    compound_name: atmos.clwvi.tavg-u-hxy-u.day.glb
+    model_variable: tclw
+    summed_variables: [tclw, clivi, tcsw]
+    variable_attributes:
+      comment: "calculate mass of condensed (liquid + ice) water in the column divided by the area of the column (not just the area of the cloudy portion of the column). This includes precipitating hydrometeors ONLY if the precipitating hydrometeors affect the calculation of radiative transfer in model. Falling snow is included, because the radiation in this model uses cloud ice plus snow. Rain is not included, because its mass does not affect the radiation."
+    pipelines:
+      - cloud_snow_pipeline
+
   - name: clwvi_day
     inputs:
       - path: *dp
@@ -495,6 +548,8 @@ rules:
     second_variable: clivi
     pipelines:
       - clwvi_pipeline
+    variable_attributes:
+      comment: "calculate mass of condensed (liquid + ice) water in the column divided by the area of the column (not just the area of the cloudy portion of the column). This includes precipitating hydrometeors ONLY if the precipitating hydrometeors affect the calculation of radiative transfer in model. Falling snow is not included, because the model did not write it out. It does affect the radiation in this model (cloud ice plus snow is used there), so the values are too low by this definition."
 
   - name: snc_day
     inputs:
