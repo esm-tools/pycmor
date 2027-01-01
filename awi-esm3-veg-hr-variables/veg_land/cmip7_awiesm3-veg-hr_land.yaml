@@ -554,6 +554,10 @@ rules:
       - lpjg_yearly_pipeline
 
   # --- Yearly Lut variables (Eyr) ---
+  #
+  # cProductLut, cSoilLut, cVegLut and fracLut are requested as "end of year
+  # values": end_of_year_value stamps the state after 31 December of year Y as
+  # 1 January of Y+1, and the file name carries Y+1.
 
   # cLitterLut is not delivered (Jan, 2026-12-28): LPJ-GUESS adds the coarse woody
   # debris to it, and there is no debris table per land-use tile to take it out
@@ -565,6 +569,7 @@ rules:
         pattern: "*/run1/cProductLut_yearly.out"
     compound_name: land.cProductLut.tpt-u-hxy-multi.yr.glb
     model_variable: psl
+    end_of_year_value: true
     source_units: "kg m-2"
     file_timespan: "10YS"
     pipelines:
@@ -576,6 +581,7 @@ rules:
         pattern: "*/run1/cSoilLut_yearly.out"
     compound_name: land.cSoilLut.tpt-u-hxy-multi.yr.glb
     model_variable: psl
+    end_of_year_value: true
     source_units: "kg m-2"
     file_timespan: "10YS"
     pipelines:
@@ -587,6 +593,7 @@ rules:
         pattern: "*/run1/cVegLut_yearly.out"
     compound_name: land.cVegLut.tpt-u-hxy-multi.yr.glb
     model_variable: psl
+    end_of_year_value: true
     source_units: "kg m-2"
     file_timespan: "10YS"
     pipelines:
@@ -598,6 +605,7 @@ rules:
         pattern: "*/run1/fracLut_yearly.out"
     compound_name: land.fracLut.tpt-u-hxy-u.yr.glb
     model_variable: psl
+    end_of_year_value: true
     source_units: "%"
     file_timespan: "10YS"
     pipelines:

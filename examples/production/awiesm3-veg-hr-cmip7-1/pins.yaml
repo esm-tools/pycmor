@@ -84,3 +84,4 @@ inputs:
   /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/ch4_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc: f40936b687f0e4bcdd3b45df7ab15946
   /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/co2_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc: 4d999f45b0b5102b2a71364c4ef73ae9
   /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/n2o_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc: ce04a49c0abf43cfe3d2dc87f8105997
+  /work/ab0246/a270092/input/oifs-48r1/ifsdata/greenhouse_gas_climatology_48r1.nc: 72f8c6c5610b4d11161ae0c3651f99c1
