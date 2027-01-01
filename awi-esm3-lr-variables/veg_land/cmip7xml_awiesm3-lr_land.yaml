@@ -165,7 +165,10 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
-  # LPJ-GUESS yearly Lut loader (Lon/Lat/Year/psl/crp/pst/urb format)
+  # LPJ-GUESS yearly Lut loader (Lon/Lat/Year/psl/crp/pst/urb format). The
+  # request wants end-of-year values for the yearly point products, so their
+  # rules set end_of_year_value: the state after 31 December is stamped on
+  # 1 January of the next year, and the file carries that year (F101).
   - name: lpjg_yearly_lut_pipeline
     throttle_group: veg_land_serial
     steps:
@@ -496,6 +499,7 @@ rules:
       - path: *ldp
         pattern: "**/cLitterLut_yearly.out"
     compound_name: land.cLitterLut.tpt-u-hxy-multi.yr.glb
+    end_of_year_value: true
     model_variable: psl
     source_units: "kg m-2"
     file_timespan: "10YS"
@@ -507,6 +511,7 @@ rules:
       - path: *ldp
         pattern: "**/cProductLut_yearly.out"
     compound_name: land.cProductLut.tpt-u-hxy-multi.yr.glb
+    end_of_year_value: true
     model_variable: psl
     source_units: "kg m-2"
     file_timespan: "10YS"
@@ -518,6 +523,7 @@ rules:
       - path: *ldp
         pattern: "**/cSoilLut_yearly.out"
     compound_name: land.cSoilLut.tpt-u-hxy-multi.yr.glb
+    end_of_year_value: true
     model_variable: psl
     source_units: "kg m-2"
     file_timespan: "10YS"
@@ -529,6 +535,7 @@ rules:
       - path: *ldp
         pattern: "**/cVegLut_yearly.out"
     compound_name: land.cVegLut.tpt-u-hxy-multi.yr.glb
+    end_of_year_value: true
     model_variable: psl
     source_units: "kg m-2"
     file_timespan: "10YS"
@@ -540,6 +547,7 @@ rules:
       - path: *ldp
         pattern: "**/fracLut_yearly.out"
     compound_name: land.fracLut.tpt-u-hxy-u.yr.glb
+    end_of_year_value: true
     model_variable: psl
     source_units: "%"
     file_timespan: "10YS"

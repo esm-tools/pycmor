@@ -1934,7 +1934,8 @@ def validate_grid_output(task, expected, rule, files, metadata):
         support_module('decadal_support').validate_decadal_output(
             files, task['window_start'], task['window_end'])
     elif freq!='fx':
-        cover_dates(dates,task['year'],freq,calendar)
+        # State at the end of the model year: stamped on 1 January of the next one (F101).
+        cover_dates(dates,task['year']+bool(rule.get('end_of_year_value')),freq,calendar)
         if freq in ('1hr', '3hr', '6hr') and compound.split('.')[2].startswith('tpt-'):
             validate_subdaily_point_times(task, dict(expected, **rule), dates)
         if rule.get('previous_year_input') and dates != [

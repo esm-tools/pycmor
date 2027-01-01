@@ -1675,8 +1675,8 @@ def broadcast_forcing_year_to_monthly(data, rule):
 # changes CO2 only: file (as read), 1pct (L1pctCO2) or abrupt4x (LANxCO2 with
 # RNxCO2=4). The experiment profiles in repoint_hr_year.py set both.
 _CO2_SCENARIOS = ("file", "1pct", "abrupt4x")
-# OpenIFS constants: M(CO2)/M(air) (ZCO2RMWG), Earth radius RA, gravity RG.
-_CO2_RMWG = 1.5191923
+# OpenIFS constants: M(CO2)/M(air) (RMCO2/RMD), Earth radius RA, gravity RG.
+_CO2_RMWG = 44.0095 / 28.9644
 _EARTH_RADIUS = 6371229.0
 _GRAVITY = 9.80665
 
@@ -1777,11 +1777,14 @@ def co2mass_from_prescribed_co2(data, rule):
     """
     Total atmospheric CO2 mass (kg) per month, as the model prescribed it.
 
-    AWI-ESM3 carries no CO2 tracer. OpenIFS radiation uses one global mass
-    mixing ratio, RCARDI = CO2[ppm] * 1e-6 * M(CO2)/M(air), so the CO2 mass
-    the model holds is RCARDI times the mass of the atmosphere, taken here
-    from the month's area-weighted global-mean surface pressure (``data``,
-    monthly ``sp`` on the regular lat-lon grid): mass = ps * 4 pi RA^2 / RG.
+    AWI-ESM3 carries no CO2 tracer. OpenIFS radiation uses the prescribed
+    global mean (at the surface) spread over latitude, pressure and month by
+    its gas climatology (NGHGRAD=16, see ``oifs_ghg_climatology_field``). The
+    mass is the mole-weighted mean of that field (``_ghgclim_air_mean``) times
+    M(CO2)/M(air) times the mass of the atmosphere, taken from the month's
+    area-weighted global-mean surface pressure (``data``, monthly ``sp`` on
+    the regular lat-lon grid): mass = ps * 4 pi RA^2 / RG. Without
+    ``ghg_climatology_file`` the prescribed mean is used for the whole column.
 
     Rule attributes:
       - ``co2_scenario``: file | 1pct | abrupt4x, set by the experiment
@@ -1790,6 +1793,7 @@ def co2mass_from_prescribed_co2(data, rule):
         abrupt4x; null (historical) follows the model year.
       - ``co2_forcing_file``: the annual global-mean input4MIPs CO2 file the
         model read.
+      - ``ghg_climatology_file``: the gas climatology of the model's radiation.
     """
     scenario = rule.get("co2_scenario") or "file"
     if scenario not in _CO2_SCENARIOS:
@@ -1816,6 +1820,8 @@ def co2mass_from_prescribed_co2(data, rule):
     mole_fraction = xr.DataArray(np.asarray(ppm), dims=time_name, coords={time_name: da[time_name]})
     logger.info(f"co2mass: scenario={scenario} base_year={fixed_year} CO2 ppm {ppm[0]:.3f} .. {ppm[-1]:.3f}")
 
+    if rule.get("ghg_climatology_file"):
+        mole_fraction = mole_fraction * _ghgclim_air_mean(da, "co2", rule.get("ghg_climatology_file"))
     result = (mole_fraction * 1e-6 * _CO2_RMWG * atmosphere_mass).astype("float64")
     result.attrs = {"units": "kg"}
     result.name = rule.model_variable
@@ -3227,11 +3233,11 @@ def compute_zostoga_fixed_reference(data, rule):
 _OPLAYER4_EDGES_M = (0.0, 300.0, 700.0, 2000.0, np.inf)
 _OPLAYER4_PDEPTH_BAR = (15.0, 50.0, 136.0, 1000.0)
 _SEAWATER_RHO = 1025.0
-_GRAVITY = 9.81
+_OCEAN_GRAVITY = 9.81
 
 
 def _depth_to_bar(metres):
-    return _SEAWATER_RHO * _GRAVITY * np.asarray(metres, dtype=float) / 1e5
+    return _SEAWATER_RHO * _OCEAN_GRAVITY * np.asarray(metres, dtype=float) / 1e5
 
 
 def integrate_over_pressure_layers(data: xr.DataArray, rule) -> xr.Dataset:
@@ -5526,6 +5532,11 @@ def load_lpjguess_yearly_lut(data, rule):
 
     Returns an xarray Dataset with dimensions (time, ncells). Reads the
     column specified by rule.model_variable (typically 'psl').
+
+    With ``end_of_year_value: true`` on the rule the value is the state at the
+    end of the row's year (LPJ-GUESS writes it after 31 December), and it is
+    stamped in the following year. ``set_time_bounds`` puts a yearly point on
+    1 January, so the state after 31 December 1990 is written as 1991-01-01.
     """
     import cftime
     import pandas as pd
@@ -5570,7 +5581,8 @@ def load_lpjguess_yearly_lut(data, rule):
     lat_vals = coords_df["Lat"].values
     ncells = len(coords_df)
 
-    times = [cftime.DatetimeProlepticGregorian(int(yr), 7, 1) for yr in years]
+    shift = 1 if rule.get("end_of_year_value") else 0
+    times = [cftime.DatetimeProlepticGregorian(int(yr) + shift, 7, 1) for yr in years]
 
     model_variable = rule.get("model_variable", "psl")
     lu_map = _lut_column_map(df_all.columns, rule)
@@ -8886,6 +8898,92 @@ def _ghgclim_latitude_weights(clim_lat, lat):
     return idx, w
 
 
+def _ghgclim_surface_mean(vmr, clim_lat):
+    """The climatology's own surface mean, cos(lat) weighted over the 12 months (yomclim.F90)."""
+    weight = np.cos(np.deg2rad(clim_lat))
+    return float((vmr[:, -1, :] * weight).sum() / (12.0 * weight.sum()))
+
+
+def _ghgclim_air_mean(ps, gas, climatology_file):
+    """Global mean of a gas over the mass of air, relative to its prescribed (surface) mean.
+
+    The model prescribes a global-mean surface value and multiplies the gas
+    climatology with it, so the mean over the whole atmosphere is smaller, for
+    example by 3 % for CH4. The mapping onto the model layers conserves the
+    accumulated gas mass in pressure. The mean weighted by the moles of air is
+    therefore the accumulated climatology down to the surface pressure, summed
+    over the area and divided by the sum of the surface pressure. Returns one
+    factor for each month of ``ps`` (monthly means on the regular grid).
+    """
+    tdim = next(d for d in ps.dims if str(d).startswith("time"))
+    spatial = [d for d in ps.dims if d != tdim]
+    with xr.open_dataset(climatology_file) as clim:
+        vmr = clim[f"{gas}_vmr"].transpose("month", "level", "latitude").values.astype(float)
+        pressure = clim["pressure"].values.astype(float)
+        clim_lat = clim["latitude"].values.astype(float)
+    relative = vmr / _ghgclim_surface_mean(vmr, clim_lat)
+    half = _ghgclim_half_levels(pressure)
+    layers = np.diff(half)[None, :, None]
+    lat = ps["lat"].broadcast_like(ps.isel({tdim: 0})).transpose(*spatial).values.ravel()
+    weight = np.cos(np.deg2rad(lat))
+    ilat, wlat = _ghgclim_latitude_weights(clim_lat, lat)
+    values = ps.transpose(tdim, *spatial)
+    accumulated = {}
+    factors = []
+    for i, (year, month) in enumerate(zip(ps[tdim].dt.year.values, ps[tdim].dt.month.values)):
+        leap = bool((year % 4 == 0 and year % 100 != 0) or year % 400 == 0)
+        if leap not in accumulated:
+            field = np.einsum("oc,clj->olj", _ghgclim_time_weights(2000 if leap else 2001), relative)
+            mass = np.cumsum(field * layers, axis=1)
+            accumulated[leap] = np.concatenate([np.zeros((12, 1, clim_lat.size)), mass], axis=1)
+        mass = accumulated[leap][int(month) - 1]
+        surface = np.asarray(values.isel({tdim: i}).values, dtype=float).ravel()
+        if not np.isfinite(surface).all():
+            raise ValueError("_ghgclim_air_mean: surface pressure has missing values")
+        k = np.clip(np.searchsorted(half, surface, side="right") - 1, 0, pressure.size - 1)
+        frac = (surface - half[k]) / (half[k + 1] - half[k])
+        south = mass[k, ilat] + frac * (mass[k + 1, ilat] - mass[k, ilat])
+        north = mass[k, ilat + 1] + frac * (mass[k + 1, ilat + 1] - mass[k, ilat + 1])
+        column = south * (1.0 - wlat) + north * wlat
+        factors.append(float((column * weight).sum() / (surface * weight).sum()))
+    return xr.DataArray(np.asarray(factors), dims=tdim, coords={tdim: ps[tdim]})
+
+
+def oifs_ghg_global_mean(data, rule):
+    """Global-mean mole fraction of a prescribed gas, weighted by the moles of air.
+
+    The request asks for the mean over height, area and time with all samples
+    weighted by the number of moles of air. The input4MIPs global mean the
+    model reads is a surface value; its radiation gives the gas the vertical
+    and meridional shape of the climatology (``oifs_ghg_climatology_field``).
+    Each month is the prescribed value of that month times
+    ``_ghgclim_air_mean``, so it agrees with the mass-weighted mean of the 3D
+    product. ``data`` is the monthly surface pressure on the regular grid. The
+    result has the units of the forcing file (ppb or ppt).
+
+    Rule attributes: ``ghg_gas``, ``ghg_climatology_file``,
+    ``ghg_forcing_file`` and ``forcing_year``.
+    """
+    gas = rule.get("ghg_gas")
+    fixed = rule.get("forcing_year")
+    fixed = None if fixed is None else int(fixed)
+    ps = data if isinstance(data, xr.DataArray) else data[rule.model_variable]
+    tdim = next(d for d in ps.dims if str(d).startswith("time"))
+    with xr.open_dataset(rule.get("ghg_forcing_file"), decode_times=xr.coders.CFDatetimeCoder(use_cftime=True)) as f:
+        series = ghg_annual_record(f[gas].load(), rule, gas)
+        attrs = {"units": f[gas].attrs["units"]}
+    target = [
+        oifs_ghg_mole_fraction(int(y), int(m), series, fixed)
+        for y, m in zip(ps[tdim].dt.year.values, ps[tdim].dt.month.values)
+    ]
+    factor = _ghgclim_air_mean(ps, gas, rule.get("ghg_climatology_file"))
+    result = (factor * np.asarray(target)).astype("float64")
+    logger.info(f"{gas}: surface mean {target[0]:.6g}, mean over the air {float(result[0]):.6g}")
+    result.attrs = attrs
+    result.name = rule.model_variable
+    return result
+
+
 def oifs_ghg_climatology_field(data, rule):
     """CH4 or N2O mole fraction as the OpenIFS radiation used it.
 
@@ -8943,8 +9041,7 @@ def oifs_ghg_climatology_field(data, rule):
         vmr = clim[f"{gas}_vmr"].transpose("month", "level", "latitude").values.astype(float)
         pressure = clim["pressure"].values.astype(float)
         clim_lat = clim["latitude"].values.astype(float)
-    weight = np.cos(np.deg2rad(clim_lat))
-    surface_mean = float((vmr[:, -1, :] * weight).sum() / (12.0 * weight.sum()))
+    surface_mean = _ghgclim_surface_mean(vmr, clim_lat)
 
     year = _resolve_year(rule)
     fixed = rule.get("forcing_year")

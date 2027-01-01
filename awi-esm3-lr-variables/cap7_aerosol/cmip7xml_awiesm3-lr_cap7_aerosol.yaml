@@ -32,19 +32,18 @@ jobqueue:
     walltime: '00:30:00'
 
 pipelines:
-  # GHG scalar pipeline: the 12 monthly values OpenIFS used in the model
-  # year, from the centennial input4MIPs forcing record: forcing_year's
-  # values (1850; piControl, 1pctCO2, abrupt-4xCO2), or with forcing_year
-  # null the model year's own, interpolated monthly (historical).
-  # `year` (model year) is injected per-run by examples/repoint_hr_year.py;
-  # `forcing_year` is set in the inherit block and by the historical profile.
-  # Without this, the rule would emit one output file per year of the input
-  # record (273 files for a 1750-2022 forcing file).
+  # Global-mean gas mole fractions (F103): the values OpenIFS used in the model
+  # year, from the input4MIPs record: forcing_year's values (1850; piControl,
+  # 1pctCO2, abrupt-4xCO2), or with forcing_year null the model year's own,
+  # interpolated monthly (historical). Those are surface means; the step turns
+  # them into the mean weighted by the moles of air that the request asks for,
+  # with the gas climatology of the model's radiation and the monthly surface
+  # pressure. `forcing_year` is set in the inherit block and by the profiles.
   - name: ghg_scalar_pipeline
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
-      - script://$PYCMOR_HOME/examples/custom_steps.py:broadcast_forcing_year_to_monthly
+      - script://$PYCMOR_HOME/examples/custom_steps.py:oifs_ghg_global_mean
       - script://$PYCMOR_HOME/examples/custom_steps.py:scale_by_constant
       - pycmor.std_lib.set_time_bounds
       - pycmor.std_lib.attributes.set_global
@@ -155,15 +154,15 @@ pipelines:
       - pycmor.std_lib.files.save_dataset
       - pycmor.std_lib.qc.run_compliance_checker
 
-  # Global-mean tclm: the 12 monthly 1850 values of ghg_scalar_pipeline,
-  # labelled as the climatology of the window.
+  # Global-mean tclm: the values of ghg_scalar_pipeline, averaged by month over
+  # the years of the window (the gas is constant, the surface pressure is not).
   - name: ghg_scalar_climatology_pipeline
     steps:
       - pycmor.core.gather_inputs.load_mfdataset
       - pycmor.std_lib.generic.get_variable
-      - script://$PYCMOR_HOME/examples/custom_steps.py:broadcast_forcing_year_to_monthly
+      - script://$PYCMOR_HOME/examples/custom_steps.py:oifs_ghg_global_mean
       - script://$PYCMOR_HOME/examples/custom_steps.py:scale_by_constant
-      - script://$PYCMOR_HOME/examples/custom_steps.py:as_monthly_climatology
+      - script://$PYCMOR_HOME/examples/custom_steps.py:accumulate_monthly_climatology
       - pycmor.std_lib.attributes.set_global
       - pycmor.std_lib.attributes.set_variable
       - pycmor.std_lib.attributes.set_coordinates
@@ -314,61 +313,68 @@ rules:
 
   # cfc11 is not delivered (Jan, 2026-11-17).
 
-  # cfc12: global-mean mole fraction from input4MIPs (ppt -> file labelled 1E-12).
+  # cfc12: global-mean mole fraction (ppt -> file labelled 1E-12).
   - name: cfc12_mon
     inputs:
-      - path: *ghg
-        pattern: cfc12_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022\.nc
+      - path: *dp
+        pattern: atm_remapped_1m_sp_.*\.nc
     compound_name: atmosChem.cfc12.tavg-u-hm-air.mon.glb
     # Delivered for historical only, from 1950 (Jan, 2026-11-17). shard_tier_yaml.py
     # drops the rule for other experiments and earlier years.
     only_experiments: [historical]
     first_year: 1950
     grid_label: g010  # globales Mittel; CV-TT 2026-09-02: g010 ist das globale Spezialgitter, g190 ein Box-Modell-Gitter
-    model_variable: cfc12
+    model_variable: sp
+    ghg_gas: cfc12
+    ghg_climatology_file: /work/ab0246/a270092/input/oifs-48r1/ifsdata/greenhouse_gas_climatology_48r1.nc
+    ghg_forcing_file: /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/cfc12_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc
     scale_factor: 1.0
     scaled_units: "1E-12"
-    skip_input_year_filter: true
     pipelines:
       - ghg_scalar_pipeline
 
-  # ch4: global-mean mole fraction from input4MIPs annual GHG forcing file.
+  # ch4: global-mean mole fraction, weighted by the moles of air (F103).
   # CMIP7 registry says units='1E-09' (file values are in ppb).
-  # The value is the prescribed global mean. Radiation distributes it with
-  # the OpenIFS gas climatology (NGHGRAD=16), so CH4 is not spatially
-  # uniform; the 3D products follow at the end of the rules.
+  # Radiation distributes the prescribed surface mean with the OpenIFS gas
+  # climatology (NGHGRAD=16), so CH4 is not uniform and the mean over the
+  # atmosphere is 3 % lower. The 3D products follow at the end of the rules.
   - name: ch4_mon
     inputs:
-      - path: *ghg
-        pattern: ch4_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022\.nc
+      - path: *dp
+        pattern: atm_remapped_1m_sp_.*\.nc
     compound_name: atmosChem.ch4.tavg-u-hm-air.mon.glb
     grid_label: g010  # globales Mittel; CV-TT 2026-09-02: g010 ist das globale Spezialgitter, g190 ein Box-Modell-Gitter
-    model_variable: ch4
+    model_variable: sp
+    ghg_gas: ch4
+    ghg_climatology_file: /work/ab0246/a270092/input/oifs-48r1/ifsdata/greenhouse_gas_climatology_48r1.nc
+    ghg_forcing_file: /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/ch4_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc
     scale_factor: 1.0
     scaled_units: "1E-09"
-    skip_input_year_filter: true
     pipelines:
       - ghg_scalar_pipeline
 
   # n2o: same shape as ch4 (ppb -> file labelled 1E-09).
   - name: n2o_mon
     inputs:
-      - path: *ghg
-        pattern: n2o_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022\.nc
+      - path: *dp
+        pattern: atm_remapped_1m_sp_.*\.nc
     compound_name: atmosChem.n2o.tavg-u-hm-air.mon.glb
     grid_label: g010  # globales Mittel; CV-TT 2026-09-02: g010 ist das globale Spezialgitter, g190 ein Box-Modell-Gitter
-    model_variable: n2o
+    model_variable: sp
+    ghg_gas: n2o
+    ghg_climatology_file: /work/ab0246/a270092/input/oifs-48r1/ifsdata/greenhouse_gas_climatology_48r1.nc
+    ghg_forcing_file: /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/n2o_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc
     scale_factor: 1.0
     scaled_units: "1E-09"
-    skip_input_year_filter: true
     pipelines:
       - ghg_scalar_pipeline
 
   # co2mass: total atmospheric CO2 mass. No CO2 tracer, but the CO2 OpenIFS
   # prescribed is known exactly: the input4MIPs value of forcing_year, grown
   # 1%/yr (1pctCO2), times 4 (abrupt-4xCO2), or the file's own year
-  # (historical), interpolated monthly as ece_cmip_ghg.F90 does. Input is
-  # the model's monthly surface pressure, for the atmosphere's mass.
+  # (historical), interpolated monthly as ece_cmip_ghg.F90 does. That is the
+  # surface mean; the mass uses the mean over the air (F103). Input is the
+  # model's monthly surface pressure, for the atmosphere's mass.
   - name: co2mass_mon
     inputs:
       - path: *dp
@@ -377,6 +383,7 @@ rules:
     grid_label: g010  # globale Summe, wie die GHG-Skalare oben
     model_variable: sp
     co2_forcing_file: /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/co2_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc
+    ghg_climatology_file: /work/ab0246/a270092/input/oifs-48r1/ifsdata/greenhouse_gas_climatology_48r1.nc
     pipelines:
       - co2mass_pipeline
 
@@ -456,18 +463,19 @@ rules:
     ghg_climatology_file: /work/ab0246/a270092/input/oifs-48r1/ifsdata/greenhouse_gas_climatology_48r1.nc
     ghg_forcing_file: /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/ch4_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc
 
-  # Twelve monthly copies of the 1850 global mean (ch4globalClim).
+  # Climatology of the same global mean (ch4globalClim).
   - name: ch4_clim_gm
     inputs:
-      - path: *ghg
-        pattern: ch4_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022\.nc
+      - path: *dp
+        pattern: atm_remapped_1m_sp_.*\.nc
     compound_name: atmosChem.ch4.tclm-u-hm-air.mon.glb
     grid_label: g010
-    model_variable: ch4
+    model_variable: sp
+    ghg_gas: ch4
+    ghg_climatology_file: /work/ab0246/a270092/input/oifs-48r1/ifsdata/greenhouse_gas_climatology_48r1.nc
+    ghg_forcing_file: /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/ch4_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc
     scale_factor: 1.0e-9
     scaled_units: "mol mol-1"
-    skip_input_year_filter: true
-    climatology_static_inputs: true
     pipelines:
       - ghg_scalar_climatology_pipeline
 
@@ -520,18 +528,19 @@ rules:
     ghg_climatology_file: /work/ab0246/a270092/input/oifs-48r1/ifsdata/greenhouse_gas_climatology_48r1.nc
     ghg_forcing_file: /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/n2o_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc
 
-  # Twelve monthly copies of the 1850 global mean (n2oglobalClim).
+  # Climatology of the same global mean (n2oglobalClim).
   - name: n2o_clim_gm
     inputs:
-      - path: *ghg
-        pattern: n2o_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022\.nc
+      - path: *dp
+        pattern: atm_remapped_1m_sp_.*\.nc
     compound_name: atmosChem.n2o.tclm-u-hm-air.mon.glb
     grid_label: g010
-    model_variable: n2o
+    model_variable: sp
+    ghg_gas: n2o
+    ghg_climatology_file: /work/ab0246/a270092/input/oifs-48r1/ifsdata/greenhouse_gas_climatology_48r1.nc
+    ghg_forcing_file: /work/ab0246/a270092/input/oifs-48r1/cmip7-data/ghg/n2o_input4MIPs_GHGConcentrations_CMIP_CR-CMIP-1-0-0_gm_1750-2022.nc
     scale_factor: 1.0e-9
     scaled_units: "mol mol-1"
-    skip_input_year_filter: true
-    climatology_static_inputs: true
     pipelines:
       - ghg_scalar_climatology_pipeline
 

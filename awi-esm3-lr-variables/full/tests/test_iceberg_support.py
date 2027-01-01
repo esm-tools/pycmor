@@ -46,7 +46,7 @@ class Tests(unittest.TestCase):
 
     def test_signed_sum_density_and_cavity_zero(self):
         result = steps.combine_surface_terms(self.arrays(), self.grid())
-        np.testing.assert_allclose(result.values, [[.01, -.001, 0.]])
+        np.testing.assert_allclose(result.values, [[.010275, -.0010275, 0.]])
         self.assertEqual(result.attrs['units'], 'kg m-2 s-1')
         self.assertEqual(result.attrs['positive'], 'down')
 
@@ -127,7 +127,7 @@ class Tests(unittest.TestCase):
             support.validate_rule(rule)
             result = steps.load_surface_freshwater(None, rule)
             self.assertEqual(result.shape, (12, 3))
-            np.testing.assert_allclose(result.values, np.tile([.004, -.0004, 0.], (12, 1)))
+            np.testing.assert_allclose(result.values, np.tile([.00411, -.000411, 0.], (12, 1)))
 
     def test_partial_month_bounds_rejected(self):
         import netCDF4
@@ -141,8 +141,8 @@ class Tests(unittest.TestCase):
     def test_independent_sampler_preserves_negative_and_cavity_zero(self):
         with tempfile.TemporaryDirectory() as directory:
             rule = self.fixture(directory)
-            self.assertAlmostEqual(audit.sample_freshwater(rule, 2605, 1, 0), .004)
-            self.assertAlmostEqual(audit.sample_freshwater(rule, 2605, 1, 1), -.0004)
+            self.assertAlmostEqual(audit.sample_freshwater(rule, 2605, 1, 0), .00411)
+            self.assertAlmostEqual(audit.sample_freshwater(rule, 2605, 1, 1), -.000411)
             self.assertEqual(audit.sample_freshwater(rule, 2605, 1, 2), 0.)
 
     def test_independent_audit_rejects_clipped_freezing_and_cavity_missing(self):
@@ -212,7 +212,7 @@ class Tests(unittest.TestCase):
             rule = self.fixture(directory, lat_shift=0.003)
             support.validate_rule(rule)
             self.assertEqual(steps.load_surface_freshwater(None, rule).shape, (12, 3))
-            self.assertAlmostEqual(audit.sample_freshwater(rule, 2605, 1, 0), .004)
+            self.assertAlmostEqual(audit.sample_freshwater(rule, 2605, 1, 0), .00411)
 
     def test_shifted_node_rejected_everywhere(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -232,12 +232,12 @@ class Tests(unittest.TestCase):
             self.assertEqual(result.dims, ('time', 'nod2', 'nz'))
             np.testing.assert_array_equal(result.nz.values, [5., 15., 30., 50.])
             self.assertEqual(result.nz.attrs['standard_name'], 'depth')
-            np.testing.assert_allclose(result.isel(time=0).values, [[.004, 0., 0., np.nan],
-                                                                    [-.0004, 0., 0., 0.],
+            np.testing.assert_allclose(result.isel(time=0).values, [[.00411, 0., 0., np.nan],
+                                                                    [-.000411, 0., 0., 0.],
                                                                     [np.nan, 0., 0., 0.]])
-            np.testing.assert_allclose(result.sum('nz').values, np.tile([.004, -.0004, 0.], (12, 1)))
+            np.testing.assert_allclose(result.sum('nz').values, np.tile([.00411, -.000411, 0.], (12, 1)))
             self.assertEqual(result.attrs['units'], 'kg m-2 s-1')
-            self.assertAlmostEqual(audit.sample_freshwater(rule, 2605, 1, 1, 0), -.0004)
+            self.assertAlmostEqual(audit.sample_freshwater(rule, 2605, 1, 1, 0), -.000411)
             self.assertEqual(audit.sample_freshwater(rule, 2605, 1, 1, 2), 0.)
             self.assertIs(audit.sample_freshwater(rule, 2605, 1, 0, 3), np.ma.masked)
             self.assertIs(audit.sample_freshwater(rule, 2605, 1, 2, 0), np.ma.masked)

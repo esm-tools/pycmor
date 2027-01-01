@@ -316,6 +316,16 @@ class InstantaneousTimeChecksTests(unittest.TestCase):
         result = self.check([first, last])
         self.assertEqual(sum(row['finite_values'] for row in result), 1460)
 
+    def test_end_of_year_value_is_expected_in_the_next_year(self):
+        task = dict(compound='land.hus.tpt-u-hxy-u.yr.glb', year=2604)
+        self.fixture([0.])
+        rule = {'end_of_year_value': True}
+        self.assertEqual(r.check_data(task, [self.path], self.metadata, rule)[0]['finite_values'], 1)
+        with self.assertRaisesRegex(ValueError, 'selected year'):
+            r.check_data(task, [self.path], self.metadata)
+        with self.assertRaisesRegex(ValueError, 'selected year'):
+            r.check_data(dict(task, year=2605), [self.path], self.metadata, rule)
+
     def test_missing_timestamp_still_fails(self):
         self.fixture(np.delete(self.times, 20))
         with self.assertRaisesRegex(ValueError, 'Incomplete 6hr coverage'):
@@ -416,7 +426,7 @@ class ReportingTests(unittest.TestCase):
     def test_worker_preserves_qc_findings_and_does_not_claim_source_audit(self):
         self.qc_findings()
         recipe = self.campaign / 'recipe.yaml'
-        recipe.write_text('fixture: true\n')
+        recipe.write_text('rules: [{end_of_year_value: true}]\n')
         task = dict(compound=COMPOUND, year=2595, key='2595__' + COMPOUND,
                     recipe=str(recipe), recipe_sha256=r.f.digest(recipe))
         metadata = self.campaign / 'metadata.json'
@@ -429,11 +439,12 @@ class ReportingTests(unittest.TestCase):
         with patch.dict(os.environ, {'SLURM_JOB_ID': 'test-job', 'PYTHONOPTIMIZE': '1'}), \
              patch.object(r, 'verify') as verify, \
              patch.object(r.f, 'run_one') as run_one, \
-             patch.object(r, 'check_data', return_value=[{'finite_values': 48}]), \
+             patch.object(r, 'check_data', return_value=[{'finite_values': 48}]) as check, \
              redirect_stdout(io.StringIO()):
             self.assertEqual(r.worker(self.campaign, 0), 0)
             self.assertNotIn('PYTHONOPTIMIZE', os.environ)
         self.assertEqual(verify.call_count, 2)
+        check.assert_called_once_with(task, ['unused.nc'], METADATA, {'end_of_year_value': True})
         run_one.assert_called_once()
         record = r.f.read(self.dest / 'status' / (task['key'] + '.json'))
         self.assertEqual(record['status'], 'CONVERSION_AND_BASIC_CHECKS_PASS')

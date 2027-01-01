@@ -102,8 +102,10 @@ def qc_summary(attempt):
                 checkers=reports)
 
 
-def check_data(task, paths, metadata):
+def check_data(task, paths, metadata, rule=None):
     """Independent additional checks, streamed one output record at a time."""
+    # State at the end of the model year: stamped on 1 January of the next one (F101).
+    shift = bool((rule or {}).get('end_of_year_value'))
     variable = task['compound'].split('.')[1]
     frequency = task['compound'].split('.')[-2]
     # The pinned DReq maps time-point to CMIP7's time1 axis, whose
@@ -203,7 +205,7 @@ def check_data(task, paths, metadata):
         f.support_module('decadal_support').validate_decadal_output(
             paths, task['window_start'], task['window_end'])
     elif frequency != 'fx':
-        f.cover_dates(all_dates, task['year'], frequency, calendar)
+        f.cover_dates(all_dates, task['year'] + shift, frequency, calendar)
     if requires_bounds and frequency in ('mon', 'yr'):
         fields = lambda value: (value.year, value.month, value.day,
                                 value.hour, value.minute, value.second)
@@ -244,8 +246,8 @@ def worker(campaign, index, runner=None):
         metadata = f.read(manifest['config']['metadata'])['Compound Name'][task['compound']]
         recipe = yaml.safe_load(Path(task['recipe']).read_text())
         record['additional_data_checks'] = []
-        for _, files in f.files_by_recipe_grid(recipe, result['validation']['files']):
-            record['additional_data_checks'].extend(check_data(task, files, metadata))
+        for rule, files in f.files_by_recipe_grid(recipe, result['validation']['files']):
+            record['additional_data_checks'].extend(check_data(task, files, metadata, rule))
         verify(manifest, campaign)
         record['status'] = 'CONVERSION_AND_BASIC_CHECKS_PASS'
     except Exception as exc:

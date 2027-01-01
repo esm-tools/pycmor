@@ -8,6 +8,9 @@ from pycmor.awiesm3_lr import _select_years, monthly_time
 
 
 TERMS = ('ibfwb', 'ibfwbv', 'ibfwl', 'ibfwe')
+# The iceberg module divides the melted mass by its own water density, rho_h2o
+# (icb_allocate.F90, icb_thermo.F90), so the same value recovers the mass (F102).
+RHO_WATER = 1027.5  # kg m-3
 # XIOS float32 node coordinates differ from mesh.nc by up to 0.003 deg near the
 # pole; 0.01 deg great-circle is far below the 0.069 deg minimum CORE3 node
 # spacing (same tolerance as the planner, scripts/iceberg_support.py).
@@ -82,7 +85,7 @@ def combine_surface_terms(arrays, grid):
         cleaned = xr.align(*cleaned, join='exact')
     except ValueError as exc:
         raise ValueError('ICEBERG_ALIGNMENT: native coordinates differ') from exc
-    result = sum(cleaned) * 1000.0
+    result = sum(cleaned) * RHO_WATER
     result.attrs = dict(units='kg m-2 s-1', positive='down')
     return result
 
@@ -95,7 +98,7 @@ def load_surface_freshwater(data, rule):
     arrays, opened = {}, []
     try:
         for term in terms:
-            if term.get('units') != 'm s-1' or term.get('coefficient') != 1000.0:
+            if term.get('units') != 'm s-1' or term.get('coefficient') != RHO_WATER:
                 raise ValueError('ICEBERG_CONVERSION: unreviewed source unit or density')
             files = term.get('files')
             if not files or any(not Path(p).is_file() for p in files):

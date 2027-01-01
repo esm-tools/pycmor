@@ -2382,6 +2382,70 @@
           "detail": "soga 34.69891 in January and 34.69830 a year later; the mean of the raw and of the published 3D salinity is 34.69827 and 34.69826"
         }
       ]
+    },
+    {
+      "id": "F101",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "End-of-year land tiles were stamped at the start of the year",
+      "detail": "The request wants end-of-year values for the yearly point products of the land-use tiles. LPJ-GUESS writes them after 31 December, but the files carried 1 January of the same year. They are now stamped on 1 January of the next year and the file carries that year, the only date the compliance check accepts for a yearly point value. The monthly fracLut keeps its stamp, because land use changes on 1 January only.",
+      "products": [
+        "land.cLitterLut.tpt-u-hxy-multi.yr.glb",
+        "land.cProductLut.tpt-u-hxy-multi.yr.glb",
+        "land.cSoilLut.tpt-u-hxy-multi.yr.glb",
+        "land.cVegLut.tpt-u-hxy-multi.yr.glb",
+        "land.fracLut.tpt-u-hxy-u.yr.glb"
+      ],
+      "action": "stamp_end_of_year",
+      "evidence": [
+        {
+          "check": "CMIP7 data request v1.2.2.6",
+          "detail": "comment: end of year values (not annual mean); cell_methods: time: point"
+        }
+      ]
+    },
+    {
+      "id": "F102",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Iceberg melt used 1000 instead of the 1027.5 kg m-3 of the iceberg module",
+      "detail": "The iceberg module divides the melted mass by rho_h2o = 1027.5 kg m-3 to get a volume flux. The recipe multiplied that flux by 1000, so the published mass flux was 2.7 percent too small.",
+      "products": [
+        "ocean.ficeberg.tavg-ol-hxy-sea.mon.glb",
+        "ocean.ficeberg.tavg-u-hxy-sea.mon.glb"
+      ],
+      "action": "multiply_by_model_density",
+      "evidence": [
+        {
+          "path": "fesom-2.8/src/icb_allocate.F90",
+          "line": 83,
+          "excerpt": "rho_h2o = 1027.5"
+        },
+        {
+          "path": "fesom-2.8/src/icb_thermo.F90",
+          "line": 304,
+          "excerpt": "fwb_flux_ib(ib) = -bvl*rho_icb/rho_h2o/dt/REAL(steps_per_ib_step)*scaling(ib)"
+        }
+      ]
+    },
+    {
+      "id": "F103",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Global-mean gases were surface values, not means over the air",
+      "detail": "The request weights the global mean of a gas by the moles of air. The published series were the input4MIPs global means, which the model takes as surface means and spreads with the gas climatology of its radiation (NGHGRAD=16). The mean over the air is about 3.4 percent lower for CH4, 0.9 percent for N2O and CO2 and 3.2 percent for CFC-12. The recipe now accumulates the climatology down to the monthly surface pressure, which equals the mass-weighted mean of the 3D ch4 and n2o. co2mass uses the same mean and the molar masses of the model (44.0095/28.9644).",
+      "products": [
+        "atmosChem.ch4.tavg-u-hm-air.mon.glb",
+        "atmosChem.ch4.tclm-u-hm-air.mon.glb",
+        "atmosChem.n2o.tavg-u-hm-air.mon.glb",
+        "atmosChem.n2o.tclm-u-hm-air.mon.glb",
+        "atmosChem.cfc12.tavg-u-hm-air.mon.glb",
+        "atmos.co2mass.tavg-u-hm-u.mon.glb"
+      ],
+      "action": "mean_over_moles_of_air",
+      "evidence": [
+        {
+          "check": "historical January 1990 (2027-01-01)",
+          "detail": "ch4 1715.4 published, 1655.1 as mass-weighted mean of the published 3D ch4; n2o 308.41 and 305.57"
+        }
+      ]
     }
   ],
   "compatible_profiles": {

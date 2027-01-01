@@ -68,7 +68,7 @@ def _expected_month(grid_file, terms, year, month):
             raise ValueError('ICEBERG_QC: source has nonzero/infinite cavity flux')
         # Distinct from worker implementation: accumulation only on exposed
         # nodes, never a generic fillna; signed freezing is retained.
-        total[~cavity] += values[~cavity] * 1000.0
+        total[~cavity] += values[~cavity] * 1027.5
     return total, cavity, lon, lat
 
 
