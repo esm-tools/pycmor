@@ -3875,6 +3875,42 @@ def compute_volcello_time(data, rule):
     return result
 
 
+def global_volume_mean(data, rule):
+    """Volume-weighted mean of a 3D field over the whole ocean, in double precision.
+
+    result = sum(data * volcello) / sum(volcello), with the fixed cell volume of
+    compute_volcello_fx. For ocean.so.tavg-u-hm-sea: the LR build of FESOM runs in
+    single precision, and the sums behind its scalar ``soga`` lose the signal. It
+    stands still for decades and then jumps, up to 6.4e-4 off, while the salinity
+    drifts by about 1e-5 per year.
+
+    The layer thickness is constant in our runs (linfs), so the mean over time and
+    the mean over the volume can be taken in either order.
+
+    Rule attributes: grid_file and volume_area_file, as for compute_volcello_fx.
+    """
+    with xr.open_dataset(rule.get("grid_file")) as mesh:
+        volume = np.nan_to_num(np.asarray(compute_volcello_fx(mesh, rule).values, dtype="f8"))
+    node_dim = next(d for d in ("nod2", "ncells") if d in data.dims)
+    level_dim = next(d for d in ("nz1", "nz", "lev") if d in data.dims)
+    if (data.sizes[level_dim], data.sizes[node_dim]) != volume.shape:
+        raise ValueError(f"{data.name} has {dict(data.sizes)} cells, the mesh has {volume.shape}")
+    volume = xr.DataArray(volume, dims=(level_dim, node_dim))
+    field = data.astype("f8")
+    missing = (field.isnull() & (volume > 0)).sum((level_dim, node_dim))
+    total = (field.fillna(0.0) * volume).sum((level_dim, node_dim)) / float(volume.sum())
+    result = total.where(missing == 0)
+    result.attrs = dict(
+        data.attrs,
+        processing_note=(
+            f"volume-weighted mean of the monthly three-dimensional {rule.cmor_variable}, "
+            f"sum({rule.cmor_variable}*volcello)/sum(volcello), in double precision"
+        ),
+    )
+    result.name = data.name
+    return result
+
+
 # ============================================================
 # Ice-shelf cavity steps (CORE3 with use_cavity)
 # ============================================================

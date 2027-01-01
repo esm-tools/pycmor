@@ -2361,6 +2361,27 @@
           "excerpt": "ZCONVSRCE(JL,NCLDQI) = PLUDELI(JL,JK,2)*ZDTGDP(JL)"
         }
       ]
+    },
+    {
+      "id": "F100",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Global-mean salinity lost in single-precision sums",
+      "detail": "FESOM's scalar soga is summed over all cells and over the time steps of a month in working precision, and the LR build uses USE_SINGLE_PRECISION=ON. The value stands still for decades and then jumps, up to 6.4e-4 off, while the salinity drifts by about 1e-5 per year. The recipe now takes the volume-weighted mean of the monthly 3D salinity in double precision. Time series without other dimensions are no longer rounded to five digits. Published files were repaired with repair_so_mean.py (Jan, 2027-01-01).",
+      "products": [
+        "ocean.so.tavg-u-hm-sea.mon.glb"
+      ],
+      "action": "volume_mean_of_3d_field",
+      "evidence": [
+        {
+          "path": "fesom-2.8/src/gen_modules_cmor_diag.F90",
+          "line": 308,
+          "excerpt": "soga = soga + salt(k, n2) * mesh%areasvol(k, n2) * mesh%hnode(k, n2)"
+        },
+        {
+          "check": "1pctCO2 1979 (2027-01-01)",
+          "detail": "soga 34.69891 in January and 34.69830 a year later; the mean of the raw and of the published 3D salinity is 34.69827 and 34.69826"
+        }
+      ]
     }
   ],
   "compatible_profiles": {

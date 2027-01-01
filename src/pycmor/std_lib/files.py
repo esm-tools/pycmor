@@ -61,6 +61,7 @@ from .chunking import (
     calculate_chunks_iterative,
     calculate_chunks_simple,
     get_encoding_with_chunks,
+    is_time_series,
 )
 from .dataset_helpers import get_time_label, has_time_axis
 from .global_attributes import _collect_external_cell_measures
@@ -2288,6 +2289,10 @@ def _add_cf_quantization_metadata(ds, rule):
     if not nsd:
         return ds
 
+    # Pure time series (global means) are written exactly, see is_time_series.
+    if all(is_time_series(ds[v]) or ds[v].dtype.kind != "f" or _is_bounds_var_name(str(v)) for v in ds.data_vars):
+        return ds
+
     algorithm = str(quantize_mode).lower()
     is_nsb = algorithm == "bitround"
     attr_name = "quantization_nsb" if is_nsb else "quantization_nsd"
@@ -2331,7 +2336,7 @@ def _add_cf_quantization_metadata(ds, rule):
         if str(var) == container or da.dtype.kind != "f":
             continue
         name = str(var)
-        if _is_bounds_var_name(name):
+        if _is_bounds_var_name(name) or is_time_series(da):
             continue
         if name in formula_terms:
             continue
@@ -2994,7 +2999,8 @@ def _encoding_from_dask_chunks(ds, rule):
         # and bounds/coord variables (CF requires exact values).
         _var_name = str(var)
         _is_bounds_var = _is_bounds_var_name(_var_name)
-        if quantize_mode and significant_digits and da.dtype.kind == "f" and not _is_bounds_var:
+        _exact = _is_bounds_var or is_time_series(da)
+        if quantize_mode and significant_digits and da.dtype.kind == "f" and not _exact:
             var_encoding["quantize_mode"] = quantize_mode
             var_encoding["significant_digits"] = int(significant_digits)
         # CF forbids _FillValue on bounds variables; respect explicit None and
