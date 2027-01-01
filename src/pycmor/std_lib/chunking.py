@@ -407,6 +407,16 @@ def calculate_chunks_simple(
     return chunks
 
 
+def is_time_series(da) -> bool:
+    """True for a variable with no dimension but time, e.g. a global mean.
+
+    These are written exactly. Five digits of BitGroom are steps of 5e-4 in a
+    global-mean salinity of 34.7, more than it drifts in a century, and the
+    file is a few numbers long, so there is nothing to save.
+    """
+    return da.ndim == 0 or (da.ndim == 1 and "time" in str(da.dims[0]))
+
+
 def get_encoding_with_chunks(
     ds: xr.Dataset,
     chunks: Dict[str, int] = None,
@@ -477,7 +487,8 @@ def get_encoding_with_chunks(
         # unstructured cell bounds. BitGroom on them turned the polar
         # corners of g122 from -90 into -90.00024 (COORD006).
         _is_bounds_var = _var_name.endswith(("_bnds", "_bounds")) or _var_name.startswith(("bounds_", "vertices_"))
-        if quantize_mode and significant_digits and ds[var].dtype.kind == "f" and not _is_bounds_var:
+        _exact = _is_bounds_var or is_time_series(ds[var])
+        if quantize_mode and significant_digits and ds[var].dtype.kind == "f" and not _exact:
             var_encoding["quantize_mode"] = quantize_mode
             var_encoding["significant_digits"] = int(significant_digits)
 
