@@ -2528,6 +2528,7 @@ def average_w_interfaces_to_midpoints(data, rule):
     Rule attributes:
       - grid_file: FESOM mesh netCDF (needs ``depth`` for midpoint
         coords and ``depth_bnds`` for the N-vs-N+1 sanity check)
+      - layer_mean_note: text for the processing note, default is for w
     """
     grid_file = rule.get("grid_file")
     if grid_file is None:
@@ -2615,7 +2616,7 @@ def average_w_interfaces_to_midpoints(data, rule):
         result = result.rename({vertical_dim: "nz1"})
 
     result.attrs = dict(data.attrs)
-    result.attrs["processing_note"] = (
+    result.attrs["processing_note"] = rule.get("layer_mean_note") or (
         "Averaged from FESOM w on the top N layer interfaces (i.e. layer "
         "tops, surface at z=0) to N cell-centre midpoints. Bottom BC "
         "w_seabed=0 assumed for the deepest midpoint. Surface BC w=0 "

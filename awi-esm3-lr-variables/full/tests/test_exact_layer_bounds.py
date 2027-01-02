@@ -77,6 +77,9 @@ class ExactLayerBoundsTests(unittest.TestCase):
         layers = CUSTOM.average_w_interfaces_to_midpoints(n2, Rule(grid_file=str(self.mesh)))
         np.testing.assert_allclose(layers.values[:, 0], [1., 2., 4., 5.])
         np.testing.assert_allclose(layers.nz1, CENTRES)
+        self.assertIn('FESOM w', layers.attrs['processing_note'])
+        noted = CUSTOM.average_w_interfaces_to_midpoints(n2, Rule(grid_file=str(self.mesh), layer_mean_note='N2'))
+        self.assertEqual(noted.attrs['processing_note'], 'N2')
         out = exact_vertical_bounds(layers, Rule(lr_exact_ocean_depth=True,
                                                  ocean_geometry_file=str(self.mesh_dir / 'fesom.mesh.diag.nc')))
         np.testing.assert_array_equal(out.nz1_bnds, np.column_stack((EDGES[:-1], EDGES[1:])))
@@ -103,6 +106,8 @@ class ExactLayerBoundsTests(unittest.TestCase):
                          'ocean.difvso.tavg-ol-hxy-sea.yr.glb'):
             steps = steps_of(lrcs, compound)
             self.assertTrue(steps[2].endswith(':average_w_interfaces_to_midpoints'), compound)
+            rule = next(r for r in lrcs['rules'] if r['compound_name'] == compound)
+            self.assertIn('FESOM computes ' + rule['model_variable'], rule['layer_mean_note'])
         steps = steps_of(catalogue('core_ocean/cmip7xml_awiesm3-lr_ocean.yaml'), 'ocean.wmo.tavg-ol-hxy-sea.mon.glb')
         self.assertTrue(any(s.endswith(':compute_vertical_mass_transport') for s in steps))
         self.assertFalse(any(s.endswith((':average_w_interfaces_to_midpoints', ':compute_mass_transport')) for s in steps))

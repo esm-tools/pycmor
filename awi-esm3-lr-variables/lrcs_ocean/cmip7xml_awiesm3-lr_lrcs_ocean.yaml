@@ -867,6 +867,7 @@ rules:
     compound_name: ocean.obvfsq.tavg-ol-hxy-sea.mon.glb
     model_variable: N2
     lazy_write: true
+    layer_mean_note: "Mean of the two interfaces of each ocean layer. FESOM computes N2 on the layer interfaces, the surface and the sea floor included."
     pipelines:
       - interfaces_to_layers_pipeline
 
@@ -1255,6 +1256,7 @@ rules:
     compound_name: ocean.difvho.tavg-ol-hxy-sea.yr.glb
     model_variable: Kv
     lazy_write: true
+    layer_mean_note: "Mean of the two interfaces of each ocean layer. FESOM computes Kv on the layer interfaces; it is zero at the surface and at the sea floor."
     pipelines:
       - interfaces_to_layers_pipeline
     # NOTE: monthly data, CMIP wants yearly average — needs yearly timeavg
@@ -1267,6 +1269,7 @@ rules:
     compound_name: ocean.difvso.tavg-ol-hxy-sea.yr.glb
     model_variable: Kv
     lazy_write: true
+    layer_mean_note: "Mean of the two interfaces of each ocean layer. FESOM computes Kv on the layer interfaces; it is zero at the surface and at the sea floor."
     pipelines:
       - interfaces_to_layers_pipeline
 
