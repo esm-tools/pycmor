@@ -230,7 +230,7 @@ def validate(cfg, files):
                                     expect = 0.
                                 else:
                                     x = v[k,node]
-                                    expect = x * {'heat_flux':-1., 'water_flux':-1025.}[op]
+                                    expect = x * (-1. if op == 'heat_flux' else -1000. if upper[node] > 0 else -1025.)
                                 series.append(expect)
                             valid = np.asarray([not np.ma.is_masked(x) for x in series])
                             if np.any(valid):

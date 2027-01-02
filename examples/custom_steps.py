@@ -1838,11 +1838,17 @@ def scale_by_constant(data, rule):
     Rule attributes:
       - scale_factor: float, the multiplicative factor (required)
       - scaled_units: str, units after scaling (optional, updates attrs)
+      - ice_shelf_scale_factor: float, factor on ice-shelf cavity nodes (optional)
     """
     factor = float(rule.get("scale_factor"))
     if factor is None:
         raise ValueError("Rule must specify 'scale_factor' for scale_by_constant step")
-    result = data * factor
+    shelf_factor = rule.get("ice_shelf_scale_factor")
+    if shelf_factor is not None:
+        cavity = _ice_shelf_cavity_nodes(rule)
+        node_dim = next(d for d in data.dims if d != "time")
+        factor = xr.DataArray(np.where(cavity, float(shelf_factor), factor).astype(data.dtype), dims=(node_dim,))
+    result = (data * factor).transpose(*data.dims)
     result.attrs = data.attrs.copy()
     scaled_units = rule.get("scaled_units")
     if scaled_units:
@@ -3235,6 +3241,7 @@ _OPLAYER4_EDGES_M = (0.0, 300.0, 700.0, 2000.0, np.inf)
 _OPLAYER4_PDEPTH_BAR = (15.0, 50.0, 136.0, 1000.0)
 _SEAWATER_RHO = 1025.0
 _OCEAN_GRAVITY = 9.81
+_OPLAYER4_ICE_NOTE = "Layers count from the top of the liquid ocean, under ice shelves from the ice base"
 
 
 def _depth_to_bar(metres):
@@ -3260,6 +3267,11 @@ def integrate_over_pressure_layers(data: xr.DataArray, rule) -> xr.Dataset:
     The physical constants stay where they were: this returns the plain
     thickness-weighted integral (psu m, degC m) and ``scale_by_constant``
     applies rho*1e-3 or rho*cp afterwards, as before.
+
+    Depth counts from the top of the liquid ocean. The data request paper asks
+    for it: "Where the ocean is ice covered, the depth/hydrostatic pressure of
+    the liquid ocean should be used". Under an ice shelf the column therefore
+    starts at the first wet layer, elsewhere at the surface.
     """
     vertical_dim = next((d for d in ("nz", "nz1", "depth", "lev") if d in data.dims), None)
     if vertical_dim is None:
@@ -3281,18 +3293,26 @@ def integrate_over_pressure_layers(data: xr.DataArray, rule) -> xr.Dataset:
     finite = xr.where(np.isfinite(data), data, 0.0)
     wet = np.isfinite(data)
 
+    # Dry layers above the first wet one are ice shelf. The geometry is fixed (linfs), so one time step is enough.
+    first = (wet.isel(time=0, drop=True) if "time" in wet.dims else wet).argmax(vertical_dim).compute()
+    under_ice = bool((first > 0).any())
+    if under_ice:
+        ice_base = xr.DataArray(interfaces[first.values], dims=first.dims)
+        layer_top = xr.DataArray(interfaces[:-1], dims=(vertical_dim,)) - ice_base
+        layer_bottom = xr.DataArray(interfaces[1:], dims=(vertical_dim,)) - ice_base
+    else:
+        layer_top = xr.DataArray(interfaces[:-1], dims=(vertical_dim,))
+        layer_bottom = xr.DataArray(interfaces[1:], dims=(vertical_dim,))
+
     slabs, wet_thickness = [], []
     for lower, upper in zip(_OPLAYER4_EDGES_M[:-1], _OPLAYER4_EDGES_M[1:]):
         # metres of each model layer that fall inside this depth range
-        top = np.maximum(interfaces[:-1], lower)
-        bottom = np.minimum(interfaces[1:], upper)
-        overlap = np.clip(bottom - top, 0.0, None)
-        weight = xr.DataArray(overlap, dims=(vertical_dim,))
+        weight = (np.minimum(layer_bottom, upper) - np.maximum(layer_top, lower)).clip(min=0.0)
         slabs.append((finite * weight).sum(dim=vertical_dim))
         wet_thickness.append((wet * weight).sum(dim=vertical_dim))
         logger.info(
             f"  oplayer4 {lower:.0f}-{upper if np.isfinite(upper) else float('inf'):.0f} m: "
-            f"{int((overlap > 0).sum())} Modellschichten beteiligt"
+            f"{int((weight > 0).any([d for d in weight.dims if d != vertical_dim]).sum())} model layers"
         )
 
     stacked = xr.concat(slabs, dim="pdepth")
@@ -3316,6 +3336,9 @@ def integrate_over_pressure_layers(data: xr.DataArray, rule) -> xr.Dataset:
         "bounds": "pdepth_bnds",
     }
     result.attrs.update(rule.get("integration_attrs") or {})
+    if under_ice:
+        notes = [data.attrs.get("processing_note"), _OPLAYER4_ICE_NOTE]
+        result.attrs["processing_note"] = ". ".join(n for n in notes if n)
     result.name = rule.model_variable
     return result
 
@@ -4762,18 +4785,22 @@ def compute_slthick(data, rule):
 # LPJ-GUESS fire emission steps
 # ============================================================
 
-# Andreae (2019) Table 1 — savanna/grassland emission factors [g species / kg DM]
-# Carbon fraction of dry matter = 0.45
+# GFED4 emission factors for savanna and grassland [g species / kg DM]
+# (GFED4_Emission_Factors.txt, van der Werf et al. 2017), with their carbon
+# content of 488 g per kg DM. "oa" is organic matter, as the request asks:
+# 2.62 g organic carbon times 1.6 (default ratio of Andreae 2019). "nmvoc" is
+# the GFED4 sum of non-methane hydrocarbons. DMS used to be 0.68, which is in
+# neither source and about 520 times too high.
 _FIRE_EMISSION_FACTORS_G_PER_KG_DM = {
     "bc": 0.37,
     "ch4": 1.94,
     "co": 63.0,
-    "dms": 0.68,
-    "oa": 2.62,
+    "dms": 0.0013,
+    "oa": 4.192,
     "so2": 0.48,
     "nmvoc": 3.4,
 }
-_CARBON_FRACTION = 0.45  # kg C per kg dry matter
+_CARBON_FRACTION = 0.488  # kg C per kg dry matter
 
 
 def slice_to_rule_year_range(data, rule):
@@ -5248,11 +5275,11 @@ def compute_fire_emission(data, rule):
     Convert total fire carbon flux to species-specific emission flux.
 
     Reads rule.emission_species to select the emission factor from
-    Andreae (2019) Table 1 (savanna/grassland). Converts from
+    GFED4 (savanna/grassland). Converts from
     kg C m-2 s-1 to kg species m-2 s-1.
 
     Conversion: flux_species = flux_C * EF / (C_frac * 1000)
-      where EF is in g/kgDM and C_frac = 0.45 kgC/kgDM.
+      where EF is in g/kgDM and C_frac = 0.488 kgC/kgDM.
     """
     species = rule.get("emission_species")
     if species is None:

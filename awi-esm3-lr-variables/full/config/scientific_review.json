@@ -2446,6 +2446,90 @@
           "detail": "ch4 1715.4 published, 1655.1 as mass-weighted mean of the published 3D ch4; n2o 308.41 and 305.57"
         }
       ]
+    },
+    {
+      "id": "F104",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Water flux under ice shelves used 1025 instead of 1000 kg m-3",
+      "detail": "Under ice shelves FESOM's water_flux is the basal melt of the three-equation scheme, divided by rhofw = 1000 kg m-3. Elsewhere it is divided by rhowat = 1025. The recipe used 1025 everywhere, so wfo was 2.5 percent too large under ice shelves (1940 instead of 1893 Gt per year in 1990) and disagreed with flandice.",
+      "products": [
+        "ocean.wfo.tavg-u-hxy-sea.mon.glb",
+        "ocean.wfo.tavg-u-hxy-sea.3hr.glb"
+      ],
+      "action": "multiply_by_model_density_per_region",
+      "evidence": [
+        {
+          "path": "fesom-2.8/src/cavity_param.F90",
+          "line": 174,
+          "excerpt": "rhofw = 1000"
+        },
+        {
+          "check": "historical 1990 (2027-01-02)",
+          "detail": "wfo / fw was -1025 on all 10047 cavity nodes"
+        }
+      ]
+    },
+    {
+      "id": "F105",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Sea-ice water fluxes used 1000 instead of 1025 kg m-3",
+      "detail": "ice_growth divides fwice and fwsnw by rhowat = 1025 kg m-3. The recipes multiplied by 1000, so siflfwbot and siflfwdrain were 2.4 percent too small. The virtual-salt convention of F18 is unchanged.",
+      "products": [
+        "ocean.siflfwbot.tavg-u-hxy-sea.mon.glb",
+        "seaIce.siflfwbot.tavg-u-hxy-si.mon.glb",
+        "seaIce.siflfwdrain.tavg-u-hxy-si.mon.glb"
+      ],
+      "action": "multiply_by_model_density",
+      "evidence": [
+        {
+          "path": "fesom-2.8/src/ice_thermo_cpl.F90",
+          "line": 662,
+          "excerpt": "fwice = fwice/rhowat"
+        }
+      ]
+    },
+    {
+      "id": "F106",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Ocean layers under ice shelves were counted from sea level",
+      "detail": "The request paper (GMD 19, 6043, 2026) asks for the depth of the liquid ocean where the ocean is ice covered. The recipe counted the 0-300, 300-700, 700-2000 m and deeper layers from sea level, so the ice shelf filled part of them and 3750 nodes had no value in the upper layer. They now start at the ice base.",
+      "products": [
+        "ocean.absscint.tavg-op4-hxy-sea.mon.glb",
+        "ocean.chcint.tavg-op4-hxy-sea.mon.glb",
+        "ocean.pfscint.tavg-op4-hxy-sea.mon.glb",
+        "ocean.phcint.tavg-op4-hxy-sea.mon.glb",
+        "ocean.scint.tavg-op4-hxy-sea.mon.glb"
+      ],
+      "action": "count_layers_from_liquid_top",
+      "evidence": [
+        {
+          "check": "historical January 1990 (2027-01-02)",
+          "detail": "global 0-300 m scint changes by +0.25 percent, 300-700 m by -0.10 percent, 700-2000 m by -0.03 percent"
+        }
+      ]
+    },
+    {
+      "id": "F107",
+      "verdict": "CONFIRMED_MISMATCH",
+      "title": "Fire emission factors for DMS and organic matter and the carbon content were wrong",
+      "detail": "The factors are the GFED4 savanna values, but 0.68 g DMS per kg dry matter is in neither GFED4 (0.0013) nor Andreae (2019), and 2.62 is organic carbon while emibboa asks for organic matter (times 1.6). The carbon content of dry matter is 488 g per kg in GFED4, the recipe used 450, so all species were 8.4 percent too large. The single biome of F39 is unchanged.",
+      "products": [
+        "aerosol.emibbbc.tavg-u-hxy-u.mon.glb",
+        "aerosol.emibbch4.tavg-u-hxy-u.mon.glb",
+        "aerosol.emibbco.tavg-u-hxy-u.mon.glb",
+        "aerosol.emibbdms.tavg-u-hxy-u.mon.glb",
+        "aerosol.emibboa.tavg-u-hxy-u.mon.glb",
+        "aerosol.emibbso2.tavg-u-hxy-u.mon.glb",
+        "aerosol.emibbvoc.tavg-u-hxy-u.mon.glb"
+      ],
+      "action": "use_gfed4_savanna_factors",
+      "evidence": [
+        {
+          "path": "custom_steps.py",
+          "line": 4760,
+          "function": "compute_fire_emission"
+        }
+      ]
     }
   ],
   "compatible_profiles": {

@@ -878,6 +878,8 @@ rules:
   # and 0.9756 = 1000/1025. So wfo = -1025 * fw (as in Laszlo's
   # cmip7_awiesm3-lr workflow). The HR rule still uses +1000; if HR FESOM
   # has the same fw convention, it has the wrong sign too.
+  # Under ice shelves fw is the basal melt of cavity_param.F90, which divides
+  # by rhofw = 1000, so the factor there is -1000 as for flandice (F104).
   - name: wfo
     inputs:
       - path: *dp
@@ -885,6 +887,7 @@ rules:
     compound_name: ocean.wfo.tavg-u-hxy-sea.mon.glb
     model_variable: fw
     scale_factor: -1025.0
+    ice_shelf_scale_factor: -1000.0
     scaled_units: "kg m-2 s-1"
     pipelines:
       - scale_pipeline

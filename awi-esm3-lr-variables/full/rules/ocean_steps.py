@@ -87,7 +87,11 @@ def compute(data, rule):
         result = xr.zeros_like(data, dtype=np.float32)
         units = 'kg m-2 s-1'
     elif operation == 'water_flux':
-        result, units = -1025.0 * data, 'kg m-2 s-1'
+        # Under ice shelves fw is the basal melt of cavity_param.F90, which divides by rhofw = 1000 (F104).
+        with xr.open_dataset(rule.get('ocean_geometry_file')) as grid:
+            cavity = np.asarray(grid['ulevels_nod2D'], dtype=int) > 1
+        factor = xr.DataArray(np.where(cavity, -1000.0, -1025.0).astype(data.dtype), dims='nod2')
+        result, units = data * factor, 'kg m-2 s-1'
     elif operation == 'heat_flux':
         result, units = -data, 'W m-2'
     else:

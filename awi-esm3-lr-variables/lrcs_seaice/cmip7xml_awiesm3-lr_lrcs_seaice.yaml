@@ -1102,7 +1102,7 @@ rules:
     pipelines:
       - snm_pipeline
 
-  # --- Freshwater flux from sea ice: fw_ice [m/s] × rho_water → kg m-2 s-1 ---
+  # --- Freshwater flux from sea ice: fw_ice [m/s] × rhowat 1025 → kg m-2 s-1 ---
 
   - name: siflfwbot
     inputs:
@@ -1110,14 +1110,14 @@ rules:
         pattern: fw_ice\.fesom\.\d{4}\.nc
     compound_name: seaIce.siflfwbot.tavg-u-hxy-si.mon.glb
     model_variable: fw_ice
-    scale_factor: 1000.0
+    scale_factor: 1025.0  # FESOM rhowat (MOD_ICE.F90), which fw_ice and fw_snw are divided by
     scaled_units: "kg m-2 s-1"
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
     pipelines:
       - scale_mask_pipeline
 
-  # --- Freshwater flux from sea-ice surface (snow): fw_snw [m/s] × rho_water → kg m-2 s-1 ---
+  # --- Freshwater flux from sea-ice surface (snow): fw_snw [m/s] × rhowat 1025 → kg m-2 s-1 ---
 
   - name: siflfwdrain
     inputs:
@@ -1125,7 +1125,7 @@ rules:
         pattern: fw_snw\.fesom\.\d{4}\.nc
     compound_name: seaIce.siflfwdrain.tavg-u-hxy-si.mon.glb
     model_variable: fw_snw
-    scale_factor: 1000.0
+    scale_factor: 1025.0  # FESOM rhowat (MOD_ICE.F90), which fw_ice and fw_snw are divided by
     scaled_units: "kg m-2 s-1"
     aice_path: *dp
     aice_pattern: a_ice\.fesom\.\d{4}\.nc
@@ -1327,7 +1327,7 @@ rules:
         pattern: fw_ice\.fesom\.\d{4}\.nc
     compound_name: ocean.siflfwbot.tavg-u-hxy-sea.mon.glb
     model_variable: fw_ice
-    scale_factor: 1000.0
+    scale_factor: 1025.0  # FESOM rhowat (MOD_ICE.F90), which fw_ice and fw_snw are divided by
     scaled_units: "kg m-2 s-1"
     pipelines:
       - scale_pipeline

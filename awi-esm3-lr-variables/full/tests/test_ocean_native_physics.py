@@ -86,6 +86,8 @@ class OceanPhysicsTests(unittest.TestCase):
         field=xr.DataArray([[1.,np.nan,np.nan]],dims=('time','nod2'),name='runoff')
         np.testing.assert_array_equal(transform(field,'river_salt'),[[0.,0.,0.]])
         np.testing.assert_allclose(transform(field,'water_flux'),[[-1025.,np.nan,np.nan]],equal_nan=True)
+        # node 1 lies under an ice shelf
+        np.testing.assert_allclose(transform(field.fillna(1.),'water_flux'),[[-1025.,-1000.,-1025.]])
         np.testing.assert_allclose(transform(field,'heat_flux'),[[-1.,np.nan,np.nan]],equal_nan=True)
 
     def test_annual_budget_independent_source_qc(self):
