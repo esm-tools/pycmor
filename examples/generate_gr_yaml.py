@@ -88,6 +88,7 @@ NATIVE_PAT_REGEX = re.compile(r"\\\.fesom\\\.(\\d\{4\}|\d{4})\\\.nc")
 FESOM_MESH_STEP_SUBSTRINGS = (
     # Transport calcs needing FESOM cell_area aligned to nod2/elem
     "compute_mass_transport",
+    "compute_vertical_mass_transport",
     "compute_ice_mass_transport",
     "compute_salt_transport",
     "compute_heat_transport",

@@ -511,6 +511,7 @@ rules:
     # interfaces to midpoints, folding the w=0 surface BC into the first
     # midpoint so the cli37 "uppermost layer clean, rest noisy" artefact
     # is resolved.
+    missing_edge_is_zero: true  # w = 0 at the sea floor is a missing value in the output
     pipelines:
       - wo_pipeline
 

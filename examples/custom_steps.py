@@ -2425,8 +2425,16 @@ def average_w_interfaces_to_midpoints(data, rule):
     Rule attributes:
       - grid_file: FESOM mesh netCDF (needs ``depth`` for midpoint
         coords and ``depth_bnds`` for the N-vs-N+1 sanity check)
+      - missing_edge_is_zero: for a quantity that is zero at the sea floor
+        (w, Kv) and, for Kv, at the surface. The HR output has those zeros
+        as missing values, so the plain mean loses the deepest layer. With
+        this option a layer with one missing interface counts it as zero.
+        A layer below the sea floor stays missing when the output has the
+        zeros as zeros (LR). Not for N2, which has a value at the sea floor.
+      - layer_mesh_file: FESOM mesh netCDF when grid_file is the regular grid
+      - layer_mean_note: text for the processing note, default is for w
     """
-    grid_file = rule.get("grid_file")
+    grid_file = rule.get("layer_mesh_file") or rule.get("grid_file")
     if grid_file is None:
         raise ValueError("Rule must specify 'grid_file' for average_w_interfaces_to_midpoints")
 
@@ -2477,6 +2485,10 @@ def average_w_interfaces_to_midpoints(data, rule):
     # trigger an axis-value mismatch.
     lower = lower.assign_coords({vertical_dim: upper[vertical_dim].values})
     result = 0.5 * (upper + lower)
+    if rule.get("missing_edge_is_zero"):
+        one_edge = upper.isnull() != lower.isnull()
+        half = 0.5 * (upper.fillna(0.0) + lower.fillna(0.0))
+        result = result.where(~one_edge, half.where(half != 0.0))
 
     # Replace the interface coord with midpoint depths and rename the
     # dim to the canonical CMIP midpoint name so downstream
@@ -2512,7 +2524,7 @@ def average_w_interfaces_to_midpoints(data, rule):
         result = result.rename({vertical_dim: "nz1"})
 
     result.attrs = dict(data.attrs)
-    result.attrs["processing_note"] = (
+    result.attrs["processing_note"] = rule.get("layer_mean_note") or (
         "Averaged from FESOM w on the top N layer interfaces (i.e. layer "
         "tops, surface at z=0) to N cell-centre midpoints. Bottom BC "
         "w_seabed=0 assumed for the deepest midpoint. Surface BC w=0 "
@@ -2521,6 +2533,22 @@ def average_w_interfaces_to_midpoints(data, rule):
     )
     result.name = data.name
     return result
+
+
+def interfaces_to_layers(data, rule):
+    """
+    Mean of the two interfaces of every ocean layer, for ``N2`` (obvfsq) and ``Kv`` (difvho, difvso).
+
+    Same as average_w_interfaces_to_midpoints, but only the vertical is used, so it also runs on the regular
+    output. generate_gr_yaml.py leaves out every rule with the other step.
+
+    Rule attributes:
+      - layer_mesh_file: FESOM mesh netCDF with the layer depths, required
+      - missing_edge_is_zero, layer_mean_note: see average_w_interfaces_to_midpoints
+    """
+    if not rule.get("layer_mesh_file"):
+        raise ValueError("interfaces_to_layers requires 'layer_mesh_file'")
+    return average_w_interfaces_to_midpoints(data, rule)
 
 
 def compute_vertical_mass_transport(data, rule):
