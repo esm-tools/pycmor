@@ -283,7 +283,7 @@ rules:
   # LPJ-GUESS fire emission variables (AERmon)
   # These use fire_emission_pipeline to apply species-specific
   # emission factors to total fire carbon flux (fFireAll).
-  # Emission factors from Andreae (2019) Table 1 for savanna/grassland.
+  # Emission factors from GFED4 for savanna/grassland.
   #
   # fFireAll vs fFireNat: the CMIP7 DReq gives no description for the
   # emibb* entries, so which one "biomass burning" means is a modeller's

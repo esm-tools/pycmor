@@ -4237,18 +4237,22 @@ def compute_slthick(data, rule):
 # LPJ-GUESS fire emission steps
 # ============================================================
 
-# Andreae (2019) Table 1 — savanna/grassland emission factors [g species / kg DM]
-# Carbon fraction of dry matter = 0.45
+# GFED4 emission factors for savanna and grassland [g species / kg DM]
+# (GFED4_Emission_Factors.txt, van der Werf et al. 2017), with their carbon
+# content of 488 g per kg DM. "oa" is organic matter, as the request asks:
+# 2.62 g organic carbon times 1.6 (default ratio of Andreae 2019). "nmvoc" is
+# the GFED4 sum of non-methane hydrocarbons. DMS used to be 0.68, which is in
+# neither source and about 520 times too high.
 _FIRE_EMISSION_FACTORS_G_PER_KG_DM = {
     "bc": 0.37,
     "ch4": 1.94,
     "co": 63.0,
-    "dms": 0.68,
-    "oa": 2.62,
+    "dms": 0.0013,
+    "oa": 4.192,
     "so2": 0.48,
     "nmvoc": 3.4,
 }
-_CARBON_FRACTION = 0.45  # kg C per kg dry matter
+_CARBON_FRACTION = 0.488  # kg C per kg dry matter
 
 
 def slice_to_rule_year_range(data, rule):
@@ -4723,11 +4727,11 @@ def compute_fire_emission(data, rule):
     Convert total fire carbon flux to species-specific emission flux.
 
     Reads rule.emission_species to select the emission factor from
-    Andreae (2019) Table 1 (savanna/grassland). Converts from
+    GFED4 (savanna/grassland). Converts from
     kg C m-2 s-1 to kg species m-2 s-1.
 
     Conversion: flux_species = flux_C * EF / (C_frac * 1000)
-      where EF is in g/kgDM and C_frac = 0.45 kgC/kgDM.
+      where EF is in g/kgDM and C_frac = 0.488 kgC/kgDM.
     """
     species = rule.get("emission_species")
     if species is None:

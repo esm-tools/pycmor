@@ -71,13 +71,13 @@
 | Variable | Rule | Reason | Categories |
 |---|---|---|---|
 | `aerosol.conccn.tavg-al-hxy-u.mon.glb` | ❌ | MACv2-SP affects CDNC via Twomey parametrization but does not output 3D aerosol number concentration | veg |
-| `aerosol.emibbbc.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × Andreae (2019) EF=0.37 g BC/kgDM | veg |
-| `aerosol.emibbch4.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × Andreae (2019) EF=1.94 g CH4/kgDM | veg |
-| `aerosol.emibbco.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × Andreae (2019) EF=63.0 g CO/kgDM | veg |
-| `aerosol.emibbdms.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × Andreae (2019) EF=0.68 g DMS/kgDM | veg |
-| `aerosol.emibboa.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × Andreae (2019) EF=2.62 g OA/kgDM | veg |
-| `aerosol.emibbso2.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × Andreae (2019) EF for SO2 | veg |
-| `aerosol.emibbvoc.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × Andreae (2019) EF for NMVOC | veg |
+| `aerosol.emibbbc.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × GFED4 savanna EF=0.37 g BC/kgDM | veg |
+| `aerosol.emibbch4.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × GFED4 savanna EF=1.94 g CH4/kgDM | veg |
+| `aerosol.emibbco.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × GFED4 savanna EF=63.0 g CO/kgDM | veg |
+| `aerosol.emibbdms.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × GFED4 EF=0.0013 g DMS/kgDM | veg |
+| `aerosol.emibboa.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × GFED4 EF=2.62 g OC × 1.6 = 4.192 g OA/kgDM | veg |
+| `aerosol.emibbso2.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × GFED4 savanna EF for SO2 | veg |
+| `aerosol.emibbvoc.tavg-u-hxy-u.mon.glb` | ✅ | LPJ-GUESS fFireAll_monthly.out × GFED4 savanna EF for NMVOC | veg |
 | `aerosol.sfpm1.tavg-h2m-hxy-u.1hr.glb` | ❌ | No prognostic aerosol — MACv2-SP has no size-resolved aerosol mass (requires CAMS/M7) | extra |
 | `aerosol.sfpm1.tavg-h2m-hxy-u.day.glb` | ❌ | No prognostic aerosol — MACv2-SP has no size-resolved aerosol mass (requires CAMS/M7) | extra |
 | `aerosol.sfpm10.tavg-h2m-hxy-u.1hr.glb` | ❌ | No prognostic aerosol — MACv2-SP has no size-resolved aerosol mass (requires CAMS/M7) | extra |

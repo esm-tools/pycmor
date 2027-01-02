@@ -139,7 +139,7 @@ Complex variables that cannot be expressed as XIOS expressions are computed in `
 - **load_lpjguess_yearly**: loader for yearly .out files (Lon/Lat/Year/Total)
 - **load_lpjguess_yearly_lut**: loader for yearly Lut .out files (Lon/Lat/Year/psl/crp/pst/urb)
 - **load_lpjguess_monthly_lut**: loader for monthly Lut .out files (Lon/Lat/Year/Mth/psl/crp/pst/urb)
-- **compute_fire_emission**: converts fFireAll (kgC/m2/s) to species emissions using Andreae (2019) savanna/grassland emission factors (BC, CH4, CO, DMS, OA, SO2, NMVOC)
+- **compute_fire_emission**: converts fFireAll (kgC/m2/s) to species emissions using GFED4 savanna/grassland emission factors (BC, CH4, CO, DMS, OA, SO2, NMVOC)
 
 ### Land hydrology/snow custom steps
 - **compute_temporal_diff**: temporal differencing for dgw, dsn, dsw, dcw, dslw (daily storage changes)
